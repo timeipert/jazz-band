@@ -13,7 +13,7 @@ features (lead-sheet editor, user-defined hits, melody-aware voicings, feel chan
 practice), or replacing parts of the engine.
 
 Published page: <https://timeipert.github.io/jazz-band/>. Licence of the code: MIT (file `LICENSE`).
-A push to `master` runs the tests, builds the page and deploys it (`.github/workflows/pages.yml`).
+A push to `main` runs the tests, builds the page and deploys it (`.github/workflows/pages.yml`).
 
 ## Quick start
 

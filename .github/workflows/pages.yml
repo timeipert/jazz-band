@@ -1,11 +1,11 @@
-# Tests, builds and publishes the page to GitHub Pages on every push to master
+# Tests, builds and publishes the page to GitHub Pages on every push to main
 # that changes more than Markdown. Only the Pages artifact is uploaded; it is
 # kept for one day (the action's default, set explicitly).
 name: pages
 
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 
