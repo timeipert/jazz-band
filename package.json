@@ -1,7 +1,7 @@
 {
   "name": "jazz-band",
   "version": "1.0.0",
-  "description": "Listening prototype of a browser jazz rhythm section (piano, bass, drums)",
+  "description": "Browser play-along: a jazz rhythm section for lead sheets",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

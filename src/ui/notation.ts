@@ -2,10 +2,13 @@
 // loaded when the first staff is drawn, so the page starts without them.
 
 import { parseChord } from "../engine/chords";
-import { prettyChord } from "./symbols";
+import { chordBeats } from "../engine/meter";
+import { transposeSymbol } from "../engine/transpose";
+import { barSymbols, prettyChord } from "./symbols";
 import { spell } from "../engine/spelling";
 import { TICKS } from "../engine/score";
 import type { Figure, Part } from "../engine/score";
+import type { Meter } from "../engine/meter";
 import type { SpelledNote } from "../engine/spelling";
 
 const ACCIDENTAL: Record<number, string> = { [-2]: "bb", [-1]: "b", 1: "#", 2: "##" };
@@ -105,12 +108,17 @@ export interface BarToDraw {
   parts: Partial<Record<Part, Figure[]>>;
   /** A double bar line closes a section; the final one the piece. */
   end?: "double" | "final";
+  meter: Meter;
+  /** Write the time signature: at the start and where it changes. */
+  showMeter: boolean;
 }
 
 export interface DrawnBar {
   /** Left and right edge of the space for notes. */
   x0: number;
   x1: number;
+  /** Length of the bar in ticks. */
+  size: number;
   /** Horizontal position of every note and rest, per part and staff. */
   notes: { part: Part; clef: Clef; tick: number; x: number }[];
 }
@@ -135,7 +143,8 @@ export async function engraveLine(
   width: number,
   barsPerLine: number,
   look: ScoreLook,
-  timeSignature: boolean,
+  /** Half steps the written music lies above the sounding one, for transposing instruments. */
+  reading = 0,
 ): Promise<DrawnLine> {
   const { Accidental, Barline, Beam, Dot, Formatter, Fraction, Renderer, Stave, StaveConnector, StaveNote, StaveTie, Tuplet, Voice } =
     await vexflow(look);
@@ -147,7 +156,7 @@ export async function engraveLine(
   context.setFillStyle("currentColor");
   context.setStrokeStyle("currentColor");
 
-  const clefWidth = timeSignature ? 58 : 34;
+  const clefWidth = bars[0]?.showMeter ? 58 : 34;
   const barWidth = (width - LABEL_WIDTH - clefWidth - 1) / barsPerLine;
   const out: DrawnLine = { height, staves: [], bars: [] };
   /** The last note of each staff, if it is tied into what follows. */
@@ -159,7 +168,7 @@ export async function engraveLine(
     const staves = rows.map(({ clef }, row) => {
       const stave = new Stave(x, HEADROOM + row * STAVE_GAP, w);
       if (i === 0) stave.addClef(clef);
-      if (i === 0 && timeSignature) stave.addTimeSignature("4/4");
+      if (bar.showMeter) stave.addTimeSignature(bar.meter.sig);
       if (bar.end) stave.setEndBarType(bar.end === "final" ? Barline.type.END : Barline.type.DOUBLE);
       return stave.setContext(context);
     });
@@ -174,16 +183,18 @@ export async function engraveLine(
       }
     }
 
-    const drawn: DrawnBar = { x0: start, x1: x + w, notes: [] };
+    const drawn: DrawnBar = { x0: start, x1: x + w, size: bar.meter.beats * TICKS, notes: [] };
     const voices = rows.map(({ part, clef }) => {
       const middle = clef === "treble" ? "b/4" : "d/3";
       const figures = bar.parts[part]!;
       const groups = new Map<number, InstanceType<typeof StaveNote>[]>();
       const ties: boolean[] = [];
       const notes = figures.map((figure) => {
-        const chord = parseChord(bar.chords[figure.tick >= 2 * TICKS && bar.chords.length > 1 ? 1 : 0] ?? "C");
+        const at = chordBeats(bar.meter, bar.chords.length).filter((beat) => figure.tick >= beat * TICKS).length - 1;
+        const chord = parseChord(transposeSymbol(bar.chords[Math.max(0, at)] ?? "C", reading));
         const midis = figure.midis
-          .map((m) => m + WRITTEN_SHIFT[part])
+          // An E♭ instrument reads a sixth up; a third down keeps the notes on the staff.
+          .map((m) => m + WRITTEN_SHIFT[part] + (reading > 6 ? reading - 12 : reading))
           .filter((m) => part !== "piano" || (clef === "treble" ? m >= 60 : m < 60));
         const spelled = midis.map((m) => spell(m, chord));
         const rest = spelled.length === 0;
@@ -203,9 +214,9 @@ export async function engraveLine(
         return note;
       });
       const tuplets = [...groups.values()].map((group) => new Tuplet(group, { numNotes: 3, notesOccupied: 2 }));
-      const voice = new Voice({ numBeats: 4, beatValue: 4 }).setMode(Voice.Mode.SOFT).addTickables(notes);
+      const voice = new Voice({ numBeats: bar.meter.beats, beatValue: 4 }).setMode(Voice.Mode.SOFT).addTickables(notes);
       Accidental.applyAccidentals([voice], "C");
-      const beams = Beam.generateBeams(notes, { groups: [new Fraction(2, 8)], maintainStemDirections: false });
+      const beams = Beam.generateBeams(notes, { groups: [new Fraction(bar.meter.compound ? 3 : 2, 8)], maintainStemDirections: false });
       return { voice, notes, figures, tuplets, beams, ties };
     });
 
@@ -238,8 +249,12 @@ export async function engraveLine(
     context.save();
     context.setFont(textFont(look), 9);
     context.fillText(bar.label, x + 2, top - 42);
-    context.setFont(textFont(look), look === "hand" ? 17 : 15);
-    bar.chords.forEach((symbol, c) => context.fillText(prettyChord(symbol), start + (c * (x + w - start)) / 2, top - 25));
+    // Three and four chords are written smaller, so they do not run into each other.
+    context.setFont(textFont(look), (look === "hand" ? 17 : 15) - (bar.chords.length > 2 ? 4 : 0));
+    const beats = chordBeats(bar.meter, bar.chords.length);
+    barSymbols(bar.chords, (s) => prettyChord(transposeSymbol(s, reading))).forEach((symbol, c) =>
+      context.fillText(symbol, start + (beats[c] * (x + w - start)) / bar.meter.beats, top - 25),
+    );
     context.restore();
     out.bars.push(drawn);
   });

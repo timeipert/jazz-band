@@ -1,7 +1,8 @@
 // The score view: melody, chord part and bass of one chorus, and editing in the
 // staves by mouse and keyboard.
 
-import { BAR_TICKS, entryAt, figures, insert, TICKS } from "../engine/score";
+import { entryAt, figures, insert, TICKS } from "../engine/score";
+import type { Meter } from "../engine/meter";
 import type { BarEntry, Part } from "../engine/score";
 import { engraveLine, WRITTEN_SHIFT } from "./notation";
 import type { ScoreLook } from "./notation";
@@ -23,6 +24,10 @@ export interface SheetOptions {
   hasPickup(): boolean;
   look(): ScoreLook;
   zoom(): number;
+  /** Half steps the written notes lie above the sounding ones. */
+  reading(): number;
+  /** The time signature of a bar of the form (0: pickup, form.length + 1: the closing bar). */
+  meter(formBar: number): Meter;
 }
 
 interface Cursor {
@@ -56,6 +61,8 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
   let generation = 0;
 
   const ticks = () => (triplet ? (length >= 12 ? (length * 2) / 3 : 4) : dotted && length < 48 ? length * 1.5 : length);
+  /** Length of a bar in ticks. */
+  const size = (formBar: number) => options.meter(formBar).beats * TICKS;
   const parts = () => (["melody", "piano", "bass"] as Part[]).filter((p) => shown.has(p));
   const barsShown = () => {
     const n = options.form().length;
@@ -90,17 +97,19 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
       const drawn = await engraveLine(
         ink,
         here.map((formBar): BarToDraw => ({
+          meter: options.meter(formBar),
+          showMeter: formBar === bars[0] || options.meter(formBar).sig !== options.meter(bars[bars.indexOf(formBar) - 1]).sig,
           end: formBar === bars[bars.length - 1] ? "final" : formBar > 0 && formBar % 8 === 0 ? "double" : undefined,
           label: formBar === 0 ? "pickup" : formBar > options.form().length ? "end" : `${formBar}${parts().some((p) => options.isEdited(p, chorus, formBar) && p !== "melody") ? " · corrected" : ""}`,
           // The pickup is played before the form; it has no chord of its own.
           chords: formBar === 0 ? [] : chordsOf(formBar),
-          parts: Object.fromEntries(parts().map((p) => [p, figures(options.entries(p, chorus, formBar))])),
+          parts: Object.fromEntries(parts().map((p) => [p, figures(options.entries(p, chorus, formBar), size(formBar))])),
         })),
         parts(),
         width,
         perLine,
         options.look(),
-        at === 0,
+        options.reading(),
       );
       if (run !== generation) return;
       const svg = ink.querySelector("svg")!;
@@ -147,7 +156,7 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
     const before = [...notes].reverse().find((n) => n.tick <= tick);
     if (!before) return bar.x0;
     const after = notes.find((n) => n.tick > tick);
-    const [end, endX] = after ? [after.tick, after.x] : [BAR_TICKS, bar.x1];
+    const [end, endX] = after ? [after.tick, after.x] : [bar.size, bar.x1];
     return before.x + ((tick - before.tick) / (end - before.tick)) * (endX - before.x);
   }
 
@@ -184,7 +193,7 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
     const midis = there && part === "piano" ? [...there.midis, midi] : [midi];
     const next = there
       ? entries.map((e) => (e === there ? { ...e, midis: [...new Set(midis)].sort((a, b) => a - b) } : e))
-      : insert(entries, { tick, ticks: ticks(), midis });
+      : insert(entries, { tick, ticks: ticks(), midis }, size(formBar));
     cursor.midi = midi;
     options.hear(part, midis);
     change(formBar, part, next);
@@ -223,7 +232,7 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
     const { part, formBar, tick } = cursor;
     const entries = options.entries(part, chorus, formBar);
     const there = entries.find((e) => e.tick === tick);
-    if (there) change(formBar, part, insert(entries, { ...there, ticks: ticks(), tie: false }));
+    if (there) change(formBar, part, insert(entries, { ...there, ticks: ticks(), tie: false }, size(formBar)));
   }
 
   function tie() {
@@ -231,7 +240,7 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
     const { part, formBar, tick } = cursor;
     const entries = options.entries(part, chorus, formBar);
     const there = entryAt(entries, tick);
-    if (part !== "melody" || !there || there.tick + there.ticks !== BAR_TICKS) return;
+    if (part !== "melody" || !there || there.tick + there.ticks !== size(formBar)) return;
     change(formBar, part, entries.map((e) => (e === there ? { ...e, tie: !e.tie } : e)));
   }
 
@@ -243,14 +252,14 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
     let next = direction > 0 ? (there ? there.tick + there.ticks : tick + ticks()) : tick - 1;
     const bars = barsShown();
     let bar = bars.indexOf(formBar);
-    if (next >= BAR_TICKS) {
+    if (next >= size(formBar)) {
       if (bar === bars.length - 1) return;
       bar++;
       next = 0;
     } else if (next < 0) {
       if (bar === 0) return;
       bar--;
-      next = BAR_TICKS - 1;
+      next = size(bars[bar]) - 1;
     }
     const target = options.entries(part, chorus, bars[bar]);
     const hit = entryAt(target, next);
@@ -272,12 +281,13 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
     const grid = triplet ? 4 : Math.min(length, 6);
     let tick = near?.tick ?? 0;
     if (!near) {
-      for (let t = 0; t < BAR_TICKS; t += grid) if (xAt(drawn, i, stave.part, t) <= x) tick = t;
+      for (let t = 0; t < drawn.bars[i].size; t += grid) if (xAt(drawn, i, stave.part, t) <= x) tick = t;
     }
     const step = Math.round((y - stave.top) / 5);
     const index = TOP_LINE[stave.clef] - step;
     const written = 12 * (Math.floor(index / 7) + 1) + NATURAL[((index % 7) + 7) % 7];
-    return { i, stave, tick, step, midi: RANGE(written - WRITTEN_SHIFT[stave.part]) };
+    const shift = options.reading();
+    return { i, stave, tick, step, midi: RANGE(written - WRITTEN_SHIFT[stave.part] - (shift > 6 ? shift - 12 : shift)) };
   }
 
   function click(event: PointerEvent, line: HTMLElement, drawn: DrawnLine, here: number[]) {
@@ -391,12 +401,12 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
       const midi = RANGE(pitch + 12 * Math.round((near - pitch) / 12));
       // Typing a single line replaces what is there and moves on.
       if (cursor.part !== "piano") {
-        const next = insert(entries, { tick: cursor.tick, ticks: ticks(), midis: [midi] });
+        const next = insert(entries, { tick: cursor.tick, ticks: ticks(), midis: [midi] }, size(cursor.formBar));
         options.hear(cursor.part, [midi]);
         cursor.midi = midi;
         change(cursor.formBar, cursor.part, next);
         const written = next.find((e) => e.tick === cursor!.tick);
-        if (written && written.tick + written.ticks < BAR_TICKS) cursor.tick = written.tick + written.ticks;
+        if (written && written.tick + written.ticks < size(cursor.formBar)) cursor.tick = written.tick + written.ticks;
         else {
           const bars = barsShown();
           const bar = bars.indexOf(cursor.formBar);

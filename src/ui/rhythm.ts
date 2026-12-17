@@ -5,8 +5,6 @@ import type { Hit } from "../engine/types";
 
 const NS = "http://www.w3.org/2000/svg";
 const WIDTH = 160;
-const BEAT = WIDTH / 4;
-const COUNT = ["1", "+", "2", "+", "3", "+", "4", "+"];
 
 const STRENGTH = ["no hit", "light accent", "hit", "big hit"];
 
@@ -14,7 +12,8 @@ const STRENGTH = ["no hit", "light accent", "hit", "big hit"];
  * `hits` are those of the bar, `chorus` the one shown (0: all together). A click
  * steps a position through off, light, hit, big.
  */
-export function barRhythm(bar: number, hits: Hit[], chorus: number, onCycle: (beat: number) => void): HTMLElement {
+export function barRhythm(bar: number, hits: Hit[], chorus: number, onCycle: (beat: number) => void, beats = 4): HTMLElement {
+  const COUNT = Array.from({ length: Math.round(beats * 2) }, (_, i) => (i % 2 ? "+" : String(i / 2 + 1)));
   const at = (i: number) => hits.filter((h) => h.beat === i / 2 && (!chorus || (h.choruses?.includes(chorus) ?? true)));
   const strengths = COUNT.map((_, i) => Math.max(0, ...at(i).map((h) => h.strength ?? 2)));
   const box = document.createElement("div");
@@ -22,6 +21,7 @@ export function barRhythm(bar: number, hits: Hit[], chorus: number, onCycle: (be
   box.append(notation(strengths));
   const row = document.createElement("div");
   row.className = "eighths";
+  row.style.gridTemplateColumns = `repeat(${COUNT.length}, 1fr)`;
   COUNT.forEach((label, i) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -46,6 +46,8 @@ export function barRhythm(bar: number, hits: Hit[], chorus: number, onCycle: (be
 }
 
 function notation(strengths: number[]): SVGSVGElement {
+  const beats = strengths.length / 2;
+  const BEAT = WIDTH / beats;
   const on = strengths.map((s) => s > 0);
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", `0 -6 ${WIDTH} 40`);
@@ -64,7 +66,7 @@ function notation(strengths: number[]): SVGSVGElement {
     path(`M${x} 30 L${x + 6} 22 L${x + 10} 22 L${x + 4} 30 Z`);
     path(`M${x + 9.5} 22 V5`, false);
   };
-  for (let beat = 0; beat < 4; beat++) {
+  for (let beat = 0; beat < beats; beat++) {
     const x = beat * BEAT + 5;
     const [down, up] = [on[2 * beat], on[2 * beat + 1]];
     if (down && up) {

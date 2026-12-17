@@ -2,10 +2,33 @@
 // change about them. Positions are eighths of two bars: 0–7 is the first bar,
 // 8–15 the second; 0 is beat 1, 1 the "and" of 1.
 
+import { groupStarts, meterOf, METERS } from "./meter";
+
 /** [position in eighths, length in eighths]. Length 1 is a short stab. */
 export type Stab = [number, number];
 
-export type FigureStyle = "swing" | "twoFeel" | "bossa";
+/** The three feels of 4/4, or a time signature such as "3/4" for every other metre. */
+export type FigureStyle = string;
+
+const FEELS_OF_4_4 = ["swing", "twoFeel", "bossa"];
+export const isStyle = (style: unknown): style is FigureStyle =>
+  typeof style === "string" && (FEELS_OF_4_4.includes(style) || (style !== "4/4" && Object.hasOwn(METERS, style)));
+
+/** Eighths in one bar of a style. */
+export const eighthsOf = (style: FigureStyle) => (FEELS_OF_4_4.includes(style) ? 8 : meterOf(style).beats * 2);
+
+/** Plain figures for a metre without written ones: the pulse, the pulse with a push, one chord. */
+function plain(sig: string): Figure[] {
+  const m = meterOf(sig);
+  const eighths = m.beats * 2;
+  const downbeats = [0, 1].flatMap((bar) => groupStarts(m).map((at, i) => [bar * eighths + at * 2, m.groups[i] * 2] as Stab));
+  const push: Stab[] = [...downbeats.slice(0, -1), [2 * eighths - 1, 2]];
+  return list(sig, [
+    ["On the pulse", downbeats, 2],
+    ["Pulse with a push", push, 1],
+    ["One chord per bar", [[0, eighths], [eighths, eighths]], 1],
+  ]);
+}
 
 export interface Figure {
   id: string;
@@ -55,6 +78,22 @@ export const FIGURES: Figure[] = [
     ["Held, and of 2", [[0, 6], [11, 4]], 1.5],
     ["Beats 1 and 3", [[0, 4], [4, 4], [8, 4], [12, 4]], 1.5],
   ]),
+  // Jazz waltz: six eighths per bar, beats on 0, 2 and 4.
+  ...list("3/4", [
+    ["Waltz Charleston", [[0, 1], [3, 3], [6, 1], [9, 3]], 3],
+    ["Downbeats, held", [[0, 6], [6, 6]], 1.5],
+    ["And of 2 in bar 2", [[0, 3], [9, 3]], 2],
+    ["Dotted quarters", [[0, 3], [3, 3], [6, 3], [9, 3]], 1.5],
+    ["Beats 2 and 3", [[2, 1], [4, 1], [8, 1], [10, 1]], 0.8],
+    ["Push into bar 2", [[0, 2], [5, 3], [9, 2]], 1.2],
+  ]),
+  // Five, felt as three plus two.
+  ...list("5/4", [
+    ["Three plus two, held", [[0, 6], [6, 4], [10, 6], [16, 4]], 2],
+    ["Vamp", [[0, 1], [3, 3], [6, 2], [8, 2], [10, 1], [13, 3], [16, 2], [18, 2]], 3],
+    ["Charleston, then beat 4", [[0, 1], [3, 1], [6, 3], [10, 1], [13, 1], [16, 3]], 2],
+    ["Downbeats", [[0, 4], [10, 4]], 1],
+  ]),
   ...list("bossa", [
     ["Clave-like", [[0, 2], [3, 2], [6, 2], [10, 2], [13, 2]], 3],
     ["Reversed", [[2, 2], [4, 2], [8, 2], [11, 2], [14, 2]], 1.5],
@@ -86,10 +125,10 @@ export function readRhythm(data: unknown): RhythmSettings {
     (f) =>
       typeof f?.id === "string" &&
       typeof f.name === "string" &&
-      (f.style === "swing" || f.style === "twoFeel" || f.style === "bossa") &&
+      isStyle(f.style) &&
       Array.isArray(f.stabs) &&
       f.stabs.length > 0 &&
-      f.stabs.every(([p, l]) => Number.isInteger(p) && p >= 0 && p < 16 && Number.isInteger(l) && l >= 1 && l <= 16),
+      f.stabs.every(([p, l]) => Number.isInteger(p) && p >= 0 && p < eighthsOf(f.style) * 2 && Number.isInteger(l) && l >= 1 && l <= 16),
   );
   if (typeof d.vary === "boolean") out.vary = d.vary;
   if (typeof d.length === "number" && d.length >= 0.5 && d.length <= 1.5) out.length = d.length;
@@ -98,9 +137,16 @@ export function readRhythm(data: unknown): RhythmSettings {
 
 /** The figures of a style that are switched on, with their weights; all of them if none is on. */
 export function library(settings: RhythmSettings, style: FigureStyle): Figure[] {
-  const all = [...FIGURES, ...settings.own].filter((f) => f.style === style);
+  let all = [...FIGURES, ...settings.own].filter((f) => f.style === style);
+  if (!FIGURES.some((f) => f.style === style)) all = [...plain(style), ...all];
   const on = all
     .map((f) => ({ ...f, weight: f.weight * (settings.weights[f.id] ?? 1) }))
     .filter((f) => f.weight > 0);
   return on.length > 0 ? on : all;
+}
+
+/** Every figure of a style, switched on or not. */
+export function figuresOfStyle(settings: RhythmSettings, style: FigureStyle): Figure[] {
+  const all = [...FIGURES, ...settings.own].filter((f) => f.style === style);
+  return FIGURES.some((f) => f.style === style) ? all : [...plain(style), ...all];
 }

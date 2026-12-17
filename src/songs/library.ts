@@ -3,7 +3,7 @@
 // left to the page.
 
 import type { Chart } from "./ireal";
-import { checkPiece } from "./piece";
+import { chartBars, checkPiece } from "./piece";
 import type { Piece } from "./piece";
 
 /** Setlists by name, each an ordered list of piece titles. */
@@ -17,7 +17,7 @@ export interface Backup {
 export function chartToPiece(chart: Chart, tags: string[]): Piece {
   return checkPiece({
     title: chart.title,
-    chart: chart.form.map((bar) => bar.join(" ")).join(" | "),
+    chart: chartBars(chart.form, chart.meters).join(" | "),
     ending: chart.form[0][0],
     feels: [chart.feel, chart.feel, chart.feel],
     composer: chart.composer,
@@ -39,14 +39,35 @@ export function addPieces(library: Piece[], incoming: Piece[]) {
   for (const piece of incoming) {
     let title = piece.title;
     for (let n = 2; byTitle.has(title) && byTitle.get(title)!.chart !== piece.chart; n++) title = `${piece.title.slice(0, 74)} (${n})`;
-    if (byTitle.has(title)) known++;
-    else {
+    const same = byTitle.get(title);
+    if (same) {
+      known++;
+      // A song of two playlists belongs to both.
+      const tags = [...new Set([...(same.tags ?? []), ...(piece.tags ?? [])])];
+      if (tags.length > (same.tags?.length ?? 0)) byTitle.set(title, { ...same, tags });
+    } else {
       const next = { ...piece, title };
       byTitle.set(title, next);
       added.push(next);
     }
   }
-  return { library: [...library, ...added], added: added.length, known };
+  return { library: [...byTitle.values()], added: added.length, known };
+}
+
+/**
+ * Removes a playlist, which is a tag: a piece that has no other tag is deleted,
+ * the others only lose this one.
+ */
+export function removeTag(library: Piece[], tag: string) {
+  let deleted = 0;
+  const kept = library.flatMap((piece) => {
+    if (!piece.tags?.includes(tag)) return [piece];
+    const tags = piece.tags.filter((t) => t !== tag);
+    if (tags.length > 0) return [{ ...piece, tags }];
+    deleted++;
+    return [];
+  });
+  return { library: kept, deleted };
 }
 
 export interface Filter {

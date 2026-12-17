@@ -2,7 +2,7 @@
 // "Rootless" means the pianist leaves the root to the bass and plays the
 // 3rd, 7th and colour tones (9th, 13th). Form A starts on the 3rd, form B on the 7th.
 
-import { CHORD_TONES } from "./chords";
+import { CHORD_TONES, colored } from "./chords";
 import { DEFAULT_WEIGHTS, total } from "./rules";
 import type { Penalties, RuleId, RuleWeights } from "./rules";
 import type { Chord, ChordQuality } from "./types";
@@ -40,6 +40,23 @@ const SHAPES: Record<ChordQuality, number[][]> = {
     [3, 6, 10, 12], // b3 b5 b7 R
     [10, 12, 15, 18], // b7 R b3 b5
   ],
+  sus7: [
+    [5, 7, 10, 14], // 4 5 b7 9
+    [10, 14, 17, 19], // b7 9 4 5
+    [5, 10, 14, 21], // 4 b7 9 13
+  ],
+  aug7: [
+    [4, 8, 10, 14], // 3 #5 b7 9
+    [10, 14, 16, 20], // b7 9 3 #5
+  ],
+  min6: [
+    [3, 7, 9, 14], // b3 5 6 9
+    [9, 14, 15, 19], // 6 9 b3 5
+  ],
+  minMaj7: [
+    [3, 7, 11, 14], // b3 5 7 9
+    [11, 14, 15, 19], // 7 9 b3 5
+  ],
 };
 
 /** Dominant chords that resolve to a minor chord get b9 and b13 instead of 9 and 13. */
@@ -61,7 +78,7 @@ function shapesFor(chord: Chord, next?: Chord): number[][] {
 /** V7 → i (down a fifth into a minor or half-diminished chord). */
 function resolvesToMinor(dom: Chord, target: Chord): boolean {
   const fifthDown = (dom.root + 5) % 12 === target.root;
-  return fifthDown && (target.quality === "min7" || target.quality === "min7b5");
+  return fifthDown && ["min7", "min7b5", "min6", "minMaj7"].includes(target.quality);
 }
 
 /** Three-note sets and their inversions: each rotation moves the lowest note up an octave. */
@@ -80,7 +97,7 @@ function place(chord: Chord, shapes: number[][]): number[][] {
   const out: number[][] = [];
   for (const shape of shapes) {
     for (let octave = 2; octave <= 6; octave++) {
-      const notes = shape.map((i) => octave * 12 + chord.root + i);
+      const notes = colored(chord, shape).map((i) => octave * 12 + chord.root + i);
       if (notes[0] >= LOWEST_MIN && notes[0] <= LOWEST_MAX && notes[notes.length - 1] <= HIGHEST) out.push(notes);
     }
   }
@@ -88,7 +105,27 @@ function place(chord: Chord, shapes: number[][]): number[][] {
 }
 
 export function voicingCandidates(chord: Chord, next?: Chord): number[][] {
-  return place(chord, shapesFor(chord, next));
+  return place(chord, [...shapesFor(chord, next), ...tensionShapes(chord)]);
+}
+
+/** Guide tones with everything the symbol writes, for tensions the usual shapes lack. */
+function tensionShapes(chord: Chord): number[][] {
+  if (!chord.color?.add.length) return [];
+  const [third, seventh] = colored(chord, guideTones(chord)).sort((a, b) => a - b);
+  const above = chord.color.add.map((i) => i + 12).filter((i) => i % 12 !== third && i % 12 !== seventh);
+  return [
+    [third, seventh, ...above].sort((a, b) => a - b),
+    [seventh, third + 12, ...above.map((i) => i + 12)].sort((a, b) => a - b),
+    // Close position with the ninth, for a tension that would otherwise stick out.
+    colored(chord, [seventh, 14, third + 12, ...above]),
+    colored(chord, [third, ...above.map((i) => i - 12), seventh, 14]),
+  ];
+}
+
+/** Penalty points of a voicing that leaves out what the symbol writes. */
+function unwritten(chord: Chord, notes: number[]): number {
+  const missing = chord.color?.add.filter((i) => !notes.some((n) => (n - chord.root + 120) % 12 === i)).length ?? 0;
+  return missing * 3;
 }
 
 /** Guide tones only, or with one colour tone: the lean sound of sparse playing. */
@@ -148,6 +185,17 @@ function richShapes(chord: Chord, next?: Chord): number[][] {
       ];
     case "dim7":
       return [[3, 9, 12, 14, 18]];
+    case "sus7":
+      return [
+        [10, 14, 17, 21], // b7 9 4 13
+        [5, 10, 14, 19, 21],
+      ];
+    case "aug7":
+      return [[4, 10, 14, 18, 20]]; // 3 b7 9 #11 b13
+    case "min6":
+      return [[3, 9, 14, 19, 24]];
+    case "minMaj7":
+      return [[3, 11, 14, 19, 21]];
   }
 }
 
@@ -164,14 +212,18 @@ const UPPER: Record<ChordQuality, number[]> = {
   maj6: [14, 19, 21], // 9 5 6
   dim7: [14, 18, 21], // 9 b5 bb7
   min7b5: [17, 20, 24], // 11 b13 R
+  sus7: [14, 19, 21], // 9 5 13
+  aug7: [14, 20, 24], // 9 #5 R
+  min6: [14, 19, 24], // 9 5 R
+  minMaj7: [14, 19, 26], // 9 5 9
 };
 const UPPER_ALTERED = [13, 20, 28]; // b9 b13 3
 
 /** Guide tones as intervals above the root: [3rd, 7th] (the 6th on a maj6 or dim7 chord). */
 function guideTones(chord: Chord): [number, number] {
-  const third = chord.quality === "dom7" || chord.quality === "maj7" || chord.quality === "maj6" ? 4 : 3;
-  const seventh = { dom7: 10, min7: 10, maj7: 11, maj6: 9, dim7: 9, min7b5: 10 }[chord.quality];
-  return [third, seventh];
+  const third = chord.quality === "sus7" ? 5 : ["dom7", "maj7", "maj6", "aug7"].includes(chord.quality) ? 4 : 3;
+  const seventh = { dom7: 10, min7: 10, maj7: 11, maj6: 9, dim7: 9, min7b5: 10, sus7: 10, aug7: 10, min6: 9, minMaj7: 11 }[chord.quality];
+  return [chord.color?.swap[third] ?? third, chord.color?.swap[seventh] ?? seventh];
 }
 
 const LH_LOWEST_MIN = 46; // Bb2
@@ -179,7 +231,10 @@ const LH_LOWEST_MAX = 57; // A3
 
 export function spreadCandidates(chord: Chord, next?: Chord): number[][] {
   const [third, seventh] = guideTones(chord);
-  const upper = chord.quality === "dom7" && next && resolvesToMinor(chord, next) ? UPPER_ALTERED : UPPER[chord.quality];
+  const usual = colored(chord, chord.quality === "dom7" && next && resolvesToMinor(chord, next) ? UPPER_ALTERED : UPPER[chord.quality]);
+  // What the symbol writes takes the first places of the right hand.
+  const written = (chord.color?.add ?? []).filter((i) => i !== third && i !== seventh);
+  const upper = written.length ? [...written, ...usual.filter((i) => !written.includes(i % 12))].slice(0, 3) : usual;
   const out: number[][] = [];
   for (const [a, b] of [
     [third, seventh],
@@ -238,7 +293,7 @@ export function candidatesFor(request: VoiceRequest, weights: RuleWeights = DEFA
   const { chord, next, color, intensity } = request;
   // A family with a weight below 1 is chosen less readily, above 1 more readily.
   const family = (name: Family, list: number[][], style: number) =>
-    weights[name] > 0 ? list.map((notes) => ({ notes, family: name, style: style + (1 - weights[name]) * 5 })) : [];
+    weights[name] > 0 ? list.map((notes) => ({ notes, family: name, style: style + (1 - weights[name]) * 5 + unwritten(chord, notes) })) : [];
   const rootless = voicingCandidates(chord, next);
   const all = request.guitar
     ? [
@@ -251,6 +306,10 @@ export function candidatesFor(request: VoiceRequest, weights: RuleWeights = DEFA
         ...(color > 0.3 ? family("rich", place(chord, richShapes(chord, next)), (1 - color) * 6) : []),
         ...family("spread", spreadCandidates(chord, next), Math.abs(intensity - 0.7) * 5 + (1 - color) * 2),
       ];
+  // Voicings with none of what the symbol writes are only a last resort.
+  const wanted = chord.color?.add ?? [];
+  const faithful = wanted.length ? all.filter((c) => c.notes.some((n) => wanted.includes((n - chord.root + 120) % 12))) : all;
+  if (faithful.length > 0) return faithful;
   if (all.length > 0) return all;
   return (request.guitar ? guitarCandidates(chord, next) : rootless).map((notes) => ({ notes, family: "rootless", style: 0 }));
 }
@@ -481,10 +540,11 @@ export function guitarCandidates(chord: Chord, next?: Chord): number[][] {
     [seventh, third + 12, fifth + 12],
     [third, fifth, seventh],
     [seventh, ninth, third + 12],
+    ...tensionShapes(chord),
   ];
   const out: number[][] = [];
   for (const shape of shapes) {
-    const notes = [...shape].sort((a, b) => a - b);
+    const notes = colored(chord, shape).sort((a, b) => a - b);
     for (let octave = 2; octave <= 5; octave++) {
       const placed = notes.map((i) => octave * 12 + chord.root + i);
       if (placed[0] >= 46 && placed[0] <= 60) out.push(placed);

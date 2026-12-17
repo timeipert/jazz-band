@@ -1,6 +1,6 @@
 // Chord schemes to play over. They are common harmonic patterns (blues, rhythm
 // changes, turnarounds), not the lead sheets of protected compositions.
-// One or two chords per bar; every form has a multiple of four bars.
+// One or two chords per bar here (the app allows four); every form has a multiple of four bars.
 
 import { createRng } from "../engine/rng";
 import { presetCurves } from "../engine/curves";

@@ -1,15 +1,19 @@
 // Reads MusicXML, the common exchange format of notation programs: melody and
 // chord symbols of the first part. Plain (.musicxml, .xml) and zipped (.mxl).
-// Only 4/4 is supported; repeats and endings are not unfolded.
+// Repeats and endings are not unfolded.
 
 import { parseChord } from "../engine/chords";
-import { BAR_TICKS, normalize, TICKS } from "../engine/score";
+import { placeChords } from "./place";
+import { meterOf } from "../engine/meter";
+import { normalize, TICKS } from "../engine/score";
 import type { BarEntry, Bars } from "../engine/score";
 
 export interface Imported {
   title: string;
   /** Chord symbols per bar, or null if the file has none. */
   chart: string[][] | null;
+  /** Time signature of each bar without the pickup. */
+  meters: string[];
   bars: Bars;
   /** Number of bars without the pickup. */
   length: number;
@@ -130,9 +134,14 @@ function suffix(kind: string): [string, boolean] {
     "dominant-13th": "13",
     "half-diminished": "m7b5",
     "diminished-seventh": "dim7",
+    "suspended-fourth": "7sus",
+    augmented: "7#5",
+    "augmented-seventh": "7#5",
+    "minor-sixth": "m6",
+    "major-minor": "m^7",
   };
   if (kind in exact) return [exact[kind], false];
-  if (kind.startsWith("minor") || kind === "major-minor") return ["m7", true];
+  if (kind.startsWith("minor")) return ["m7", true];
   if (kind.startsWith("diminished")) return ["dim7", true];
   if (kind.startsWith("major")) return ["maj7", true];
   return ["7", true];
@@ -152,6 +161,8 @@ export function readMusicXml(source: string): Imported {
   let transpose = 0;
   let voice = "";
   let bar = 0;
+  let meter = meterOf("4/4");
+  const meters: string[] = [];
 
   const measures = part.children.filter((c) => c.tag === "measure");
   for (const [index, measure] of measures.entries()) {
@@ -166,9 +177,7 @@ export function readMusicXml(source: string): Imported {
       if (element.tag === "attributes") {
         divisions = number(element, "divisions") || divisions;
         const time = child(element, "time");
-        if (time && (value(time, "beats") !== "4" || value(time, "beat-type") !== "4")) {
-          throw new Error(`Only 4/4 is supported; the file changes to ${value(time, "beats")}/${value(time, "beat-type")}.`);
-        }
+        if (time) meter = meterOf(`${value(time, "beats")}/${value(time, "beat-type")}`);
         const moved = child(element, "transpose");
         if (moved) transpose = number(moved, "chromatic") + 12 * number(moved, "octave-change");
       } else if (element.tag === "barline") {
@@ -181,9 +190,24 @@ export function readMusicXml(source: string): Imported {
         const pitch = STEPS[value(root, "root-step")] + number(root, "root-alter") + transpose;
         const [ending, simplified] = suffix(value(element, "kind"));
         if (simplified) warnings.add("Some chord kinds were simplified.");
-        if (child(element, "bass")) warnings.add("Bass notes of slash chords were left out.");
+        // Added or altered degrees, for example a flat ninth on a dominant chord.
+        const degrees = element.children
+          .filter((c) => c.tag === "degree" && value(c, "degree-type") !== "subtract")
+          .map((c) => (["b", "", "#"][number(c, "degree-alter") + 1] ?? "") + number(c, "degree-value"))
+          .join("");
+        let full = ending;
+        if (degrees) {
+          try {
+            parseChord(`C${ending}${degrees}`);
+            full = ending + degrees;
+          } catch {
+            warnings.add("Some added or altered chord degrees were left out.");
+          }
+        }
+        const low = child(element, "bass");
+        const bass = low ? `/${NAMES[(STEPS[value(low, "bass-step")] + number(low, "bass-alter") + transpose + 120) % 12]}` : "";
         const offset = (number(element, "offset") / divisions) * TICKS;
-        chords.push({ tick: at + offset, symbol: NAMES[(pitch + 120) % 12] + ending });
+        chords.push({ tick: at + offset, symbol: NAMES[(pitch + 120) % 12] + full + bass });
       } else if (element.tag === "note") {
         if (child(element, "grace") || child(element, "cue")) continue;
         const length = (number(element, "duration") / divisions) * TICKS;
@@ -215,12 +239,16 @@ export function readMusicXml(source: string): Imported {
     }
 
     longest = Math.max(longest, at);
-    const pickup = index === 0 && (measure.attributes.implicit === "yes" || measure.attributes.number === "0") && longest < BAR_TICKS - 1;
-    if (!pickup) bar++;
+    const size = meter.beats * TICKS;
+    const pickup = index === 0 && (measure.attributes.implicit === "yes" || measure.attributes.number === "0") && longest < size - 1;
+    if (!pickup) {
+      bar++;
+      meters.push(meter.sig);
+    }
     if (bar > MAX_BARS) throw new Error(`The score is longer than ${MAX_BARS} bars.`);
     // A pickup is shifted to the end of its own bar.
-    const shift = pickup ? BAR_TICKS - longest : 0;
-    const written = normalize(notes.map((n) => ({ ...n, tick: n.tick + shift })));
+    const shift = pickup ? size - longest : 0;
+    const written = normalize(notes.map((n) => ({ ...n, tick: n.tick + shift })), new Map(), size);
     if (written.length > 0) bars[pickup ? 0 : bar] = written;
     if (!pickup) for (const c of chords) harmonies.push({ bar, ...c });
   }
@@ -231,15 +259,13 @@ export function readMusicXml(source: string): Imported {
     let running = harmonies[0].symbol;
     chart = Array.from({ length: bar }, (_, i) => {
       const here = harmonies.filter((h) => h.bar === i + 1);
-      const early = here.filter((h) => h.tick < BAR_TICKS / 2 - 1);
-      const late = here.filter((h) => h.tick >= BAR_TICKS / 2 - 1);
-      if (early.length > 1 || late.length > 1) warnings.add("A bar holds two chords at most; further chords were left out.");
-      const first = early[0]?.symbol ?? running;
-      const second = late[0]?.symbol;
+      const written = here.map((h) => ({ beat: h.tick / TICKS, symbol: h.symbol }));
+      // A bar that begins without a symbol keeps the chord before.
+      if (!written.some((c) => c.beat < 0.5)) written.unshift({ beat: 0, symbol: running });
       running = here[here.length - 1]?.symbol ?? running;
-      return second && second !== first ? [first, second] : [first];
+      return placeChords(written, meterOf(meters[i]), warnings);
     });
     for (const symbol of chart.flat()) parseChord(symbol);
   }
-  return { title: title.slice(0, 80), chart, bars, length: bar, warnings: [...warnings] };
+  return { title: title.slice(0, 80), chart, meters, bars, length: bar, warnings: [...warnings] };
 }

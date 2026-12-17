@@ -1,13 +1,14 @@
 // The pianist's rhythm figures, drawn on a grid of eighths: each can be switched
 // off, preferred or heard alone, and own figures can be drawn.
 
-import { FIGURES } from "../engine/figures";
+import { eighthsOf, FIGURES, figuresOfStyle } from "../engine/figures";
 import type { Figure, FigureStyle, RhythmSettings, Stab } from "../engine/figures";
 
 const STYLES: { id: FigureStyle; name: string }[] = [
   { id: "swing", name: "Swing" },
   { id: "twoFeel", name: "Two-feel" },
   { id: "bossa", name: "Bossa nova" },
+  ...["3/4", "5/4", "6/8", "6/4", "7/4", "2/4", "12/8", "2/2", "3/2"].map((id) => ({ id, name: id })),
 ];
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => {
@@ -18,21 +19,22 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", 
 };
 
 /** The two bars of a figure as sixteen boxes; a filled run is a chord and its length. */
-export function figurePicture(stabs: Stab[]): HTMLElement {
+export function figurePicture(stabs: Stab[], perBar = 8): HTMLElement {
   const grid = element("div", "figure-grid");
+  grid.style.gridTemplateColumns = `repeat(${perBar * 2}, 1fr)`;
   grid.setAttribute("role", "img");
   grid.setAttribute(
     "aria-label",
-    stabs.map(([p, l]) => `bar ${Math.floor(p / 8) + 1} beat ${Math.floor((p % 8) / 2) + 1}${p % 2 ? " and" : ""}, ${l} eighths`).join("; "),
+    stabs.map(([p, l]) => `bar ${Math.floor(p / perBar) + 1} beat ${Math.floor((p % perBar) / 2) + 1}${p % 2 ? " and" : ""}, ${l} eighths`).join("; "),
   );
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < perBar * 2; i++) {
     const cell = element("span");
-    cell.textContent = i % 2 ? "" : String((i % 8) / 2 + 1);
+    cell.textContent = i % 2 ? "" : String((i % perBar) / 2 + 1);
     const from = stabs.find(([p]) => p === i);
     const inside = stabs.find(([p, l]) => i > p && i < p + l);
     if (from) cell.className = "on";
     else if (inside) cell.className = "held";
-    if (i === 8) cell.classList.add("bar");
+    if (i === perBar) cell.classList.add("bar");
     grid.append(cell);
   }
   return grid;
@@ -46,7 +48,7 @@ export function createRhythmbook(container: HTMLElement, settings: RhythmSetting
   let rows = new Map<string, HTMLElement>();
 
   const weightOf = (f: Figure) => settings.weights[f.id] ?? 1;
-  const all = () => [...FIGURES, ...settings.own].filter((f) => f.style === style);
+  const all = () => figuresOfStyle(settings, style);
 
   function changed() {
     render();
@@ -73,7 +75,7 @@ export function createRhythmbook(container: HTMLElement, settings: RhythmSetting
       for (const f of all()) settings.weights[f.id] = f.id === figure.id ? 1 : 0;
       changed();
     });
-    line.append(element("span", "figure-name", figure.name), figurePicture(figure.stabs), select, alone);
+    line.append(element("span", "figure-name", figure.name), figurePicture(figure.stabs, eighthsOf(style)), select, alone);
     if (settings.own.includes(figure)) {
       const remove = element("button", "", "delete");
       remove.addEventListener("click", () => {
@@ -90,11 +92,13 @@ export function createRhythmbook(container: HTMLElement, settings: RhythmSetting
   function editor() {
     const box = element("div", "figure own-figure");
     const grid = element("div", "figure-grid editable");
-    for (let i = 0; i < 16; i++) {
+    const perBar = eighthsOf(style);
+    grid.style.gridTemplateColumns = `repeat(${perBar * 2}, 1fr)`;
+    for (let i = 0; i < perBar * 2; i++) {
       const stab = draft.find(([p, l]) => i >= p && i < p + l);
-      const cell = element("button", stab ? (stab[0] === i ? "on" : "held") : "", i % 2 ? "" : String((i % 8) / 2 + 1));
-      if (i === 8) cell.classList.add("bar");
-      cell.setAttribute("aria-label", `Bar ${Math.floor(i / 8) + 1}, ${i % 2 ? "and of " : "beat "}${Math.floor((i % 8) / 2) + 1}`);
+      const cell = element("button", stab ? (stab[0] === i ? "on" : "held") : "", i % 2 ? "" : String((i % perBar) / 2 + 1));
+      if (i === perBar) cell.classList.add("bar");
+      cell.setAttribute("aria-label", `Bar ${Math.floor(i / perBar) + 1}, ${i % 2 ? "and of " : "beat "}${Math.floor((i % perBar) / 2) + 1}`);
       // Click: short chord, then longer by an eighth each click on the box after it, or off.
       cell.addEventListener("click", () => {
         const before = draft.find(([p, l]) => p + l === i && !stab);
@@ -176,7 +180,7 @@ export function createRhythmbook(container: HTMLElement, settings: RhythmSetting
       if (id === playing) return;
       rows.get(playing)?.classList.remove("playing");
       playing = id;
-      const sounding = [...FIGURES, ...settings.own].find((f) => f.id === id);
+      const sounding = [...FIGURES, ...settings.own, ...STYLES.flatMap((s) => figuresOfStyle(settings, s.id))].find((f) => f.id === id);
       // Not while a figure is being drawn: switching would throw the drawing away.
       if (sounding && sounding.style !== style && draft.length === 0) {
         style = sounding.style;

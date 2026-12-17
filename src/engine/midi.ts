@@ -52,13 +52,21 @@ function nameEvent(name: string): number[] {
 }
 
 /** Writes the performed timing (swing and placement included) into a MIDI file at a fixed tempo. */
-export function toMidi(events: NoteEvent[], opts: TimingOptions): Uint8Array<ArrayBuffer> {
+export function toMidi(
+  events: NoteEvent[],
+  opts: TimingOptions,
+  /** Time signatures and the beat (count-in included) from which each holds. */
+  meters: { beat: number; sig: string }[] = [{ beat: 0, sig: "4/4" }],
+): Uint8Array<ArrayBuffer> {
   const ticksPerSecond = (opts.tempo / 60) * PPQ;
   const usPerQuarter = Math.round(60_000_000 / opts.tempo);
   const tempoTrack = trackOf([
     { tick: 0, bytes: nameEvent("tempo") },
     { tick: 0, bytes: [0xff, 0x51, 0x03, (usPerQuarter >> 16) & 255, (usPerQuarter >> 8) & 255, usPerQuarter & 255] },
-    { tick: 0, bytes: [0xff, 0x58, 0x04, 4, 2, 24, 8] },
+    ...meters.map(({ beat, sig }) => {
+      const [num, den] = sig.split("/").map(Number);
+      return { tick: Math.round(beat * PPQ), bytes: [0xff, 0x58, 0x04, num, Math.log2(den), 24, 8] };
+    }),
   ]);
 
   const tracks = (["piano", "bass", "drums", "melody"] as Instrument[])

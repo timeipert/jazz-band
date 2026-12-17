@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Jazz band – listening prototype</title>
+    <title>Jazz band – play-along</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <header>
       <div class="bar">
-        <h1>Jazz band <span class="sub">listening prototype</span></h1>
+        <h1>Jazz band <span class="sub">play-along</span></h1>
         <label>Chords <select id="scheme"></select></label>
         <label>Instrument <select id="comp">
           <option value="piano">Piano</option>
@@ -27,17 +27,26 @@
         <button role="tab" data-view="play">Play <kbd>1</kbd></button>
         <button role="tab" data-view="library">Library <kbd>2</kbd></button>
         <button role="tab" data-view="song">Song <kbd>3</kbd></button>
-        <button role="tab" data-view="score">Score <kbd>4</kbd></button>
-        <button role="tab" data-view="rhythm">Rhythm <kbd>5</kbd></button>
-        <button role="tab" data-view="style">Style <kbd>6</kbd></button>
-        <button role="tab" data-view="mixer">Mixer <kbd>7</kbd></button>
-        <button role="tab" data-view="voicings">Voicings <kbd>8</kbd></button>
+        <button role="tab" data-view="score" class="desk">Score <kbd>4</kbd></button>
+        <button role="tab" data-view="rhythm" class="desk">Rhythm <kbd>5</kbd></button>
+        <button role="tab" data-view="style" class="desk">Style <kbd>6</kbd></button>
+        <button role="tab" data-view="mixer" class="desk">Mixer <kbd>7</kbd></button>
+        <button role="tab" data-view="voicings" class="desk">Voicings <kbd>8</kbd></button>
+        <button id="allViews" class="phone-only" aria-pressed="false">More</button>
       </nav>
     </header>
 
     <main>
       <section id="view-play" class="view" role="tabpanel" aria-label="Play">
         <div class="title"><h2 id="songTitle"></h2><span id="songInfo" class="hint"></span></div>
+        <div class="controls">
+          <span class="key">Transpose
+            <button id="keyDown" aria-label="One half step down">−</button>
+            <output id="keyName"></output>
+            <button id="keyUp" aria-label="One half step up">+</button>
+          </span>
+          <label>Read in <select id="reading"></select></label>
+        </div>
         <div class="now-panel">
           <div class="now-chord"><span id="nowChord">–</span><span id="nextChord" class="hint"></span></div>
           <div class="now-rhythm"><span class="hint">What the chord instrument strikes in these two bars</span><div id="nowRhythm"></div></div>
@@ -79,17 +88,28 @@
           <button id="removeFromList">Remove from setlist</button>
           <button id="deleteList">Delete setlist</button>
         </fieldset>
+        <div id="playlists" class="playlists"></div>
         <p class="hint"><span id="pieceCount"></span></p>
         <div id="pieceList" class="pieces"></div>
+        <h2>Standard playlists</h2>
+        <p class="hint">iReal Pro publishes playlists written by its users, among them “Jazz 1460”, “Latin 50” and
+          “Blues 50”. This app cannot download them itself; their server does not allow other pages to read it.
+          Open the page, copy the link of a playlist (right click or long press, “Copy link”), come back and press
+          the button. On a computer the link can also be dragged here.</p>
+        <div class="controls">
+          <a class="button" href="https://www.irealpro.com/main-playlists" target="_blank" rel="noopener">1. Open the playlist page</a>
+          <button id="pasteImport">2. Import the copied link</button>
+        </div>
         <h2>Import and backup</h2>
         <p class="hint">Paste <code>irealb://</code> links (a song or a playlist), or load a file that iReal Pro exported.
-          Charts stay in this browser. They are reduced to 4/4 with at most two chords per bar.</p>
+          Charts stay in this browser. Up to four chords per bar are kept; rarer chord kinds are simplified.</p>
         <textarea id="irealText" rows="3" spellcheck="false" aria-label="iReal links"></textarea>
         <div class="controls">
           <button id="importLinks">Import links</button>
           <button id="importFile">Load file</button>
           <input id="libraryFile" type="file" accept=".html,.htm,.txt,.json" hidden />
           <button id="exportLibrary">Save a backup</button>
+          <button id="shareLibrary" hidden>Share backup</button>
           <button id="deleteShown">Delete the pieces shown</button>
         </div>
         <p id="libraryStatus" class="hint" role="status"></p>
@@ -109,10 +129,10 @@
         </div>
         <div id="editor" class="editor" hidden>
           <label>Title <input id="pieceTitle" type="text" maxlength="80" /></label>
-          <label>Chords: bars separated by | or a new line, one or two chords per bar
+          <label>Chords: bars separated by | or a new line, one to four chords per bar, / holds the chord before
             <textarea id="chart" rows="8" spellcheck="false"></textarea></label>
           <label>Final chord <input id="ending" type="text" maxlength="10" /></label>
-          <p class="hint">For example: F7 | Bb7 | Cm7 F7. Known: 7, 9, 13, 7b9, 7alt, m7, m9, maj7, 6, m7b5, dim7.</p>
+          <p class="hint">For example: F7 | Bb7 | Cm7 F7. Another time: 3/4 Cm7 | F7 (it holds until the next one; also 5/4, 6/8, 7/4 …). Known: 7, 9, 13, 7b9, 7alt, m7, m9, maj7, 6, m7b5, dim7.</p>
           <p id="editorError" class="error" role="alert"></p>
           <div class="controls"><button id="applyPiece">Use these chords</button><button id="cancelPiece">Cancel</button></div>
         </div>

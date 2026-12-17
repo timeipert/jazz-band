@@ -6,14 +6,18 @@
 // about 68 % roots on a new chord; approaches to the next root mostly by
 // semitone from above (27 %) or below (21 %), then whole step, fourth, fifth.
 
-import { CHORD_SCALES, CHORD_TONES, nearest, notesInRange, pitchClassesOf } from "./chords";
+import { chordScale, chordTones, nearest, notesInRange, pitchClassesOf } from "./chords";
 import { RESPONSE } from "./response";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
 import type { Rng } from "./rng";
 import type { Phrase } from "./plan";
-import { BEATS_PER_BAR } from "./types";
+import { groupStarts } from "./meter";
+import { isBusy } from "./types";
 import type { Chord, NoteEvent } from "./types";
+
+/** The pitch class the bass owes a chord: its root, or the note after the slash. */
+const low = (chord: Chord) => chord.bass ?? chord.root;
 
 /** Range of the walking line on an upright bass: E1 to D3. */
 export const BASS_LO = 28;
@@ -47,20 +51,21 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
       midi,
       velocity: Math.round(Math.max(1, Math.min(127, velocity))),
       jitterMs: rng.range(-4, 4),
-      bar: Math.floor(beat / BEATS_PER_BAR),
+      bar: timeline.barAt(Math.max(0, beat)).index,
       tag,
     });
     prev = midi;
   };
 
   const phraseOf = (beat: number) => {
-    const bar = Math.floor(beat / BEATS_PER_BAR);
+    const bar = timeline.barAt(beat).index;
     return phrases.find((p) => bar >= p.startBar && bar < p.startBar + p.bars.length);
   };
   /** True on the last beat of a phrase in which the bandleader gave the fill to the bass. */
   const bassFills = (beat: number) => {
     const p = phraseOf(beat);
-    return p?.fill === "bass" && beat === (p.startBar + p.bars.length) * BEATS_PER_BAR - 1;
+    const last = p?.bars[p.bars.length - 1];
+    return p?.fill === "bass" && !!last && beat === last.start + last.beats - 1;
   };
 
   /** Beats where the bass rests because a hit is held. */
@@ -70,27 +75,54 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
   const strength = (beat: number) => (timeline.barAt(beat).expression.intensity - 0.5) * 16;
 
   for (const bar of timeline.bars) {
-    const start = bar.index * BEATS_PER_BAR;
+    const start = bar.start;
 
     if (bar.isEnding) {
       if (!silent(start) && !timeline.hits.some((h) => h.final)) {
-        add(start, nearest(bar.slots[0].chord.root, 33, BASS_LO, BASS_HI), 4, 92, "ending");
+        add(start, nearest(low(bar.slots[0].chord), 33, BASS_LO, BASS_HI), bar.beats, 92, "ending");
       }
       continue;
     }
 
-    if (bar.plan.bass === "bossa") {
+    if (isBusy(bar) && (bar.plan.bass !== "swing" || bar.meter.compound)) {
+      busyBar(bar);
+    } else if (bar.meter.compound) {
+      compoundBar(bar);
+    } else if (bar.plan.bass === "bossa" && bar.meter.sig === "4/4") {
       bossaBar(start);
-    } else if (bar.plan.bass === "halftime") {
+    } else if (bar.plan.bass === "halftime" || bar.plan.bass === "bossa") {
       halftimeBar(start);
     } else {
-      for (let b = 0; b < BEATS_PER_BAR; b++) walkBeat(start + b);
+      for (let b = 0; b < bar.beats; b++) walkBeat(start + b);
     }
 
-    for (const hit of timeline.hits.filter((h) => h.beat >= start && h.beat < start + BEATS_PER_BAR)) {
+    for (const hit of timeline.hits.filter((h) => h.beat >= start && h.beat < start + bar.beats)) {
       // The hit plays the root of the chord it lands on (anticipated if it falls on an offbeat).
       const chord = timeline.chordAt(hit.beat + 0.5);
-      add(hit.beat, nearest(chord.root, hit.final ? 33 : prev, BASS_LO, BASS_HI), hitLength(hit), [90, 100, 108][hit.strength - 1], "hit");
+      add(hit.beat, nearest(low(chord), hit.final ? 33 : prev, BASS_LO, BASS_HI), hitLength(hit), [90, 100, 108][hit.strength - 1], "hit");
+    }
+  }
+
+  /** A bar with many chords, outside a walking line: the root of each. */
+  function busyBar(bar: (typeof timeline.bars)[number]) {
+    bar.slots.forEach((slot, i) => {
+      const beat = bar.start + slot.beat;
+      if (silent(beat) || timeline.hits.some((h) => h.beat === beat)) return;
+      const until = bar.slots[i + 1]?.beat ?? bar.beats;
+      add(beat, rootNote(slot.chord), hitWithin(beat + 0.25, beat + 1) ? 0.45 : until - slot.beat - 0.1, rng.range(86, 94) + strength(beat));
+    });
+  }
+
+  /** 6/8 and 12/8: one note per dotted quarter, the root where a chord starts, else the fifth. */
+  function compoundBar(bar: (typeof timeline.bars)[number]) {
+    for (const [i, offset] of groupStarts(bar.meter).entries()) {
+      const beat = bar.start + offset;
+      if (silent(beat) || timeline.hits.some((h) => h.beat === beat)) continue;
+      const chord = timeline.chordAt(beat);
+      const note = chordStartsAt(beat)
+        ? rootNote(chord)
+        : nearest((chord.root + chordTones(chord)[2]) % 12, prev, BASS_LO, BASS_HI);
+      add(beat, note, hitWithin(beat + 0.25, beat + 1.5) ? 0.45 : bar.meter.groups[i] - 0.1, rng.range(84, 92) + strength(beat));
     }
   }
 
@@ -102,14 +134,14 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
     for (const half of [0, 2]) {
       const beat = start + half;
       const chord = timeline.chordAt(beat);
-      const root = nearest(chord.root, 36, BASS_LO, BASS_HI - 8);
-      const fifth = nearest((chord.root + CHORD_TONES[chord.quality][2]) % 12, root + 5, BASS_LO, BASS_HI);
+      const root = nearest(low(chord), 36, BASS_LO, BASS_HI - 8);
+      const fifth = nearest((chord.root + chordTones(chord)[2]) % 12, root + 5, BASS_LO, BASS_HI);
       const note = half === 0 || bar.slots.length === 2 ? root : fifth;
       if (free(beat)) add(beat, note, hitWithin(beat + 0.5, beat + 2) ? 1 : 1.45, velocity());
       const pickup = beat + 1.5;
       if (free(pickup) && !hitWithin(pickup, pickup + 0.5)) {
         const nextChord = timeline.chordAt(beat + 2);
-        const towards = half === 0 && bar.slots.length === 1 ? fifth : nearest(nextChord.root, 36, BASS_LO, BASS_HI - 8);
+        const towards = half === 0 && bar.slots.length === 1 ? fifth : nearest(low(nextChord), 36, BASS_LO, BASS_HI - 8);
         add(pickup, towards, 0.45, velocity() - 22, "pickup");
       }
     }
@@ -117,10 +149,10 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
 
   /** Where the root of a chord that starts now should sit. */
   function rootNote(chord: Chord): number {
-    const note = nearest(chord.root, Math.round((prev * 2 + CENTER) / 3), BASS_LO, BASS_HI);
+    const note = nearest(low(chord), Math.round((prev * 2 + CENTER) / 3), BASS_LO, BASS_HI);
     // Repeating the same note on a chord change sounds stuck: take the other octave.
     if (note !== prev) return note;
-    const other = nearest(chord.root, note > CENTER ? note - 12 : note + 12, BASS_LO, BASS_HI);
+    const other = nearest(low(chord), note > CENTER ? note - 12 : note + 12, BASS_LO, BASS_HI);
     return other;
   }
 
@@ -140,8 +172,9 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
     if (promised?.beat === beat) return promised.midi;
     const root = rootNote(chord);
     // A semitone or whole-step approach resolves to the root.
-    if (Math.abs(root - prev) <= 2 || rng.chance(0.65)) return root;
-    const [, third, fifth] = CHORD_TONES[chord.quality];
+    // A slash chord names its bass note.
+    if (chord.bass !== undefined || Math.abs(root - prev) <= 2 || rng.chance(0.65)) return root;
+    const [, third, fifth] = chordTones(chord);
     return nearest((chord.root + rng.pick([third, fifth])) % 12, prev, BASS_LO, BASS_HI);
   }
 
@@ -152,10 +185,10 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
    */
   function tripletDrop(beat: number, velocity: number): boolean {
     const landing = beat + 1;
-    if (hitWithin(beat, landing + 1) || silent(beat) || landing >= timeline.length - BEATS_PER_BAR) return false;
+    if (hitWithin(beat, landing + 1) || silent(beat) || landing >= timeline.bars[timeline.bars.length - 1].start) return false;
     const chord = timeline.chordAt(landing);
-    const target = nearest(chord.root, 33, BASS_LO, BASS_LO + 11);
-    const [, third, fifth, seventh] = CHORD_TONES[chord.quality];
+    const target = nearest(low(chord), 33, BASS_LO, BASS_LO + 11);
+    const [, third, fifth, seventh] = chordTones(chord);
     const notes = (target + 12 + third <= DROP_HI ? [12 + third, 12, fifth] : [12, seventh, fifth]).map((i) => target + i);
     add(beat, notes[0], 0.34, velocity + 4, "drop");
     add(beat + 1 / 3, notes[1], 0.34, velocity - 16, "drop");
@@ -192,8 +225,8 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
 
   /** Inner beats: scale tones that move towards the target in a line that keeps its direction. */
   function passing(chord: Chord, target: number, beatsLeft: number, strong: boolean): number {
-    const scale = notesInRange(pitchClassesOf(chord, CHORD_SCALES[chord.quality]), BASS_LO, BASS_HI);
-    const tones = pitchClassesOf(chord, CHORD_TONES[chord.quality]);
+    const scale = notesInRange(pitchClassesOf(chord, chordScale(chord)), BASS_LO, BASS_HI);
+    const tones = pitchClassesOf(chord, chordTones(chord));
     const last = events.length > 1 ? events[events.length - 2].midi! : prev;
     const direction = Math.sign(prev - last);
     // Aim a few notes past a near target, so the line has somewhere to travel.
@@ -226,40 +259,45 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
     const phrase = phraseOf(start);
     const { ornaments } = bar.expression;
     const velocity = () => rng.range(86, 94) + strength(start);
-    const nextBar = start + BEATS_PER_BAR;
+    const nextBar = start + bar.beats;
+    const { split } = bar.meter;
     const chord = timeline.chordAt(start);
 
     if (!silent(start) && !timeline.hits.some((h) => h.beat === start)) {
       const root = promised?.beat === start ? promised.midi : rootNote(chord);
-      add(start, root, hitWithin(start + 0.5, start + 2) ? 1.4 : 1.9, velocity());
+      add(start, root, hitWithin(start + 0.5, start + split) ? Math.min(1.4, split - 0.1) : split - 0.1, velocity());
     }
 
-    const third = start + 2;
+    const third = start + split;
     if (silent(third) || timeline.hits.some((h) => h.beat === third)) return;
     const here = timeline.chordAt(third);
     let second: number;
     if (bar.slots.length === 2) {
       second = rootNote(here);
     } else if (phrase?.bassPattern === "third") {
-      second = nearest((here.root + CHORD_TONES[here.quality][1]) % 12, prev + 3, BASS_LO, BASS_HI);
+      second = nearest((here.root + chordTones(here)[1]) % 12, prev + 3, BASS_LO, BASS_HI);
     } else {
       // The fifth below a high root, above a low one.
-      second = nearest((here.root + CHORD_TONES[here.quality][2]) % 12, prev + (prev > CENTER ? -5 : 7), BASS_LO, BASS_HI);
+      second = nearest((here.root + chordTones(here)[2]) % 12, prev + (prev > CENTER ? -5 : 7), BASS_LO, BASS_HI);
     }
 
     const free = !hitWithin(third + 0.5, nextBar + 1);
     const lastBar = !!phrase && bar.index === phrase.startBar + phrase.bars.length - 1;
-    const drop = free && bassFills(start + 3);
+    // In short bars the second note already is the last beat: no room for a figure after it.
+    const room = bar.beats - split >= 2;
+    const last = nextBar - 1;
+    const drop = room && free && bassFills(last);
     // A pickup belongs to the end of the phrase, now and then to the middle of it.
     const middle = !!phrase && bar.index === phrase.startBar + 1;
-    const pickup = free && !drop && ((lastBar && phrase?.fill === "none" && rng.chance(0.3 + ornaments)) || (middle && rng.chance(ornaments * 0.6)));
+    const pickup = room && free && !drop && ((lastBar && phrase?.fill === "none" && rng.chance(0.3 + ornaments)) || (middle && rng.chance(ornaments * 0.6)));
 
-    add(third, second, drop || pickup ? 0.95 : free ? 1.9 : 1.4, velocity());
+    const rest = bar.beats - split - 0.1;
+    add(third, second, drop || pickup ? last - third - 0.05 : free ? rest : Math.min(1.4, rest), velocity());
     if (drop) {
-      tripletDrop(start + 3, velocity());
+      tripletDrop(last, velocity());
     } else if (pickup) {
-      const target = nearest(timeline.chordAt(nextBar).root, Math.round((prev * 2 + CENTER) / 3), BASS_LO + 1, BASS_HI - 2);
-      add(start + 3, approachNote(target), 0.95, velocity() - 8, "pickup");
+      const target = nearest(low(timeline.chordAt(nextBar)), Math.round((prev * 2 + CENTER) / 3), BASS_LO + 1, BASS_HI - 2);
+      add(last, approachNote(target), 0.95, velocity() - 8, "pickup");
       promised = { beat: nextBar, midi: target };
     }
   }

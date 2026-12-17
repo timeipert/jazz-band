@@ -1,7 +1,7 @@
 // The library view: import, search, tags, setlists and backup.
 
 import { readIreal } from "../songs/ireal";
-import { addPieces, allTags, chartToPiece, readBackup, search } from "../songs/library";
+import { addPieces, allTags, chartToPiece, readBackup, removeTag, search } from "../songs/library";
 import type { Setlists } from "../songs/library";
 import type { Piece } from "../songs/piece";
 
@@ -71,6 +71,7 @@ export function createRepertoire(options: RepertoireOptions) {
       }),
     );
     const total = options.pieces().length;
+    renderPlaylists();
     $<HTMLSpanElement>("pieceCount").textContent =
       total === 0
         ? "No pieces yet."
@@ -82,6 +83,40 @@ export function createRepertoire(options: RepertoireOptions) {
     if (document.activeElement !== tagsInput) tagsInput.value = own?.tags?.join(", ") ?? "";
     for (const id of ["moveUp", "moveDown", "removeFromList", "deleteList"]) $<HTMLButtonElement>(id).disabled = !inList;
     options.onSetlist();
+  }
+
+  /** The playlists (tags) with their size, each to be shown or deleted. */
+  function renderPlaylists() {
+    const counts = new Map<string, number>();
+    for (const tag of options.pieces().flatMap((p) => p.tags ?? [])) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    $("playlists").replaceChildren(
+      ...[...counts]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([tag, count]) => {
+          const chip = element("span", "", "playlist");
+          const show = element("button", `${tag} (${count})`);
+          show.setAttribute("aria-pressed", String(tagSelect.value === tag));
+          show.addEventListener("click", () => {
+            tagSelect.value = tagSelect.value === tag ? "" : tag;
+            render();
+          });
+          const remove = element("button", "Delete");
+          remove.setAttribute("aria-label", `Delete the playlist ${tag}`);
+          remove.addEventListener("click", () => deletePlaylist(tag));
+          chip.append(show, remove);
+          return chip;
+        }),
+    );
+  }
+
+  function deletePlaylist(tag: string) {
+    const { library, deleted } = removeTag(options.pieces(), tag);
+    const kept = options.pieces().filter((p) => p.tags?.includes(tag)).length - deleted;
+    const also = kept ? ` ${kept} of its pieces ${kept === 1 ? "is" : "are"} also in another playlist and will stay.` : "";
+    if (!confirm(`Delete the playlist “${tag}”? ${deleted} ${deleted === 1 ? "piece is" : "pieces are"} removed from this browser, with all changes made to them.${also} This cannot be undone.`)) return;
+    if (!save(library, options.setlists())) return;
+    status.textContent = `Playlist “${tag}” deleted.`;
+    render();
   }
 
   // --- import ---------------------------------------------------------------
@@ -96,8 +131,7 @@ export function createRepertoire(options: RepertoireOptions) {
         status.textContent = `Backup read: ${merged.added} pieces added, ${merged.known} already there.`;
       } else {
         const result = readIreal(text);
-        const tags = result.playlist ? [result.playlist] : [];
-        const merged = addPieces(options.pieces(), result.charts.map((c) => chartToPiece(c, tags)));
+        const merged = addPieces(options.pieces(), result.charts.map((c) => chartToPiece(c, c.playlist ? [c.playlist] : [])));
         if (!save(merged.library, options.setlists())) return;
         const simplified = result.charts.filter((c) => c.notes.length > 0).length;
         const skipped = result.skipped.slice(0, 5).map((s) => `${s.title} (${s.reason})`).join(", ");
@@ -116,6 +150,27 @@ export function createRepertoire(options: RepertoireOptions) {
     }
   }
 
+  // The clipboard spares pasting a playlist link of several hundred kilobytes by hand.
+  $("pasteImport").addEventListener("click", async () => {
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      return void (status.textContent = "The browser did not give access to the clipboard. Paste into the field below instead.");
+    }
+    if (text.includes("irealb://")) importText(text);
+    else status.textContent = "The clipboard holds no irealb:// link. Copy the link of a playlist first.";
+  });
+  // A link dragged from another window, or a saved page, can be dropped on the view.
+  const view = $("view-library");
+  view.addEventListener("dragover", (event) => event.preventDefault());
+  view.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    const data = event.dataTransfer;
+    const dropped = data?.files[0];
+    const text = dropped ? (dropped.size <= 20_000_000 ? await dropped.text() : "") : (data?.getData("text/uri-list") || data?.getData("text/plain") || "");
+    importText(text);
+  });
   $("importLinks").addEventListener("click", () => importText($<HTMLTextAreaElement>("irealText").value));
   const file = $<HTMLInputElement>("libraryFile");
   $("importFile").addEventListener("click", () => file.click());
@@ -126,14 +181,26 @@ export function createRepertoire(options: RepertoireOptions) {
     if (chosen.size > 20_000_000) return void (status.textContent = "The file is too large.");
     importText(await chosen.text());
   });
+  const backup = () =>
+    new File([JSON.stringify({ pieces: options.pieces(), setlists: options.setlists() })], "jazz-band-repertoire.json", { type: "application/json" });
   $("exportLibrary").addEventListener("click", () => {
-    const data = JSON.stringify({ pieces: options.pieces(), setlists: options.setlists() });
-    const url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+    const file = backup();
+    const url = URL.createObjectURL(file);
     const a = element("a");
     a.href = url;
-    a.download = "jazz-band-repertoire.json";
+    a.download = file.name;
     a.click();
     URL.revokeObjectURL(url);
+  });
+  // Phones and tablets can hand the file to another device (AirDrop, cloud folder, mail).
+  const share = $<HTMLButtonElement>("shareLibrary");
+  share.hidden = !navigator.canShare?.({ files: [backup()] });
+  share.addEventListener("click", async () => {
+    try {
+      await navigator.share({ files: [backup()] });
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) status.textContent = "Sharing failed; save a backup instead.";
+    }
   });
 
   // --- search, tags, setlists -----------------------------------------------

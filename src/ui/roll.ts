@@ -2,9 +2,11 @@
 // Notes are drawn by dragging, moved by dragging them and stretched at their
 // right end. Changes are written back bar by bar.
 
-import { BAR_TICKS, insert, TICKS } from "../engine/score";
+import { insert, TICKS } from "../engine/score";
+import type { Meter } from "../engine/meter";
 import type { BarEntry, Part } from "../engine/score";
-import { prettyChord } from "./symbols";
+import { chordBeats } from "../engine/meter";
+import { barSymbols } from "./symbols";
 
 export interface RollOptions {
   form(): string[][];
@@ -14,6 +16,7 @@ export interface RollOptions {
   /** Writes several bars as one step of undo. */
   write(part: Part, bars: Map<number, BarEntry[]>): void;
   hear(part: Part, midis: number[]): void;
+  meter(formBar: number): Meter;
 }
 
 interface Note {
@@ -38,19 +41,25 @@ export function createRoll(container: HTMLElement, options: RollOptions) {
   let sounding = -1;
   let marker: SVGRectElement | undefined;
 
-  const notes = (): Note[] =>
+  const size = (formBar: number) => options.meter(formBar).beats * TICKS;
+  /** Where each shown bar starts, in ticks, and the end of the last. */
+  const offsets = () => options.bars().reduce((all, formBar) => [...all, all[all.length - 1] + size(formBar)], [0]);
+  const barOf = (starts: number[], tick: number) => starts.slice(1, -1).filter((at) => at <= tick).length;
+
+  const notes = (starts = offsets()): Note[] =>
     options.bars().flatMap((formBar, i) =>
-      options.entries(part, formBar).flatMap((e) => e.midis.map((midi) => ({ start: i * BAR_TICKS + e.tick, ticks: e.ticks, midi }))),
+      options.entries(part, formBar).flatMap((e) => e.midis.map((midi) => ({ start: starts[i] + e.tick, ticks: e.ticks, midi }))),
     );
 
   /** Writes the changed notes back into the bars they touch. */
   function commit(remove: Note | undefined, add: Note | undefined) {
     const bars = options.bars();
+    const starts = offsets();
     const changed = new Map<number, BarEntry[]>();
     const get = (i: number) => changed.get(bars[i]) ?? options.entries(part, bars[i]);
     if (remove) {
-      const i = Math.floor(remove.start / BAR_TICKS);
-      const tick = remove.start % BAR_TICKS;
+      const i = barOf(starts, remove.start);
+      const tick = remove.start - starts[i];
       changed.set(
         bars[i],
         get(i).flatMap((e) => {
@@ -63,14 +72,14 @@ export function createRoll(container: HTMLElement, options: RollOptions) {
     if (add) {
       let { start, ticks } = add;
       // A note over the bar line is cut there; the melody ties the two halves.
-      while (ticks > 0 && start < bars.length * BAR_TICKS) {
-        const i = Math.floor(start / BAR_TICKS);
-        const tick = start % BAR_TICKS;
-        const length = Math.min(ticks, BAR_TICKS - tick);
+      while (ticks > 0 && start < starts[bars.length]) {
+        const i = barOf(starts, start);
+        const tick = start - starts[i];
+        const length = Math.min(ticks, size(bars[i]) - tick);
         const there = get(i).find((e) => e.tick === tick);
         const midis = part === "piano" && there ? [...new Set([...there.midis, add.midi])].sort((a, b) => a - b) : [add.midi];
         const tie = part === "melody" && ticks > length;
-        changed.set(bars[i], insert(get(i), { tick, ticks: length, midis, ...(tie ? { tie } : {}) }));
+        changed.set(bars[i], insert(get(i), { tick, ticks: length, midis, ...(tie ? { tie } : {}) }, size(bars[i])));
         start += length;
         ticks -= length;
       }
@@ -82,10 +91,11 @@ export function createRoll(container: HTMLElement, options: RollOptions) {
   function render() {
     const bars = options.bars();
     const [low, high] = RANGE[part];
-    const all = notes();
+    const starts = offsets();
+    const all = notes(starts);
     const top = Math.max(high, ...all.map((n) => n.midi));
     const bottom = Math.min(low, ...all.map((n) => n.midi));
-    const width = bars.length * BAR_TICKS * TICK_PX;
+    const width = starts[bars.length] * TICK_PX;
     const height = (top - bottom + 1) * ROW;
     const x = (tick: number) => tick * TICK_PX;
     const y = (midi: number) => (top - midi) * ROW;
@@ -116,16 +126,17 @@ export function createRoll(container: HTMLElement, options: RollOptions) {
       if (black) make(field, "rect", { x: 0, y: y(midi), width, height: ROW, class: "shade" });
       make(field, "rect", { x: 0, y: y(midi) + ROW - 0.5, width, height: midi % 12 === 0 ? 1 : 0.5, class: "rule-line" });
     }
-    marker = make(field, "rect", { x: -999, y: 0, width: x(BAR_TICKS), height, class: "roll-now" }) as SVGRectElement;
+    marker = make(field, "rect", { x: -999, y: 0, width: 0, height, class: "roll-now" }) as SVGRectElement;
     bars.forEach((formBar, i) => {
-      for (let tick = 0; tick < BAR_TICKS; tick += grid) {
+      for (let tick = 0; tick < size(formBar); tick += grid) {
         const beat = tick % TICKS === 0;
-        make(field, "rect", { x: x(i * BAR_TICKS + tick), y: 0, width: tick === 0 ? 2 : beat ? 1 : 0.5, height, class: beat ? "beat-line" : "rule-line" });
+        make(field, "rect", { x: x(starts[i] + tick), y: 0, width: tick === 0 ? 2 : beat ? 1 : 0.5, height, class: beat ? "beat-line" : "rule-line" });
       }
       const label = formBar === 0 ? "pickup" : formBar > options.form().length ? "end" : String(formBar);
-      make(head, "text", { x: x(i * BAR_TICKS) + 4, y: 15, class: "bar-name" }, label);
+      make(head, "text", { x: x(starts[i]) + 4, y: 15, class: "bar-name" }, label);
       const chords = formBar === 0 ? [] : options.chordsOf(formBar);
-      chords.forEach((symbol, c) => make(head, "text", { x: x(i * BAR_TICKS + (c * BAR_TICKS) / 2) + 32, y: 15, class: "chord-name" }, prettyChord(symbol)));
+      const beats = formBar === 0 ? [] : chordBeats(options.meter(formBar), chords.length);
+      barSymbols(chords).forEach((symbol, c) => make(head, "text", { x: x(starts[i] + beats[c] * TICKS) + 32, y: 15, class: "chord-name" }, symbol));
     });
 
     const draw = (note: Note, className: string) => {
@@ -229,12 +240,13 @@ export function createRoll(container: HTMLElement, options: RollOptions) {
   function setSounding(formBar: number) {
     sounding = formBar;
     const i = options.bars().indexOf(formBar);
-    marker?.setAttribute("x", String(i < 0 ? -999 : i * BAR_TICKS * TICK_PX));
+    const starts = offsets();
+    const at = i < 0 ? -999 : starts[i] * TICK_PX;
+    const width = i < 0 ? 0 : (starts[i + 1] - starts[i]) * TICK_PX;
+    marker?.setAttribute("x", String(at));
+    marker?.setAttribute("width", String(width));
     const view = container.firstElementChild as HTMLElement | null;
-    if (i >= 0 && view) {
-      const at = i * BAR_TICKS * TICK_PX;
-      if (at < view.scrollLeft || at > view.scrollLeft + view.clientWidth - BAR_TICKS * TICK_PX - KEYS) view.scrollLeft = at;
-    }
+    if (i >= 0 && view && (at < view.scrollLeft || at > view.scrollLeft + view.clientWidth - width - KEYS)) view.scrollLeft = at;
   }
 
   return {

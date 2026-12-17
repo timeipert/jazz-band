@@ -8,6 +8,12 @@ import { checkPiece, decodePiece, encodePiece, parseChart } from "../src/songs/p
 import { cycleHit, spliceHits, strengthIn } from "../src/songs/hits";
 import { defaultRhythm, FIGURES, library, readRhythm } from "../src/engine/figures";
 import { unheard } from "../src/engine/plan";
+import { meterOf, METERS } from "../src/engine/meter";
+import { chartBars, parseMeters } from "../src/songs/piece";
+import { transposeMelody, transposeSymbol } from "../src/engine/transpose";
+import { placeChords } from "../src/songs/place";
+import { removeTag } from "../src/songs/library";
+import { chordTones } from "../src/engine/chords";
 import { spell } from "../src/engine/spelling";
 import { readChart, readIreal, toSymbol, unscramble } from "../src/songs/ireal";
 import { addPieces, chartToPiece, search } from "../src/songs/library";
@@ -467,7 +473,7 @@ describe("own pieces and hits", () => {
   it("reads a chart and names the bar of a mistake", () => {
     expect(parseChart(piece.chart)).toEqual([["Cm7"], ["F7"], ["Bbmaj9"], ["G7alt", "Cm7"], ["F13"]]);
     expect(() => parseChart("C7 | Xyz")).toThrow("Bar 2");
-    expect(() => parseChart("C7 F7 G7")).toThrow("two chords");
+    expect(() => parseChart("C7 F7 G7 C7 F7")).toThrow("four chords");
   });
 
   it("survives a link and drops what is not usable", () => {
@@ -730,7 +736,7 @@ describe("MusicXML", () => {
 
   it("refuses other metres and other files", () => {
     expect(() => readMusicXml("<html></html>")).toThrow(/MusicXML/);
-    expect(() => readMusicXml("<score-partwise><part><measure><attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes></measure></part></score-partwise>")).toThrow(/4\/4/);
+    expect(() => readMusicXml("<score-partwise><part><measure><attributes><time><beats>7</beats><beat-type>8</beat-type></time></attributes></measure></part></score-partwise>")).toThrow(/7\/8/);
   });
 });
 
@@ -754,17 +760,17 @@ describe("iReal charts", () => {
 
   it("maps chord spellings to the ones the band knows", () => {
     expect(["Bb^7", "F#h7", "Ebo", "C-6", "G7sus", "D/F#", "A"].map((c) => toSymbol(c).symbol)).toEqual(
-      ["Bbmaj7", "F#m7b5", "Ebdim7", "Cm7", "G7", "D6", "A6"],
+      ["Bbmaj7", "F#m7b5", "Ebdim7", "Cm6", "G7sus", "D6/F#", "A6"],
     );
-    expect(toSymbol("D/F#").simplified).toBe(true);
+    expect(toSymbol("D/F#")).toEqual({ symbol: "D6/F#", simplified: false });
   });
 
   it("reads several songs and the playlist name, and says why one is left out", () => {
-    const text = `<a href="${link([song("First", "[T44C^7 |F7 Z"), song("Waltz", "[T34C^7 |F7 Z")], "My list")}">x</a>`;
+    const text = `<a href="${link([song("First", "[T44C^7 |F7 Z"), song("Seven", "[T78C^7 |F7 Z")], "My list")}">x</a>`;
     const result = readIreal(text);
     expect(result.playlist).toBe("My list");
     expect(result.charts.map((c) => [c.title, c.composer, c.style, c.key, c.tempo, c.form.length])).toEqual([["First", "Doe Jane", "Medium Swing", "C", 160, 2]]);
-    expect(result.skipped).toEqual([{ title: "Waltz", reason: "3/4 time is not supported" }]);
+    expect(result.skipped).toEqual([{ title: "Seven", reason: "7/8 time is not supported" }]);
     expect(() => readIreal("nothing here")).toThrow(/irealb/);
   });
 
@@ -802,8 +808,183 @@ describe("rhythm figures", () => {
   });
 
   it("counts the chords of two-chord bars that a figure leaves out", () => {
-    const bar = { slots: [{}, {}] } as never;
+    const bar = { slots: [{ beat: 0 }, { beat: 2 }], meter: meterOf("4/4") } as never;
     expect(unheard([[0, 2], [4, 2]], [bar])).toBe(0);
     expect(unheard([[0, 6]], [bar])).toBe(1);
+  });
+});
+
+describe("time signatures", () => {
+  const song = (meters: string[]) => ({ title: "t", form: meters.map(() => ["Cm7", "F7"]), meters, ending: "Bb6" });
+  const arrangement = (bars: number) => ({
+    countInBars: 1,
+    choruses: [{ bass: "halftime" as const, drums: "halftime" as const }, { bass: "swing" as const, drums: "swing" as const }],
+    hits: [{ bar: 1, beat: 2.5 }],
+    curves: flatCurves({ register: 0.5, density: 0.7, color: 0.6, intensity: 0.6, kicks: 0.7, ornaments: 0.8, sustain: 0.5 }, bars * 2),
+  });
+
+  it("keeps every note inside bars of each length, for every metre", () => {
+    for (const sig of Object.keys(METERS)) {
+      const meters = Array<string>(8).fill(sig);
+      const p = perform(song(meters), arrangement(8), 4);
+      const { beats } = meterOf(sig);
+      expect(p.timeline.length, sig).toBe(17 * beats);
+      expect(p.songStart, sig).toBe(beats);
+      for (const e of p.events) expect(e.beat, sig).toBeLessThan(p.totalBeats);
+      for (const instrument of ["piano", "bass", "drums"]) expect(p.events.filter((e) => e.instrument === instrument).length, `${sig} ${instrument}`).toBeGreaterThan(8);
+      // Walking or two-feel, the bass sounds in every bar.
+      for (const bar of p.timeline.bars) {
+        const from = p.songStart + bar.start;
+        expect(p.events.some((e) => e.instrument === "bass" && e.beat >= from - 1 && e.beat < from + bar.beats), `${sig} bar ${bar.index}`).toBe(true);
+      }
+    }
+  });
+
+  it("walks three quarters in a waltz and plays waltz figures", () => {
+    const p = perform(song(Array(8).fill("3/4")), arrangement(8), 2);
+    const swing = p.timeline.bars[8];
+    const walked = p.events.filter((e) => e.instrument === "bass" && !e.tag && e.beat >= p.songStart + swing.start && e.beat < p.songStart + swing.start + 12);
+    expect(walked.length).toBeGreaterThanOrEqual(10);
+    for (const phrase of p.phrases) expect(phrase.figure.startsWith("3/4: ")).toBe(true);
+  });
+
+  it("changes the time in the middle of a piece", () => {
+    const p = perform(song(["4/4", "4/4", "3/4", "5/4"]), arrangement(4), 1);
+    expect(p.timeline.bars.slice(0, 5).map((b) => [b.start, b.beats])).toEqual([[0, 4], [4, 4], [8, 3], [11, 5], [16, 4]]);
+    expect(p.phrases.map((x) => x.bars.length).slice(0, 3)).toEqual([2, 1, 1]);
+    expect(p.timeline.chordAt(11 + 3).symbol).toBe("F7");
+  });
+
+  it("reads and writes times in chart text", () => {
+    const text = "Cm7 | 3/4 F7 | Bb6 | 4/4 G7";
+    expect(parseMeters(text)).toEqual(["4/4", "3/4", "3/4", "4/4"]);
+    expect(chartBars(parseChart(text), parseMeters(text)).join(" | ")).toBe(text);
+    expect(() => parseChart("7/8 C6")).toThrow(/7\/8/);
+  });
+});
+
+describe("transposing", () => {
+  it("moves roots and keeps the chord kind", () => {
+    expect(["Cmaj7", "F#m7b5", "Bb7", "A-"].map((s) => transposeSymbol(s, 2))).toEqual(["Dmaj7", "Abm7b5", "C7", "B-"]);
+    expect(transposeSymbol("Cm7", -1)).toBe("Bm7");
+    expect(transposeSymbol("Gbm7", 12)).toBe("Gbm7");
+  });
+
+  it("moves the melody with the chords", () => {
+    const melody = { choruses: [1], bars: { "1": [{ tick: 0, ticks: 12, midis: [60] }] } };
+    expect(transposeMelody(melody, -3).bars["1"][0].midis).toEqual([57]);
+    expect(melody.bars["1"][0].midis).toEqual([60]);
+  });
+});
+
+describe("chord kinds and bars with many chords", () => {
+  const song = (form: string[][], meters?: string[]) => ({ title: "t", form, meters, ending: "Bb6" });
+  const arrangement = (bars: number, feel: "swing" | "halftime" | "bossa") => ({
+    countInBars: 1,
+    choruses: [{ bass: feel, drums: feel }],
+    hits: [],
+    curves: flatCurves({ register: 0.5, density: 0.7, color: 0.6, intensity: 0.6, kicks: 0.5, ornaments: 0.3, sustain: 0.5 }, bars),
+  });
+
+  it("reads suspended, augmented, minor sixth, minor major and slash chords", () => {
+    expect(["C7sus", "C7#5", "Cm6", "Cm^7"].map((s) => parseChord(s).quality)).toEqual(["sus7", "aug7", "min6", "minMaj7"]);
+    expect(parseChord("F7/A")).toMatchObject({ root: 5, bass: 9, quality: "dom7" });
+    expect(transposeSymbol("F7sus/A", 2)).toBe("G7sus/B");
+    expect(toSymbol("Bb-7b5/E").symbol).toBe("Bbm7b5/E");
+  });
+
+  it("plays the written bass note and every chord of a full bar, in every feel", () => {
+    const form = [["C7/E"], ["Dm7", "G7", "Cmaj7", "A7"], ["Dm7", "Dm7", "Dm7", "G7"], ["C7sus"], ["Fm6"], ["Cm^7"], ["G7#5"], ["C6/G"]];
+    for (const feel of ["swing", "halftime", "bossa"] as const) {
+      const p = perform(song(form), arrangement(8, feel), 3);
+      const bass = (bar: number, beat: number) => p.events.find((e) => e.instrument === "bass" && e.beat === p.songStart + bar * 4 + beat);
+      expect(bass(0, 0)!.midi! % 12, feel).toBe(4);
+      expect(bass(7, 0)!.midi! % 12, feel).toBe(7);
+      expect([0, 1, 2, 3].map((b) => bass(1, b)!.midi! % 12), feel).toEqual([2, 7, 0, 9]);
+      for (const beat of [0, 1, 2, 3]) {
+        const struck = p.events.some((e) => e.instrument === "piano" && Math.abs(e.beat - (p.songStart + 4 + beat)) <= 0.5);
+        expect(struck, `${feel} beat ${beat + 1}`).toBe(true);
+      }
+    }
+  });
+
+  it("writes a held chord as a slash and reads it back", () => {
+    const text = "Dm7 / / G7 | C6/E Am7 D7";
+    expect(parseChart(text)).toEqual([["Dm7", "Dm7", "Dm7", "G7"], ["C6/E", "Am7", "D7"]]);
+    expect(chartBars(parseChart(text)).join(" | ")).toBe(text);
+    expect(() => parseChart("/ C7")).toThrow(/holds/);
+    expect(() => parseChart("C7 D7 E7 F7 G7")).toThrow(/four/);
+  });
+
+  it("keeps the place of an imported chord", () => {
+    const meter = meterOf("4/4");
+    const place = (...beats: number[]) => placeChords(beats.map((beat, i) => ({ beat, symbol: `${"CDEF"[i]}7` })), meter, new Set());
+    expect(place(0, 2)).toEqual(["C7", "D7"]);
+    expect(place(0, 3)).toEqual(["C7", "C7", "C7", "D7"]);
+    expect(place(0, 1, 2, 3)).toEqual(["C7", "D7", "E7", "F7"]);
+    expect(place(0, 2, 3)).toEqual(["C7", "D7", "E7"]);
+  });
+
+  it("goes back for a second ending and into the coda", () => {
+    const ending = readChart("{C^7 |N1G7 } |N2A7 |F7 <D.C. al 2nd ending>Z");
+    expect(ending.form.map((b) => b[0])).toEqual(["Cmaj7", "G7", "Cmaj7", "A7", "F7", "Cmaj7", "A7", "F7"]);
+    const coda = readChart("[C^7 |D-7 Q |G7 <D.C. al Coda>|QF7 |Bb7 Z");
+    expect(coda.form.map((b) => b[0])).toEqual(["Cmaj7", "Dm7", "G7", "Cmaj7", "Dm7", "F7", "Bb7"]);
+  });
+});
+
+describe("playlists", () => {
+  const piece = (title: string, tags: string[]) => ({ title, chart: "C7", ending: "C7", feels: ["swing", "swing", "swing"] as ["swing", "swing", "swing"], hits: [], tags });
+
+  it("keeps a song that two playlists share until both are deleted", () => {
+    const first = addPieces([], [piece("A", ["one"]), piece("B", ["one"])]).library;
+    const both = addPieces(first, [piece("B", ["two"])]).library;
+    expect(both.map((p) => p.tags)).toEqual([["one"], ["one", "two"]]);
+    const once = removeTag(both, "one");
+    expect([once.deleted, once.library.map((p) => p.title)]).toEqual([1, ["B"]]);
+    expect(removeTag(once.library, "two").library).toEqual([]);
+  });
+});
+
+describe("written tensions", () => {
+  const intervals = (symbol: string) => {
+    const form = Array.from({ length: 8 }, () => [symbol]);
+    const arrangement = {
+      countInBars: 1,
+      choruses: [{ bass: "swing" as const, drums: "swing" as const }, { bass: "halftime" as const, drums: "halftime" as const }],
+      hits: [],
+      curves: flatCurves({ register: 0.5, density: 0.8, color: 0.7, intensity: 0.6, kicks: 0.5, ornaments: 0.3, sustain: 0.5 }, 16),
+    };
+    const p = perform({ title: "t", form, ending: symbol }, arrangement, 5);
+    const strokes = new Map<number, number[]>();
+    for (const e of p.events.filter((x) => x.instrument === "piano" && !x.tag)) strokes.set(e.beat, [...(strokes.get(e.beat) ?? []), e.midi! % 12]);
+    return [...strokes.values()];
+  };
+
+  it("plays what is written and leaves out what it rules out", () => {
+    for (const [symbol, written, ruledOut] of [
+      ["C7b9", [1], [2]],
+      ["C7#9", [3], [2]],
+      ["C7#11", [6], [5]],
+      ["C13", [9], [8]],
+      ["C9", [2], [1, 3]],
+      ["C7b5", [6], [7]],
+      ["C7alt", [1, 8], [2, 7, 9]],
+      ["Cmaj7#11", [6], [5]],
+      ["Cadd9", [2], [9]],
+    ] as [string, number[], number[]][]) {
+      const strokes = intervals(symbol);
+      expect(strokes.flat().filter((i) => ruledOut.includes(i)), symbol).toEqual([]);
+      const heard = strokes.filter((s) => written.some((i) => s.includes(i)));
+      expect(heard.length / strokes.length, symbol).toBeGreaterThan(0.75);
+    }
+  });
+
+  it("reads them from iReal and writes them for the page", () => {
+    expect(["C13b9", "C^7#11", "C-b6", "C2", "C7b9sus"].map((c) => toSymbol(c))).toEqual(
+      ["C13b9", "Cmaj7#11", "Cmb6", "Cadd9", "C7b9sus"].map((symbol) => ({ symbol, simplified: false })),
+    );
+    expect(chordTones(parseChord("C7b5"))).toEqual([0, 4, 6, 10]);
+    expect(() => parseChord("Cconstructor")).toThrow(/quality/);
   });
 });

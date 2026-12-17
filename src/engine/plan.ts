@@ -15,7 +15,7 @@ import { RESPONSE } from "./response";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
 import type { Rng } from "./rng";
-import { BEATS_PER_BAR } from "./types";
+import { isBusy } from "./types";
 import type { Bar } from "./types";
 
 export const PHRASE_BARS = 4;
@@ -61,8 +61,8 @@ function thin(stabs: Stab[], rng: Rng): Stab[] {
 }
 
 /** The last phrase of a chorus pushes into the next one on the "and" of beat 4, if there is room. */
-function push(stabs: Stab[]): Stab[] {
-  return stabs.some(([p]) => p >= 13) ? stabs : [...stabs, [15, 2] as Stab];
+function push(stabs: Stab[], eighths: number): Stab[] {
+  return stabs.some(([p]) => p >= 2 * eighths - 3) ? stabs : [...stabs, [2 * eighths - 1, 2] as Stab];
 }
 
 /**
@@ -72,11 +72,13 @@ function push(stabs: Stab[]): Stab[] {
 export function unheard(stabs: Stab[], bars: Bar[]): number {
   let missed = 0;
   bars.forEach((bar, k) => {
-    if (bar.slots.length !== 2) return;
+    if (bar.slots.length !== 2 || isBusy(bar)) return;
+    const eighths = (bar.meter?.beats ?? 4) * 2;
+    const split = (bar.meter?.split ?? 2) * 2;
     // The figure is two bars long and repeats.
-    const base = (k % 2) * 8;
-    for (const [from, to] of [[base - 1, base + 3], [base + 3, base + 7]]) {
-      if (!stabs.some(([p]) => (p >= from && p < to) || (from < 0 && p === 15))) missed++;
+    const base = (k % 2) * eighths;
+    for (const [from, to] of [[base - 1, base + split - 1], [base + split - 1, base + eighths - 1]]) {
+      if (!stabs.some(([p]) => (p >= from && p < to) || (from < 0 && p === 2 * eighths - 1))) missed++;
     }
   });
   return missed;
@@ -93,8 +95,14 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
 
   for (let at = 0; at < songBars.length; ) {
     const first = songBars[at];
-    const bars = songBars.slice(at, at + PHRASE_BARS).filter((b) => b.chorus === first.chorus);
+    // A phrase has one metre: a change of time starts a new one.
+    const ahead = songBars.slice(at, at + PHRASE_BARS);
+    const stop = ahead.findIndex((b) => b.chorus !== first.chorus || b.meter.sig !== first.meter.sig);
+    const bars = stop < 0 ? ahead : ahead.slice(0, stop);
     at += bars.length;
+    const sig = first.meter.sig;
+    const common = sig === "4/4";
+    const eighths = first.beats * 2;
 
     const chorusBars = songBars.filter((b) => b.chorus === first.chorus).length;
     const last = first.formBar + bars.length - 1 >= chorusBars;
@@ -105,12 +113,16 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
     const [density, ornaments, kicks] = [mean("density"), mean("ornaments"), mean("kicks")];
 
     // A figure lasts two phrases at most; the density curve can change it earlier.
-    const choice = bossa
+    const choice = !common
+      ? figuresOf(rhythm, sig)
+      : bossa
       ? figuresOf(rhythm, "bossa")
       : twoFeel
         ? [...figuresOf(rhythm, "twoFeel"), ...(density > 0.6 ? figuresOf(rhythm, "swing") : [])]
         : figuresOf(rhythm, "swing");
-    const wanted = bossa ? RESPONSE.strokesBossa(density) : twoFeel ? RESPONSE.strokesTwoFeel(density) : RESPONSE.strokesSwing(density);
+    const wanted = !common
+      ? (RESPONSE.strokesSwing(density) * first.beats) / 4
+      : bossa ? RESPONSE.strokesBossa(density) : twoFeel ? RESPONSE.strokesTwoFeel(density) : RESPONSE.strokesSwing(density);
     const keep =
       motif &&
       motifChorus === first.chorus &&
@@ -140,13 +152,14 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
     const a = motif!.stabs;
     const change = rhythm.vary;
     const halves: [Stab[], Stab[]] =
-      !change || role === "statement" ? [a, a] : role === "repeat" ? [a, thin(a, rng)] : [a, twoFeel || bossa ? a : push(a)];
-    let stabs: Stab[] = halves.flatMap((half, k) => half.map(([p, l]) => [p + k * 16, l] as Stab));
-    stabs = stabs.filter(([p]) => p < bars.length * 8);
+      !change || role === "statement" ? [a, a] : role === "repeat" ? [a, thin(a, rng)] : [a, twoFeel || bossa || !common ? a : push(a, eighths)];
+    let stabs: Stab[] = halves.flatMap((half, k) => half.map(([p, l]) => [p + k * 2 * eighths, l] as Stab));
+    stabs = stabs.filter(([p]) => p < bars.length * eighths);
 
     // The fill at the end of the phrase. None where a hit already marks the end.
-    const end = (first.index + bars.length) * BEATS_PER_BAR;
-    const hasHit = timeline.hits.some((h) => h.beat >= end - BEATS_PER_BAR && h.beat < end + hitLength(h) - 1);
+    const lastBar = bars[bars.length - 1];
+    const end = lastBar.start + lastBar.beats;
+    const hasHit = timeline.hits.some((h) => h.beat >= lastBar.start && h.beat < end + hitLength(h) - 1);
     let fill: Phrase["fill"] = "none";
     const any = role === "build" ? 0.85 : role === "repeat" ? 0.65 : 0.35;
     // A change of feel is always announced by the drummer.
@@ -159,15 +172,15 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
     if (fill === "bass") lastBassFill = phrases.length;
 
     // The pianist leaves the last beats free for the fill.
-    if (fill !== "none") stabs = stabs.filter(([p]) => p < bars.length * 8 - 4 || p === bars.length * 8 - 1);
+    if (fill !== "none") stabs = stabs.filter(([p]) => p < bars.length * eighths - 4 || p === bars.length * eighths - 1);
 
     // Drums: double the offbeats of the figure, answer in its gaps (bars 2 and 4).
     const offbeats = stabs.filter(([p]) => p % 2 === 1).map(([p]) => p);
     const doubles = offbeats.filter((_, i) => i % 2 === 0);
     const figure = rng.pick([[5], [3, 6], [7], [5, 7], [1]]);
-    const answer = [8, 24]
-      .flatMap((bar) => figure.map((p) => bar + p))
-      .filter((p) => p < bars.length * 8 && !stabs.some(([q]) => Math.abs(q - p) < 2));
+    const answer = [eighths, 3 * eighths]
+      .flatMap((bar) => figure.filter((p) => p < eighths).map((p) => bar + p))
+      .filter((p) => p < bars.length * eighths && !stabs.some(([q]) => Math.abs(q - p) < 2));
 
     phrases.push({
       startBar: first.index,

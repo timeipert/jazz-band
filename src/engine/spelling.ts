@@ -19,10 +19,10 @@ const PLAIN: [number, number][] = [[0, 0], [1, -1], [1, 0], [2, -1], [2, 0], [3,
 
 /** Scale degree (0 = root, 1 = second …) for each interval above the root. */
 function degree(interval: number, quality: ChordQuality): number {
-  const minor = quality === "min7" || quality === "min7b5" || quality === "dim7";
+  const minor = ["min7", "min7b5", "dim7", "min6", "minMaj7"].includes(quality);
   if (interval === 3) return minor ? 2 : 1; // minor third or raised ninth
   if (interval === 6) return quality === "min7b5" || quality === "dim7" ? 4 : 3; // diminished fifth or raised eleventh
-  if (interval === 8) return 5; // lowered thirteenth
+  if (interval === 8) return quality === "aug7" ? 4 : 5; // raised fifth or lowered thirteenth
   if (interval === 9 && quality === "dim7") return 6; // diminished seventh
   return [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6][interval];
 }

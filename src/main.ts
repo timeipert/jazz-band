@@ -12,7 +12,7 @@ import { addRating, AFTER, BEFORE, loadRatings, removeLastRating } from "./ratin
 import type { Rating } from "./ratings";
 import { defaultArrangement, randomScheme, SCHEMES } from "./songs";
 import type { Scheme } from "./songs";
-import { checkPiece, decodePiece, encodePiece, parseChart } from "./songs/piece";
+import { chartBars, checkPiece, decodePiece, encodePiece, parseChart, parseMeters } from "./songs/piece";
 import type { Piece } from "./songs/piece";
 import { barRhythm } from "./ui/rhythm";
 import { cycleHit, spliceHits } from "./songs/hits";
@@ -24,13 +24,14 @@ import { createLevels } from "./ui/levels";
 import { createSheet } from "./ui/sheet";
 import { createRoll } from "./ui/roll";
 import { createRhythmbook, figurePicture } from "./ui/rhythmbook";
-import { prettyChord } from "./ui/symbols";
+import { barSymbols, prettyChord } from "./ui/symbols";
 import { readRhythm } from "./engine/figures";
 import type { Stab } from "./engine/figures";
 import type { Part } from "./engine/score";
-import { barKey, emptyEdits, toEntries } from "./engine/score";
+import { barKey, emptyEdits, TICKS, toEntries } from "./engine/score";
 import type { BarEntry, Edits, Melody } from "./engine/score";
-import { BEATS_PER_BAR } from "./engine/types";
+import { meterOf } from "./engine/meter";
+import { READINGS, transposeEdits, transposeMelody, transposeSymbol } from "./engine/transpose";
 import { readScoreFile } from "./songs/musicxml";
 import { checkSetlists } from "./songs/library";
 import type { Setlists } from "./songs/library";
@@ -146,7 +147,7 @@ const lens = createLens($<HTMLDivElement>("lens"), {
   place: (beat) => {
     const bar = perf.timeline.barAt(beat);
     const where = bar.isEnding ? "ending" : `chorus ${bar.chorus + 1}, bar ${bar.formBar}`;
-    return `${where}, beat ${Math.floor(((beat % 4) + 4) % 4) + 1}${beat % 1 ? " and" : ""}`;
+    return `${where}, beat ${Math.floor(beat - bar.start) + 1}${beat % 1 ? " and" : ""}`;
   },
   listen: (notes) => {
     if (player) player.audition(notes);
@@ -332,8 +333,8 @@ function sheetEntries(part: Part, chorus: number, formBar: number): BarEntry[] {
   if (formBar === 0) return [];
   const written = edits[part][editName(chorus, formBar)];
   if (written) return written;
-  const start = perf.songStart + songBar(chorus, formBar) * BEATS_PER_BAR;
-  return toEntries(perf.events.filter((e) => e.instrument === part), start);
+  const bar = perf.timeline.bars[songBar(chorus, formBar)];
+  return toEntries(perf.events.filter((e) => e.instrument === part), perf.songStart + bar.start, bar.beats * TICKS);
 }
 
 function writeEntries(part: Part, chorus: number, formBar: number, entries: BarEntry[]) {
@@ -349,6 +350,25 @@ function writeEntries(part: Part, chorus: number, formBar: number, entries: BarE
   refreshBand();
   void prepareSoloist();
 }
+
+// Transposing: the sounding key of the piece, and what is written for B♭ or E♭ players.
+const READING_KEY = "jazz-band-reading";
+const readingSelect = $<HTMLSelectElement>("reading");
+for (const r of READINGS) readingSelect.add(new Option(r.label, r.id));
+try {
+  const kept = localStorage.getItem(READING_KEY);
+  if (READINGS.some((r) => r.id === kept)) readingSelect.value = kept!;
+} catch {
+  // Concert pitch.
+}
+const reading = () => READINGS.find((r) => r.id === readingSelect.value)?.shift ?? 0;
+/** A chord as the person at the instrument reads it. */
+const readChord = (symbol: string) => prettyChord(transposeSymbol(symbol, reading()));
+/** Half steps the piece on the stand has been moved since it was opened. */
+let transposed = 0;
+
+/** The metre of a bar of the form; 0 is the pickup, one past the form the closing bar. */
+const formMeter = (formBar: number) => meterOf(scheme.meters?.[Math.min(scheme.form.length, Math.max(1, formBar)) - 1]);
 
 const sheet = createSheet($<HTMLDivElement>("score"), $<HTMLDivElement>("noteTools"), {
   form: () => scheme.form,
@@ -370,6 +390,8 @@ const sheet = createSheet($<HTMLDivElement>("score"), $<HTMLDivElement>("noteToo
   hear: (part, midis) => hear(part, midis),
   look: () => scoreLook.value as "hand" | "print",
   zoom: () => Number(zoomInput.value),
+  meter: formMeter,
+  reading,
 });
 
 function hear(part: Part, midis: number[]) {
@@ -408,6 +430,7 @@ const roll = createRoll($<HTMLDivElement>("roll"), {
     for (const [formBar, entries] of bars) writeEntries(part, sheet.chorus(), formBar, entries);
   },
   hear,
+  meter: formMeter,
 });
 let rollMode = false;
 /** Redraws whichever of the two score views is shown. */
@@ -506,7 +529,7 @@ scoreFile.addEventListener("change", async () => {
     const score = await readScoreFile(new Uint8Array(await file.arrayBuffer()));
     if (unsaved && !confirm("The written notes are not saved. Load the file anyway?")) return;
     // Without chord symbols the melody goes over the chords that are on the stand.
-    const chart = (score.chart ?? scheme.form).map((bar) => bar.join(" "));
+    const chart = chartBars(score.chart ?? scheme.form, score.meters);
     const total = score.chart ? 3 : choruses.length;
     const next = checkPiece({
       title: score.title,
@@ -558,7 +581,9 @@ $("nextPiece").addEventListener("click", () => repertoire.step(1));
 const grid = $<HTMLDivElement>("grid");
 function renderGrid() {
   $("songTitle").textContent = piece?.title ?? scheme.title;
-  $("songInfo").textContent = [piece?.composer, piece?.style, piece?.key].filter(Boolean).join(" · ");
+  const key = piece?.key && transposeSymbol(piece.key, transposed + reading());
+  $("songInfo").textContent = [piece?.composer, piece?.style, key].filter(Boolean).join(" · ");
+  $("keyName").textContent = transposed ? `${transposed > 0 ? "+" : ""}${transposed}` : "original";
   grid.replaceChildren(
     ...scheme.form.map((symbols, i) => {
       const bar = i + 1;
@@ -569,8 +594,10 @@ function renderGrid() {
       number.className = "n";
       number.textContent = String(bar);
       const chords = document.createElement("div");
-      chords.textContent = symbols.map(prettyChord).join("\u2003");
-      cell.append(number, chords, barRhythm(bar, hits.filter((h) => h.bar === bar), hitChorus, (beat) => stepHit(bar, beat)));
+      chords.textContent = barSymbols(symbols, readChord).join(symbols.length > 2 ? " " : "\u2003");
+      const meter = formMeter(bar);
+      if (meter.sig !== (bar === 1 ? "4/4" : formMeter(bar - 1).sig)) number.textContent = `${bar} · ${meter.sig}`;
+      cell.append(number, chords, barRhythm(bar, hits.filter((h) => h.bar === bar), hitChorus, (beat) => stepHit(bar, beat), meter.beats));
       return cell;
     }),
   );
@@ -591,7 +618,7 @@ function renderHitScope() {
         hitChorus = chorus;
         renderHitScope();
         renderGrid();
-        if (barNow >= 0) markBar(perf.timeline.barAt(barNow * 4).formBar);
+        if (barNow >= 0) markBar(perf.timeline.bars[barNow].formBar);
       });
       return button;
     }),
@@ -602,13 +629,45 @@ function stepHit(bar: number, beat: number) {
   hits = cycleHit(hits, bar, beat, hitChorus, choruses.length);
   refresh();
   renderGrid();
-  if (barNow >= 0) markBar(perf.timeline.barAt(barNow * 4).formBar);
+  if (barNow >= 0) markBar(perf.timeline.bars[barNow].formBar);
 }
 
 function markBar(formBar: number) {
   document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
-  grid.querySelector(`[data-bar="${formBar}"]`)?.classList.add("now");
+  const cell = grid.querySelector(`[data-bar="${formBar}"]`);
+  cell?.classList.add("now");
+  if (player?.playing && matchMedia("(max-width: 560px)").matches) cell?.scrollIntoView({ block: "nearest" });
 }
+
+/** Moves the piece on the stand: chords, final chord, melody and corrected bars. */
+function transposeBy(step: number) {
+  scheme = {
+    ...scheme,
+    form: scheme.form.map((bar) => bar.map((symbol) => transposeSymbol(symbol, step))),
+    ending: transposeSymbol(scheme.ending, step),
+  };
+  melody = transposeMelody(melody, step);
+  edits = transposeEdits(edits, step);
+  // Twelve half steps are the original key again, an octave apart.
+  transposed = ((transposed + step + 17) % 12) - 5;
+  unsaved ||= Object.keys(melody.bars).length + Object.keys(edits.piano).length + Object.keys(edits.bass).length > 0;
+  sheet.reset();
+  renderGrid();
+  refresh();
+}
+$("keyDown").addEventListener("click", () => transposeBy(-1));
+$("keyUp").addEventListener("click", () => transposeBy(1));
+readingSelect.addEventListener("change", () => {
+  try {
+    localStorage.setItem(READING_KEY, readingSelect.value);
+  } catch {
+    // Remembering is optional.
+  }
+  renderGrid();
+  shownRhythm = "";
+  showNow(Math.max(0, beatNow));
+  drawScore();
+});
 
 // --- pieces: built-in schemes, own pieces in this browser, pieces from a link ---
 
@@ -650,8 +709,10 @@ function listPieces(selectedValue: string) {
   const own = [...savedPieces()].sort((a, b) => a.title.localeCompare(b.title));
   const group = document.createElement("optgroup");
   group.label = "My pieces";
-  group.append(...own.map((p) => new Option(p.title, `my:${p.title}`)));
-  schemeSelect.replaceChildren(...[...SCHEMES, randomScheme(0)].map((s) => new Option(s.title, s.id)), ...(own.length ? [group] : []));
+  // A repertoire of hundreds is chosen in the Library; here only the piece on the stand is listed.
+  const listed = own.length > 60 ? own.filter((p) => p.title === piece?.title) : own;
+  group.append(...listed.map((p) => new Option(p.title, `my:${p.title}`)));
+  schemeSelect.replaceChildren(...[...SCHEMES, randomScheme(0)].map((s) => new Option(s.title, s.id)), ...(listed.length ? [group] : []));
   if (piece && !savedPieces().some((p) => p.title === piece!.title)) {
     schemeSelect.add(new Option(`Not saved: ${piece.title}`, `my:${piece.title}`));
   }
@@ -670,6 +731,7 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   hits = nextPiece ? [...nextPiece.hits] : arrangement.hits;
   selected = 0;
   hitChorus = 0;
+  transposed = 0;
   melody = structuredClone(nextPiece?.melody ?? { bars: {}, choruses: [1, choruses.length] });
   edits = structuredClone(nextPiece?.edits ?? emptyEdits());
   unsaved = false;
@@ -691,7 +753,7 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
 
 function openOwn(own: Piece) {
   const feels = [own.feels[0], own.feels[1] ?? own.feels[0], own.feels[2] ?? own.feels[0]] as Scheme["feels"];
-  openPiece({ id: `my:${own.title}`, title: own.title, form: parseChart(own.chart), ending: own.ending, feels }, own);
+  openPiece({ id: `my:${own.title}`, title: own.title, form: parseChart(own.chart), meters: parseMeters(own.chart), ending: own.ending, feels }, own);
 }
 
 /** A new chord scheme brings its own feels; a new seed redraws the random chords. */
@@ -710,7 +772,8 @@ function chooseScheme() {
 
 /** What is on the stand now, as a piece that can be saved or passed on. */
 function currentPiece(title: string): Piece {
-  const { composer, style, key, tags } = piece ?? {};
+  const { composer, style, tags } = piece ?? {};
+  const key = piece?.key && transposeSymbol(piece.key, transposed);
   return {
     composer,
     style,
@@ -718,7 +781,7 @@ function currentPiece(title: string): Piece {
     tags,
     tempo: piece ? timing().tempo : undefined,
     title,
-    chart: scheme.form.map((bar) => bar.join(" ")).join(" | "),
+    chart: chartBars(scheme.form, scheme.meters).join(" | "),
     ending: scheme.ending,
     hits,
     feels: choruses.map((c) => c.drums),
@@ -743,7 +806,7 @@ function showEditor(title: string, chart: string, ending: string) {
 }
 
 $("editPiece").addEventListener("click", () => {
-  const chart = scheme.form.map((bar) => bar.join(" "));
+  const chart = chartBars(scheme.form, scheme.meters);
   const lines = chart.flatMap((_, i) => (i % 4 === 0 ? [chart.slice(i, i + 4).join(" | ")] : []));
   showEditor(piece?.title ?? `${scheme.title} (copy)`, lines.join("\n"), scheme.ending);
 });
@@ -752,11 +815,12 @@ $("cancelPiece").addEventListener("click", () => (editor.hidden = true));
 $("applyPiece").addEventListener("click", () => {
   try {
     const form = parseChart(chartInput.value);
+    const meters = parseMeters(chartInput.value);
     // Hits and curves stay when only chords change; curves need the same length.
     const sameLength = form.length === scheme.form.length;
     const next = checkPiece({
       ...currentPiece(titleInput.value),
-      chart: form.map((bar) => bar.join(" ")).join(" | "),
+      chart: chartBars(form, meters).join(" | "),
       ending: endingInput.value,
       curves: sameLength ? curves : undefined,
     });
@@ -882,7 +946,7 @@ function rate(verdict: Rating["verdict"], instrument?: Instrument) {
     piano: `${scheme.id}, ${comp()}`,
     chorus: bar.chorus + 1,
     formBar: bar.formBar,
-    beat: 1 + (at % 4),
+    beat: 1 + (at - bar.start),
     expression: bar.expression,
     rules: changedRules(),
     events,
@@ -933,6 +997,7 @@ $("exportRatings").addEventListener("click", () => {
 showRatings();
 
 function ended() {
+  void keepAwake(false);
   markButtons.forEach((b) => (b.disabled = true));
   beatNow = -1;
   barNow = -1;
@@ -973,7 +1038,10 @@ $("play").addEventListener("click", () => {
     const songBeat = beat - perf.songStart;
     beatNow = songBeat;
     if (lensVisible() && songBeat >= 0 && $<HTMLInputElement>("followLens").checked) lens.follow(songBeat);
-    if (songBeat >= 0) lanes.setPlayhead(songBeat / 4);
+    if (songBeat >= 0) {
+      const now = perf.timeline.barAt(songBeat);
+      lanes.setPlayhead(now.index + (songBeat - now.start) / now.beats);
+    }
     if (songBeat >= 0 && tabs.active() === "score") followScore(songBeat);
     if (songBeat >= 0 && (tabs.active() === "play" || tabs.active() === "rhythm")) showNow(songBeat);
     if (songBeat < 0) {
@@ -997,6 +1065,7 @@ $("play").addEventListener("click", () => {
   void prepareSoloist();
   markButtons.forEach((b) => (b.disabled = false));
   player.play(perf.events, timing());
+  void keepAwake(true);
   renderChoruses();
 });
 
@@ -1012,7 +1081,11 @@ $("newSeed").addEventListener("click", () => {
 });
 
 $("midi").addEventListener("click", () => {
-  const bytes = toMidi(current().events, timing());
+  const { events, timeline, songStart } = current();
+  const changes = timeline.bars
+    .filter((bar, i) => i === 0 || bar.meter.sig !== timeline.bars[i - 1].meter.sig)
+    .map((bar) => ({ beat: bar.index ? songStart + bar.start : 0, sig: bar.meter.sig }));
+  const bytes = toMidi(events, timing(), changes);
   const url = URL.createObjectURL(new Blob([bytes], { type: "audio/midi" }));
   const a = document.createElement("a");
   a.href = url;
@@ -1059,18 +1132,19 @@ function showNow(songBeat: number) {
   const bar = perf.timeline.barAt(beat);
   const chord = perf.timeline.chordAt(beat).symbol;
   const next = perf.timeline.chordAt(perf.timeline.nextChangeAfter(beat)).symbol;
-  $("nowChord").textContent = prettyChord(chord);
-  $("nextChord").textContent = next === chord ? "" : `then ${prettyChord(next)}`;
+  $("nowChord").textContent = readChord(chord);
+  $("nextChord").textContent = next === chord ? "" : `then ${readChord(next)}`;
 
   const phrase = perf.phrases.find((p) => bar.index >= p.startBar && bar.index < p.startBar + p.bars.length);
   rhythmbook.setPlaying(player?.playing && phrase ? phrase.figure : "");
-  const from = (bar.index - (phrase ? (bar.index - phrase.startBar) % 2 : 0)) * BEATS_PER_BAR;
+  const from = perf.timeline.bars[bar.index - (phrase ? (bar.index - phrase.startBar) % 2 : 0)].start;
+  const perBar = bar.beats * 2;
   // The strokes as they are played, hits included, not the figure they came from.
   const strokes = new Map<number, number>();
   for (const e of perf.events) {
     const at = e.beat - perf.songStart - from;
     // A chord pushed in just before the window is shown as held into it.
-    if (e.instrument !== "piano" || at < -0.5 || at >= 8 - 0.25) continue;
+    if (e.instrument !== "piano" || at < -0.5 || at >= bar.beats * 2 - 0.25) continue;
     const eighth = Math.round(at * 2);
     strokes.set(eighth, Math.max(strokes.get(eighth) ?? 1, Math.max(1, Math.round(e.duration * 2))));
   }
@@ -1079,10 +1153,32 @@ function showNow(songBeat: number) {
   const key = `${from}|${JSON.stringify(stabs)}`;
   if (key !== shownRhythm) {
     shownRhythm = key;
-    $("nowRhythm").replaceChildren(figurePicture(stabs));
+    $("nowRhythm").replaceChildren(figurePicture(stabs, perBar));
   }
   [...$("nowRhythm").firstElementChild!.children].forEach((cell, i) => cell.classList.toggle("cursor-cell", i === at));
 }
+
+// --- phone ------------------------------------------------------------------
+
+// On a narrow screen only playing and choosing pieces is offered until "More" is pressed.
+$("allViews").addEventListener("click", () => {
+  const all = document.body.classList.toggle("all-views");
+  $("allViews").setAttribute("aria-pressed", String(all));
+});
+
+// The screen stays on while the band plays.
+let wake: WakeLockSentinel | undefined;
+async function keepAwake(on: boolean) {
+  try {
+    if (!on) await wake?.release();
+    else if (!wake || wake.released) wake = await navigator.wakeLock?.request("screen");
+  } catch {
+    // Not allowed or not supported: the screen may sleep.
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && player?.playing) void keepAwake(true);
+});
 
 // --- views, theme and keys --------------------------------------------------
 

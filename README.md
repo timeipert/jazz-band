@@ -1,25 +1,27 @@
-# Jazz band – listening prototype
+# Jazz band – play-along
 
-A browser rhythm section (piano, double bass, drums) that accompanies jazz lead sheets, in the
-spirit of play-along apps such as iReal Pro. This first stage is a **listening test**: it answers
-whether rule-based accompaniment with free samples can sound close enough to a real session to be
-worth building a full application on.
+A browser rhythm section (piano or guitar, double bass, drums) that accompanies jazz lead sheets, in
+the spirit of play-along apps such as iReal Pro: import chord charts, pick a piece, set tempo and key,
+and play along. Everything runs in the browser; there is no server and no account.
 
-State: 2026-12-17. Style curves, the richer voicings, passing chords, feel transitions, bossa nova and guitar
-have not been judged by ear.
-
-**Who is it for?** Developers and musicians who continue the work: tuning the comping, adding
-features (melody-aware voicings, feel changes, random chord
-practice), or replacing parts of the engine.
-
-Published page: <https://timeipert.github.io/jazz-band/>. Licence of the code: MIT (file `LICENSE`).
+Page: <https://timeipert.github.io/jazz-band/>. Licence of the code: MIT (file `LICENSE`).
 A push to `main` runs the tests, builds the page and deploys it (`.github/workflows/pages.yml`).
+
+**State: 2026-12-17, first version.** Done: accompaniment in swing, two-feel and bossa nova; time
+signatures from 2/4 to 12/8; library with playlists and iReal import; transposing and reading for
+B♭ and E♭ instruments; lead sheet, note editor, mixer and voicing rules; a slim view for phones.
+Checked by automated tests on the notes and by clicking through the page on a desktop browser.
+Much of the sound has not been judged by ear, and the phone view has not been tried on a phone.
+Open work: [ROADMAP.md](ROADMAP.md).
+
+**Who is it for?** Musicians who practise with it, and developers who continue the work: tuning the
+comping, adding features, or replacing parts of the engine.
 
 ## Quick start
 
 ```bash
 npm install
-npm run dev      # opens the prototype at http://localhost:5173
+npm run dev      # opens the page at http://localhost:5173
 npm test         # engine tests (Node, no browser needed)
 npm run typecheck
 ```
@@ -54,7 +56,7 @@ selected chorus, or from the sounding bar on (`src/ui/levels.ts`, `shiftTo` in `
 **Export MIDI** writes the performance as a MIDI file, with swing and timing included (mixer settings
 are not applied), for inspection in a DAW (digital audio workstation) or notation program.
 
-## What the prototype plays
+## What the band plays
 
 A chord scheme (`src/songs/index.ts`), three choruses plus a final chord. The default is a jazz blues
 in F whose first chorus is a two-feel (half-time). Further schemes: blues in Bb, minor blues, rhythm
@@ -71,8 +73,8 @@ A **hit** (a figure the whole band plays together) sits on the "and" of beat 4 i
 last chorus. It anticipates the final chord and rings out.
 
 **Chord instruments:** grand piano, electric piano, guitar comping (three-note voicings) and guitar
-"four to the bar" (a chord on every beat, in swing only). A bossa on guitar uses nylon strings. Jazz
-waltz, ballad with brushes, Afro-Cuban styles, samba and funk are not implemented (state 2026-12-17).
+"four to the bar" (a chord on every beat, in swing only). A bossa on guitar uses nylon strings. Ballad
+with brushes, Afro-Cuban styles, samba and funk are not implemented (state 2026-12-17).
 
 ## Own pieces and hits
 
@@ -87,8 +89,21 @@ chorus alone; with **Every chorus**, a number under a position names the choruse
 (`src/songs/hits.ts`). In a run of eighths each hit lasts until the next one. **Save** keeps the piece (chords,
 hits, feels, curves) in this browser; **Copy link** puts the whole piece into the part of the address
 after `#`, which is not sent to a server. Code: `src/songs/piece.ts` (format and input checks),
-`src/ui/rhythm.ts` (notation). Open limits (state 2026-12-17): 4/4 only, no hits finer than eighths
-and no triplets, no ties across bar lines, no repeat signs or endings, no transposing.
+`src/ui/rhythm.ts` (notation). Open limits (state 2026-12-17): no hits finer than eighths
+and no triplets, no ties across bar lines, no repeat signs or endings.
+
+## Time signatures, keys, phones
+
+- **Time signatures** (`src/engine/meter.ts`): 4/4, 3/4, 2/4, 5/4, 6/4, 7/4, 2/2, 3/2, 6/8 and 12/8, set
+  per bar. In chart text a time written before a bar holds until the next one (`3/4 Cm7 | F7`). 3/4 and
+  5/4 have their own comping figures; the other metres play plain figures on the pulse. 6/8 and 12/8
+  have even eighths. Not supported: metres such as 7/8 that do not fill a whole number of quarters.
+- **Transpose** (Play view) moves chords, melody and corrected bars by half steps; **Read in** shows
+  chords and the lead sheet for B♭ or E♭ instruments while the band sounds as before. The note editor
+  stays at sounding pitch.
+- **Phones:** on a narrow screen the page shows Play, Library and Song, with four bars in a row;
+  **More** brings back every view. The screen stays on while the band plays. **Share backup** (Library)
+  hands the repertoire to another device where the browser can share files.
 
 ## Comping rhythm
 
@@ -106,13 +121,31 @@ piece opens with its tempo and feel. **Save a backup** writes all pieces and set
 **Load file** reads again. Storage is the browser's local storage (a few thousand charts fit); the
 backup is the only copy elsewhere.
 
+**Standard playlists:** iReal Pro publishes playlists written by its users on
+<https://www.irealpro.com/main-playlists>. The server sends no cross-origin permission, so the app
+cannot fetch them; the Library view opens the page and imports the copied link (or a dragged link or a
+saved page). Checked against that page on 2026-12-17: 2234 of 2237 songs read; skipped were 3 in 9/8. The charts are not part of this repository.
+
+**Playlists** are the tags of the pieces; the Library lists them with their size and deletes a whole
+one. A piece that belongs to a second playlist stays.
+
+**Written tensions** such as `7b9`, `7#11`, `13`, `7alt`, `maj7#11` or `add9` are played: the piano
+uses voicings that contain them and leaves out the interval they replace, and the bass walks the
+altered scale. A plain `7` leaves the colour to the pianist.
+
+**Imported charts** keep up to four chords per bar (chart text writes a held beat as `/`), slash
+basses (the bass player takes the written note), suspended, augmented, minor-sixth and minor-major-
+seventh chords, endings, "D.C./D.S. al 2nd ending" and "al coda". A plain coda is left out, because
+the chorus repeats. Alternative chords are left out, and rarer chord kinds become the nearest kind.
+A piece imported before 2026-12-17 keeps its simplified chart; importing again adds the fuller chart
+under a numbered title unless the old pieces are deleted first (Library: filter by tag, then delete
+the shown pieces).
+
 **Import from iReal Pro** (a chord chart app whose users share charts as `irealb://` links): paste
-links or load an exported file. Charts are reduced to what this app plays: 4/4 (other metres are
-skipped), at most two chords per bar, no slash basses, sus and augmented chords as dominants, repeats
-and endings written out, codas left out. The import names what it left out. Code: `src/songs/ireal.ts`;
+links or load an exported file. Charts are reduced to what this app plays: at most four chords per bar, slash basses kept, rarer chord kinds replaced by the nearest, repeats
+and endings written out, a plain coda left out. The import names what it left out. Code: `src/songs/ireal.ts`;
 the format follows the open parsers [ireal-reader](https://github.com/pianosnake/ireal-reader) and
-[pyRealParser](https://github.com/drs251/pyRealParser) (MIT). Checked with generated test links
-(state 2026-12-17), not yet with a file exported by iReal Pro.
+[pyRealParser](https://github.com/drs251/pyRealParser) (MIT). The tests use generated links.
 
 No charts are shipped with the app and none belong in this repository. Which charts may be copied is
 for the person importing to check: melodies and lyrics of most jazz standards are protected.
@@ -268,7 +301,7 @@ bass can be edited in both.
   includes them.
 - **MusicXML** (the common exchange format of notation programs): `.musicxml`, `.xml` and zipped
   `.mxl`. Read are title, the melody (first part, first voice, top note of chords), chord symbols,
-  pickup bar and transposition. Only 4/4; repeats and endings are not unfolded; at most two chords per
+  pickup bar and transposition. Repeats and endings are not unfolded; at most four chords per
   bar; chord kinds unknown to the app are simplified. The page says what it left out.
 - **Code.** `src/engine/score.ts` (notes on a grid of 12 ticks per quarter, note values),
   `src/songs/musicxml.ts` (reader), `src/ui/sheet.ts` (lead sheet), `src/ui/roll.ts` (note editor),
@@ -339,7 +372,7 @@ shown in the Song view.
 
 ## How it is checked
 
-- `npm test` (77 tests): determinism of the seed, bass range, half-time vs. walking density, roots on
+- `npm test` (91 tests): determinism of the seed, bass range, half-time vs. walking density, roots on
   chord changes, 3rd and 7th in every piano voicing and the piano range for both comping versions
   over 100 seeds, release of each chord before the next, motif repetition, spread voicings, rising
   loudness, hits played by all three musicians and the silence around them, swing mapping, MIDI header,
@@ -349,7 +382,7 @@ shown in the Song view.
   colour, low interval limits, random shapes repeatable and in range, mute and solo of the mixer, style
   sliders keeping the order of a curve, hits per chorus, note
   spelling, note values filling each bar, corrections replacing only their bar, melody ties and pickup,
-  reading MusicXML, switched-off and single rhythm figures, reading and unfolding iReal charts, the repertoire.
+  reading MusicXML, switched-off and single rhythm figures, reading and unfolding iReal charts, the repertoire, every time signature, a change of time within a piece, transposing.
 - In the browser (2026-12-17, Chrome-based pane): all samples load without error (piano 226, bass 181,
   drum 42 files), playback runs through count-in, half-time chorus and swing choruses with both comping
   versions; views without horizontal overflow at 375 pixels width, light and dark theme, solo and level
@@ -367,9 +400,6 @@ shown in the Song view.
 3. **Timing values.** Context: `autoSwing` and `PLACEMENT_MS` are estimates. Options: (a) tune by ear,
    (b) measure from recordings. Decides: project owner.
 
-## Next steps (not started, state 2026-12-17)
+## Next steps
 
-- Listen, tune, and record which spots sound good or odd. The one mark on the bass (walking line over
-  a diminished chord, rhythm changes bar 14) led to no rule.
-- Voicings that keep the melody in view, jazz waltz and ballad with brushes,
-  transposing, a better ride cymbal.
+The list of open work is in [ROADMAP.md](ROADMAP.md).

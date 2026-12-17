@@ -5,13 +5,15 @@
 import { parseChord } from "../engine/chords";
 import { PARAMETERS } from "../engine/curves";
 import type { Curves } from "../engine/curves";
-import { BAR_TICKS } from "../engine/score";
+import { barSymbols } from "../ui/symbols";
+import { MAX_CHORDS, meterOf } from "../engine/meter";
+import { barTicks } from "../engine/score";
 import type { BarEntry, Bars, Edits, Melody } from "../engine/score";
 import type { Feel, Hit } from "../engine/types";
 
 export interface Piece {
   title: string;
-  /** Bars separated by "|" or line breaks, one or two chords per bar. */
+  /** Bars separated by "|" or line breaks, one to four chords per bar ("/" holds the chord before); "3/4" before a bar changes the time. */
   chart: string;
   ending: string;
   hits: Hit[];
@@ -29,30 +31,61 @@ export interface Piece {
   tempo?: number;
 }
 
-const MAX_BARS = 128;
+const MAX_BARS = 256;
 const MAX_CHORUSES = 12;
 const FEELS: Feel[] = ["swing", "halftime", "bossa"];
 
-/** Turns chart text into bars. Throws an Error that names the bar at fault. */
-export function parseChart(text: string): string[][] {
-  const bars = text
+const TIME = /^\d+\/\d+$/;
+
+/** The words of each bar of a chart text. */
+const words = (text: string) =>
+  text
     .split(/[|\n]/)
     .map((bar) => bar.trim())
     .filter((bar) => bar !== "")
     .map((bar) => bar.split(/\s+/));
+
+/** The time signature of each bar: a time written before a bar holds until the next one. */
+export function parseMeters(text: string): string[] {
+  let sig = "4/4";
+  return words(text).map((bar) => {
+    for (const word of bar.filter((w) => TIME.test(w))) sig = meterOf(word).sig;
+    return sig;
+  });
+}
+
+/** Turns chart text into bars of chord symbols; "/" holds the chord before. Throws an Error that names the bar at fault. */
+export function parseChart(text: string): string[][] {
+  const bars = words(text).map((bar) => bar.filter((w) => !TIME.test(w)));
   if (bars.length === 0) throw new Error("The chart has no bars.");
   if (bars.length > MAX_BARS) throw new Error(`The chart is longer than ${MAX_BARS} bars.`);
+  parseMeters(text);
   bars.forEach((symbols, i) => {
-    if (symbols.length > 2) throw new Error(`Bar ${i + 1}: at most two chords per bar.`);
-    for (const symbol of symbols) {
+    if (symbols.length === 0) throw new Error(`Bar ${i + 1} has no chord.`);
+    if (symbols.length > MAX_CHORDS) throw new Error(`Bar ${i + 1}: at most four chords per bar.`);
+    symbols.forEach((symbol, k) => {
+      if (symbol === "/") {
+        if (k === 0) throw new Error(`Bar ${i + 1} starts with "/", which holds a chord written before it in the bar.`);
+        symbols[k] = symbols[k - 1];
+        return;
+      }
       try {
         parseChord(symbol);
       } catch {
         throw new Error(`Bar ${i + 1}: unknown chord "${symbol}".`);
       }
-    }
+    });
   });
   return bars;
+}
+
+/** Each bar as chart text, with the time written where it changes. */
+export function chartBars(form: string[][], meters: (string | undefined)[] = []): string[] {
+  return form.map((symbols, i) => {
+    const sig = meters[i] ?? "4/4";
+    const changed = sig !== (i ? (meters[i - 1] ?? "4/4") : "4/4");
+    return [...(changed ? [sig] : []), ...barSymbols(symbols, (s) => s)].join(" ");
+  });
 }
 
 /** Checks data from storage or a link and keeps only what the engine can use. */
@@ -60,6 +93,7 @@ export function checkPiece(data: unknown): Piece {
   const d = (data ?? {}) as Record<string, unknown>;
   if (typeof d.chart !== "string") throw new Error("Not a piece.");
   const bars = parseChart(d.chart);
+  const meters = parseMeters(d.chart).map(meterOf);
   const ending = typeof d.ending === "string" && d.ending.trim() ? d.ending.trim() : bars[0][0];
   parseChord(ending);
   const feels = (Array.isArray(d.feels) ? d.feels : [])
@@ -68,7 +102,7 @@ export function checkPiece(data: unknown): Piece {
   if (feels.length === 0) feels.push("swing", "swing", "swing");
   const hits = (Array.isArray(d.hits) ? d.hits : [])
     .map((h) => h as Hit)
-    .filter((h) => Number.isInteger(h?.bar) && h.bar >= 1 && h.bar <= bars.length && h.beat >= 0 && h.beat < 4 && (h.beat * 2) % 1 === 0)
+    .filter((h) => Number.isInteger(h?.bar) && h.bar >= 1 && h.bar <= bars.length && h.beat >= 0 && h.beat < meters[h.bar - 1].beats && (h.beat * 2) % 1 === 0)
     .flatMap(({ bar, beat, strength, choruses }) => {
       const hit: Hit = { bar, beat, ...(strength === 1 || strength === 3 ? { strength } : {}) };
       if (!Array.isArray(choruses)) return [hit];
@@ -86,12 +120,14 @@ export function checkPiece(data: unknown): Piece {
       return Array.isArray(values) && values.length === length && values.every((v) => typeof v === "number" && v >= 0 && v <= 1);
     });
   const raw = d.melody as Melody | undefined;
-  const melodyBars = checkBars(raw?.bars, (key) => Number(key) >= 0 && Number(key) <= bars.length);
+  const size = (bar: number) => barTicks(meters[Math.min(meters.length, Math.max(1, bar)) - 1].sig);
+  const melodyBars = checkBars(raw?.bars, (key) => Number(key) >= 0 && Number(key) <= bars.length, (key) => size(Number(key)));
   const choruses = (Array.isArray(raw?.choruses) ? raw.choruses : []).filter((c) => Number.isInteger(c) && c >= 1 && c <= MAX_CHORUSES);
   const melody = Object.keys(melodyBars).length > 0 ? { bars: melodyBars, choruses } : undefined;
   const written = d.edits as Edits | undefined;
   const barName = (key: string) => key === "end" || /^\d{1,2}:\d{1,3}$/.test(key);
-  const edits = { piano: checkBars(written?.piano, barName), bass: checkBars(written?.bass, barName) };
+  const editSize = (key: string) => size(key === "end" ? meters.length : Number(key.split(":")[1]));
+  const edits = { piano: checkBars(written?.piano, barName, editSize), bass: checkBars(written?.bass, barName, editSize) };
   const edited = Object.keys(edits.piano).length + Object.keys(edits.bass).length > 0;
   const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 80) : undefined);
   const tags = (Array.isArray(d.tags) ? d.tags : []).flatMap((t) => text(t) ?? []).slice(0, 20);
@@ -115,17 +151,17 @@ export function checkPiece(data: unknown): Piece {
 }
 
 /** Keeps written bars whose notes are usable. An empty bar is a corrected bar of rests. */
-function checkBars(data: unknown, wanted: (key: string) => boolean): Bars {
+function checkBars(data: unknown, wanted: (key: string) => boolean, size: (key: string) => number): Bars {
   const out: Bars = {};
   for (const [key, entries] of Object.entries((data ?? {}) as Record<string, unknown>)) {
     if (!wanted(key) || !Array.isArray(entries)) continue;
     out[key] = (entries as BarEntry[])
       .filter(
         (e) =>
-          Number.isInteger(e?.tick) && Number.isInteger(e.ticks) && e.tick >= 0 && e.ticks > 0 && e.tick + e.ticks <= BAR_TICKS &&
+          Number.isInteger(e?.tick) && Number.isInteger(e.ticks) && e.tick >= 0 && e.ticks > 0 && e.tick + e.ticks <= size(key) &&
           Array.isArray(e.midis) && e.midis.length > 0 && e.midis.length <= 10 && e.midis.every((m) => Number.isInteger(m) && m >= 24 && m <= 108),
       )
-      .slice(0, BAR_TICKS)
+      .slice(0, size(key))
       .map(({ tick, ticks, midis, tie }) => ({ tick, ticks, midis, ...(tie ? { tie: true } : {}) }));
   }
   return out;

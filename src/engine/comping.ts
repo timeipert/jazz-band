@@ -17,9 +17,9 @@ import type { RuleWeights } from "./rules";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
 import type { Rng } from "./rng";
-import { CHORD_SCALES } from "./chords";
+import { chordScale } from "./chords";
 import { RESPONSE } from "./response";
-import { BEATS_PER_BAR } from "./types";
+import { isBusy } from "./types";
 import type { Chord, CompInstrument, NoteEvent } from "./types";
 import type { Phrase } from "./plan";
 import { defaultRhythm } from "./figures";
@@ -95,7 +95,9 @@ export function generateComping(
         const target = i + 1;
         if (target >= strokes.length || i < 1 || !free(i)) return false;
         const gap = strokes[target].beat - strokes[i].beat;
-        return !same(i, target) && same(i - 1, i) && gap >= 1 && gap <= 1.5 && strokes[target].beat % 2 === 0;
+        const bar = timeline.barAt(strokes[target].beat);
+        const strong = [0, bar.meter.split].includes(strokes[target].beat - bar.start);
+        return !same(i, target) && same(i - 1, i) && gap >= 1 && gap <= 1.5 && strong;
       });
     for (const i of approaches) {
       if (!rng.chance(RESPONSE.approach(requests[i].color) * weights.approach)) continue;
@@ -108,7 +110,7 @@ export function generateComping(
     // the same chord moves the shape a scale step up; the next stroke returns.
     const passings = strokes
       .map((_, i) => i)
-      .filter((i) => i >= 1 && i + 1 < strokes.length && free(i) && same(i - 1, i) && same(i, i + 1) && strokes[i].beat % 2 !== 0);
+      .filter((i) => i >= 1 && i + 1 < strokes.length && free(i) && same(i - 1, i) && same(i, i + 1) && (strokes[i].beat - timeline.barAt(strokes[i].beat).start) % 2 !== 0);
     for (const i of passings) {
       if (played[i].tag || !rng.chance(RESPONSE.passing(requests[i].color) * weights.passing)) continue;
       const moved = voiced[i].map((n) => scaleStep(n, requests[i].chord));
@@ -137,7 +139,7 @@ export function generateComping(
         midi,
         velocity: Math.max(1, Math.min(127, Math.round(velocity + balance(i, notes.length) + rng.range(-2, 2)))),
         jitterMs: rng.range(-3, 3) + i * roll,
-        bar: Math.floor(beat / BEATS_PER_BAR),
+        bar: timeline.barAt(Math.max(0, beat)).index,
         tag,
       }),
     );
@@ -146,19 +148,35 @@ export function generateComping(
   for (const phrase of phrases) {
     const { bars } = phrase;
     const first = bars[0];
-    const start = first.index * BEATS_PER_BAR;
+    const start = first.start;
+    const eighths = first.beats * 2;
+    const total = bars.reduce((sum, bar) => sum + bar.beats, 0);
     const stabs: Stab[] = phrase.stabs.map(([p, l]) => [p, l]);
 
     // A chord held across a change on beat 3 is struck again there, on the beat.
     // Nothing else is added to a figure: inserted strokes make its rhythm sound wrong.
     bars.forEach((bar, k) => {
-      const base = k * 8;
-      if (bar.slots.length !== 2 || bar.expression.density < 0.2 || stabs.some(([p]) => p >= base + 3 && p < base + 7)) return;
-      const held = stabs.find(([p, l]) => p >= base - 1 && p < base + 3 && l >= 3 && p + l > base + 4);
-      if (held) stabs.push([base + 4, Math.max(2, held[0] + held[1] - (base + 4))]);
+      const base = k * eighths;
+      const split = bar.meter.split * 2;
+      if (bar.slots.length !== 2 || isBusy(bar) || bar.expression.density < 0.2 || stabs.some(([p]) => p >= base + split - 1 && p < base + eighths - 1)) return;
+      const held = stabs.find(([p, l]) => p >= base - 1 && p < base + split - 1 && l >= 3 && p + l > base + split);
+      if (held) stabs.push([base + split, Math.max(2, held[0] + held[1] - (base + split))]);
     });
     stabs.sort((a, b) => a[0] - b[0]);
-    const spaced = withoutDoubleStrokes(stabs);
+    let spaced = withoutDoubleStrokes(stabs, eighths);
+    // A figure cannot follow a bar with many chords: there the pianist strikes each one.
+    bars.forEach((bar, k) => {
+      if (!isBusy(bar)) return;
+      const base = k * eighths;
+      const anticipated = spaced.some(([p]) => p === base - 1);
+      spaced = spaced.filter(([p]) => p < base || p >= base + eighths - 1);
+      bar.slots.forEach((slot, i) => {
+        if (i === 0 && anticipated) return;
+        const until = bar.slots[i + 1]?.beat ?? bar.beats;
+        spaced.push([base + slot.beat * 2, Math.max(2, (until - slot.beat) * 2 - 1)]);
+      });
+      spaced.sort((a, b) => a[0] - b[0]);
+    });
 
     const strokes: Stroke[] = [];
     let nextTiedIn = false;
@@ -166,21 +184,21 @@ export function generateComping(
 
     if (four) {
       // "Freddie Green": a short chord on every beat, leaning on 2 and 4.
-      for (let b = 0; b < bars.length * BEATS_PER_BAR; b++) {
+      for (let b = 0; b < total; b++) {
         const beat = start + b;
         if (timeline.hits.some((h) => beat >= h.beat - 0.5 && beat < h.beat + hitLength(h))) continue;
         const { intensity, sustain } = timeline.expressionAt(beat);
-        strokes.push({ beat, duration: 0.55 + sustain * 0.3, velocity: 40 + intensity * 32 + (b % 2 ? 10 : 0) });
+        strokes.push({ beat, duration: 0.55 + sustain * 0.3, velocity: 40 + intensity * 32 + ((b % first.beats) % 2 ? 10 : 0) });
       }
     } else {
       spaced.forEach(([pos, len]) => {
         if (pos === 0 && tiedIn) return;
         const beat = start + pos / 2;
         if (nearHit(beat)) return;
-        if (pos === bars.length * 8 - 1) nextTiedIn = true;
+        if (pos === total * 2 - 1) nextTiedIn = true;
         const offbeat = pos % 2 === 1;
         const { intensity, sustain, density } = timeline.expressionAt(beat);
-        const velocity = 46 + intensity * 40 + (offbeat ? 4 : 0) + (pos / (bars.length * 8)) * 5;
+        const velocity = 46 + intensity * 40 + (offbeat ? 4 : 0) + (pos / (total * 2)) * 5;
         // Articulation follows the figure: a stab stays short, a held chord fills most
         // of its value. The sustain curve stretches both a little.
         const length = len === 1 ? (phrase.bossa ? 0.45 : 0.3) + sustain * 0.5 : (len / 2) * (0.7 + sustain * 0.35);
@@ -189,7 +207,7 @@ export function generateComping(
     }
     tiedIn = nextTiedIn;
 
-    const end = start + bars.length * BEATS_PER_BAR;
+    const end = start + total;
     for (const hit of timeline.hits.filter((h) => h.beat >= start && h.beat < end)) {
       strokes.push({ beat: hit.beat, duration: hitLength(hit), velocity: [72, 88, 102][hit.strength - 1], tag: "hit" });
     }
@@ -211,8 +229,8 @@ export function generateComping(
 
   const ending = timeline.bars[timeline.bars.length - 1];
   if (!timeline.hits.some((h) => h.final)) {
-    const beat = ending.index * BEATS_PER_BAR;
-    playGroup([{ beat, duration: 4, velocity: 84, tag: "ending" }], () => (guitar ? 64 : 72), new Set());
+    const beat = ending.start;
+    playGroup([{ beat, duration: ending.beats, velocity: 84, tag: "ending" }], () => (guitar ? 64 : 72), new Set());
   }
 
   return releaseChords(events.sort((a, b) => a.beat - b.beat), timeline);
@@ -220,22 +238,22 @@ export function generateComping(
 
 /**
  * Removes one of two stabs that are only an eighth apart. An anticipation on the
- * "and" of beat 4 wins over the following downbeat; otherwise the later stab
+ * last eighth of a bar wins over the following downbeat; otherwise the later stab
  * stays, because it carries the newer harmony.
  */
-function withoutDoubleStrokes(stabs: Stab[]): Stab[] {
+function withoutDoubleStrokes(stabs: Stab[], eighths: number): Stab[] {
   const out: Stab[] = [];
   for (const stab of stabs) {
     const previous = out[out.length - 1];
     if (!previous || stab[0] - previous[0] >= 2) out.push(stab);
-    else if (previous[0] % 8 !== 7) out[out.length - 1] = stab;
+    else if (previous[0] % eighths !== eighths - 1) out[out.length - 1] = stab;
   }
   return out;
 }
 
 /** The next note of the chord's scale above `note`. */
 function scaleStep(note: number, chord: Chord): number {
-  const scale = CHORD_SCALES[chord.quality];
+  const scale = chordScale(chord);
   for (let up = 1; up <= 3; up++) if (scale.includes((note + up - chord.root + 120) % 12)) return note + up;
   return note;
 }

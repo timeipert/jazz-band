@@ -6,7 +6,8 @@ import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
 import type { Rng } from "./rng";
 import type { Phrase } from "./plan";
-import { BEATS_PER_BAR } from "./types";
+import { groupStarts } from "./meter";
+import type { Meter } from "./meter";
 import type { DrumPiece, NoteEvent } from "./types";
 
 /** Bass drum and snare loudness of a hit, by its strength. */
@@ -18,6 +19,7 @@ const HIT_DRUMS = { 1: [62, 52], 2: [88, 74], 3: [106, 90] } as const;
  */
 export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number, pianoBeats: number[], phrases: Phrase[]): NoteEvent[] {
   const events: NoteEvent[] = [];
+  const first = timeline.bars[0];
   const add = (beat: number, piece: DrumPiece, velocity: number, duration = 0.5, tag?: string) => {
     events.push({
       instrument: "drums",
@@ -26,25 +28,26 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
       piece,
       velocity: Math.max(1, Math.min(127, Math.round(velocity))),
       jitterMs: rng.range(-3, 3),
-      bar: Math.floor(beat / BEATS_PER_BAR),
+      bar: beat < 0 ? Math.floor(beat / first.beats) : timeline.barAt(beat).index,
       tag,
     });
   };
 
   // Count-in: closed hi-hat on every beat.
-  for (let b = -countInBars * BEATS_PER_BAR; b < 0; b++) add(b, "hihat", b % 2 === 0 ? 70 : 85, 0.5, "count-in");
+  for (let b = -countInBars * first.beats; b < 0; b++) add(b, "hihat", b % 2 === 0 ? 70 : 85, 0.5, "count-in");
 
   /** Time-keeping stops while a hit rings. */
   const held = (beat: number) =>
     timeline.hits.some((h) => beat > h.beat + 1e-9 && beat < h.beat + hitLength(h) - 1e-9);
-  const hitInBar = (start: number) =>
-    timeline.hits.filter((h) => h.beat >= start - 1e-9 && h.beat < start + BEATS_PER_BAR - 1e-9);
+  const hitInBar = (start: number, beats: number) =>
+    timeline.hits.filter((h) => h.beat >= start - 1e-9 && h.beat < start + beats - 1e-9);
 
   for (const bar of timeline.bars) {
-    const start = bar.index * BEATS_PER_BAR;
+    const { start, beats, meter } = bar;
+    const common = meter.sig === "4/4";
     if (bar.isEnding) {
       if (!timeline.hits.some((h) => h.final)) {
-        add(start, "crash", 72, 4, "ending");
+        add(start, "crash", 72, beats, "ending");
         add(start, "kick", 95, 1, "ending");
       }
       continue;
@@ -52,11 +55,13 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
 
     const halftime = bar.plan.drums === "halftime";
     const bossa = bar.plan.drums === "bossa";
-    const hits = hitInBar(start);
+    const hits = hitInBar(start, beats);
     const keep = (beat: number) => !held(beat) && !hits.some((h) => Math.abs(h.beat - beat) < 1e-9);
 
     // Ride cymbal: "ding, ding-a, ding, ding-a" in swing; the same figure stretched over the bar in half-time.
-    const ride: [number, number][] = halftime
+    const ride: [number, number][] = !common
+      ? otherRide(meter, halftime)
+      : halftime
       ? [
           [0, 82],
           [2, 92],
@@ -78,7 +83,7 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
     if (!halftime && !bossa && rng.chance(0.08) && keep(start + 0.5)) add(start + 0.5, "ride", 55, 0.5);
 
     // Before a change of feel the coming pattern creeps in.
-    const lead = bar.leadIn;
+    const lead = common ? bar.leadIn : undefined;
     if (lead) {
       const extra: [number, DrumPiece, number][] =
         lead.drums === "swing"
@@ -90,35 +95,39 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
     }
 
     // Hi-hat with the foot: 2 and 4 in swing, 3 in half-time (the backbeat moves to beat 3).
-    for (const pos of bossa ? [1, 3] : halftime ? [2] : [1, 3]) if (keep(start + pos)) add(start + pos, "hihatFoot", 72 + rng.range(-5, 5));
+    const backbeats = common ? (bossa ? [1, 3] : halftime ? [2] : [1, 3]) : otherBackbeats(meter, halftime);
+    for (const pos of backbeats) if (keep(start + pos)) add(start + pos, "hihatFoot", 72 + rng.range(-5, 5));
 
     // Bass drum "feathered": very soft on every beat, felt more than heard.
-    for (let b = 0; b < BEATS_PER_BAR; b++) if (!bossa && keep(start + b)) add(start + b, "kick", 26 + rng.range(-4, 4), 0.5);
+    const feathered = meter.compound ? groupStarts(meter) : Array.from({ length: beats }, (_, i) => i);
+    for (const b of feathered) if (!bossa && keep(start + b)) add(start + b, "kick", 26 + rng.range(-4, 4), 0.5);
 
     const { kicks, intensity, density } = bar.expression;
     const loud = (intensity - 0.5) * 24;
     const nearHit = (beat: number) => hits.some((h) => Math.abs(h.beat - beat) < 1.01);
     const phrase = phrases.find((ph) => bar.index >= ph.startBar && bar.index < ph.startBar + ph.bars.length)!;
-    const phraseStart = phrase.startBar * BEATS_PER_BAR;
+    const phraseStart = phrase.bars[0].start;
     const inBar = (positions: number[]) =>
-      positions.map((p) => phraseStart + p / 2).filter((b) => b >= start && b < start + BEATS_PER_BAR && keep(b) && !nearHit(b));
+      positions.map((p) => phraseStart + p / 2).filter((b) => b >= start && b < start + beats && keep(b) && !nearHit(b));
     const barInGroup = (bar.index - phrase.startBar) % 2;
 
     if (bossa) {
       // Closed hi-hat in even eighths, the rim playing a two-bar clave-like figure,
       // the bass drum doubling the rhythm of the bass.
       const level = (intensity - 0.5) * 22;
-      for (let e = 0; e < 8; e++) if (keep(start + e / 2)) add(start + e / 2, "hihat", (e % 2 ? 44 : 56) + level + rng.range(-4, 4), 0.3);
-      for (const e of barInGroup === 0 ? [0, 3, 6] : [2, 5]) if (keep(start + e / 2)) add(start + e / 2, "crossStick", 70 + level + rng.range(-5, 5), 0.3);
-      for (const [pos, vel] of [[0, 62], [1.5, 40], [2, 62], [3.5, 40]]) if (keep(start + pos)) add(start + pos, "kick", vel + level, 0.4);
+      for (let e = 0; e < beats * 2; e++) if (keep(start + e / 2)) add(start + e / 2, "hihat", (e % 2 ? 44 : 56) + level + rng.range(-4, 4), 0.3);
+      const rim = !common ? [meter.split * 2] : barInGroup === 0 ? [0, 3, 6] : [2, 5];
+      for (const e of rim) if (keep(start + e / 2)) add(start + e / 2, "crossStick", 70 + level + rng.range(-5, 5), 0.3);
+      const feet = common ? [[0, 62], [1.5, 40], [2, 62], [3.5, 40]] : [[0, 62], [meter.split, 62]];
+      for (const [pos, vel] of feet) if (keep(start + pos)) add(start + pos, "kick", vel + level, 0.4);
     } else if (halftime) {
       // Cross-stick on 3 carries the half-time feel.
-      if (keep(start + 2)) add(start + 2, "crossStick", 70 + rng.range(-6, 6));
+      if (keep(start + meter.split)) add(start + meter.split, "crossStick", 70 + rng.range(-6, 6));
     } else {
       // Snare conversation: the same soft notes recur every two bars of the phrase.
       for (const spot of phrase.ghosts) {
-        const pos = spot - barInGroup * BEATS_PER_BAR;
-        if (pos >= 0 && pos < BEATS_PER_BAR && rng.chance(RESPONSE.ghost(density)) && keep(start + pos)) {
+        const pos = spot - barInGroup * beats;
+        if (!meter.compound && pos >= 0 && pos < beats && rng.chance(RESPONSE.ghost(density)) && keep(start + pos)) {
           add(start + pos, "snareGhost", 34 + intensity * 22 + rng.range(-4, 4), 0.3);
         }
       }
@@ -155,9 +164,11 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
     const lastOfPhrase = bar.index === phrase.startBar + phrase.bars.length - 1;
     if (lastOfPhrase && phrase.fill === "drums" && hits.length === 0) {
       const strong = phrase.role === "build";
-      const notes = bossa ? [3, 3.25, 3.5] : strong ? [2 + 2 / 3, 3, 3 + 1 / 3, 3 + 2 / 3] : halftime ? [3, 3.5] : [3 + 1 / 3, 3 + 2 / 3];
+      // Positions counted back from the bar line; even eighths have no triplets.
+      const back = bossa ? [1, 0.75, 0.5] : meter.compound ? [1, 0.5] : strong ? [4 / 3, 1, 2 / 3, 1 / 3] : halftime ? [1, 0.5] : [2 / 3, 1 / 3];
+      const notes = back.map((b) => beats - b);
       notes.forEach((offset, i) => add(start + offset, "snare", 52 + loud + i * 12, 0.3, "fill"));
-      const next = start + BEATS_PER_BAR;
+      const next = start + beats;
       if (strong && !timeline.barAt(next).isEnding) {
         add(next, "crash", 62 + loud, 2, "fill");
         add(next, "kick", 90 + loud, 0.5, "fill");
@@ -168,4 +179,24 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
   // Remove the ride on beats where a crash already sounds.
   const crashes = new Set(events.filter((e) => e.piece === "crash").map((e) => e.beat));
   return events.filter((e) => !(e.piece === "ride" && crashes.has(e.beat)));
+}
+
+/** Ride pattern of other metres: every beat, with the skip note after each second beat of a group. */
+function otherRide(meter: Meter, halftime: boolean): [number, number][] {
+  const starts = groupStarts(meter);
+  if (halftime) return starts.map((at, i) => [at, i ? 92 : 82]);
+  if (meter.compound) return Array.from({ length: meter.beats * 2 }, (_, e) => [e / 2, starts.includes(e / 2) ? 88 : 58]);
+  return meter.groups.flatMap((length, i) =>
+    Array.from({ length }, (_, j): [number, number][] =>
+      j % 2 ? [[starts[i] + j, 90], [starts[i] + j + 0.5, 60]] : [[starts[i] + j, 78]],
+    ).flat(),
+  );
+}
+
+/** Where the hi-hat closes: the second beat of each group, or the second pulse. */
+function otherBackbeats(meter: Meter, halftime: boolean): number[] {
+  const starts = groupStarts(meter);
+  if (meter.compound) return starts.filter((_, i) => i % 2 === 1);
+  if (halftime) return [meter.split];
+  return meter.groups.flatMap((length, i) => Array.from({ length }, (_, j) => starts[i] + j).filter((_, j) => j % 2 === 1));
 }

@@ -2,6 +2,8 @@
 // The engine is pure TypeScript without browser APIs, so it runs in Node tests,
 // in a Web Worker or on a server, and its output can be inspected as data.
 
+import type { Meter } from "./meter";
+
 export type Instrument = "piano" | "bass" | "drums" | "melody";
 
 /** Drum kit pieces. The audio layer and the MIDI export map them to samples or General MIDI notes. */
@@ -42,13 +44,24 @@ export interface NoteEvent {
   tag?: string;
 }
 
-export type ChordQuality = "dom7" | "min7" | "maj7" | "maj6" | "dim7" | "min7b5";
+export type ChordQuality = "dom7" | "min7" | "maj7" | "maj6" | "dim7" | "min7b5" | "sus7" | "aug7" | "min6" | "minMaj7";
+
+export interface ChordColor {
+  /** Intervals above the root (0–11) that a voicing should contain. */
+  add: number[];
+  /** Intervals the symbol rules out, each with the one played instead. */
+  swap: Record<number, number>;
+}
 
 export interface Chord {
   symbol: string;
   /** Pitch class of the root, 0 = C. */
   root: number;
   quality: ChordQuality;
+  /** The tensions and alterations written in the symbol, such as b9 or #11. */
+  color?: ChordColor;
+  /** Pitch class the bass plays under a slash chord such as C/E. */
+  bass?: number;
 }
 
 /** A chord placed at a beat (0-based) inside a bar. */
@@ -57,12 +70,18 @@ export interface ChordSlot {
   beat: number;
 }
 
-/** A lead sheet: chord symbols per bar. One symbol fills the bar, two symbols sit on beats 1 and 3. */
+/**
+ * A lead sheet: one to four chord symbols per bar, spread over the bar as
+ * chordBeats (meter.ts) says. A repeated symbol holds the chord; chart text
+ * writes it as "/".
+ */
 export interface Song {
   title: string;
   form: string[][];
   /** Chord symbol of the final bar after the last chorus. */
   ending: string;
+  /** Time signature per form bar, for example "3/4"; absent: 4/4 throughout. */
+  meters?: string[];
 }
 
 /** How the bass player and the drummer play a chorus. */
@@ -136,6 +155,11 @@ export interface Bar {
   /** 1-based bar number in the form; 0 for the ending bar. */
   formBar: number;
   slots: ChordSlot[];
+  /** Song beat on which the bar starts. */
+  start: number;
+  /** Length in quarter notes. */
+  beats: number;
+  meter: Meter;
   /** How bass and drums play this bar; near a change of feel it can differ from the chorus plan. */
   plan: ChorusPlan;
   expression: Expression;
@@ -156,4 +180,5 @@ export interface ResolvedHit {
   strength: HitStrength;
 }
 
-export const BEATS_PER_BAR = 4;
+/** True if the chords of a bar do not fit the usual places: one, or two with the second at the split. */
+export const isBusy = (bar: Bar): boolean => bar.slots.length > 2 || (bar.slots.length === 2 && bar.slots[1].beat !== bar.meter.split);

@@ -14,6 +14,8 @@ h2 { font-size: 1rem; margin: 1.5rem 0 0.75rem; border-top: 1px solid var(--fg);
 .view > h2:first-child { border-top: 0; margin-top: 0; }
 button, select, textarea, input[type="number"], input[type="text"] { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--fg); border-radius: 0; }
 button { padding: 0.3rem 0.8rem; cursor: pointer; }
+a.button { display: inline-block; padding: 0.3rem 0.8rem; border: 1px solid var(--fg); text-decoration: none; }
+a.button:hover { background: var(--fg); color: var(--bg); }
 button:disabled { opacity: 0.35; cursor: default; }
 button:not(:disabled):hover, button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
 input[type="number"] { width: 5rem; padding: 0.15rem 0.3rem; }
@@ -89,6 +91,16 @@ main { padding-top: 1rem; padding-bottom: 8rem; }
 .figure.off .figure-grid, .figure.off .figure-name { opacity: 0.35; }
 .figure button, .figure select { font-size: 0.85rem; font-weight: normal; }
 .own-figure { margin-top: 1rem; border: 1px solid var(--fg); }
+
+.key { display: inline-flex; align-items: center; gap: 0.5rem; }
+.key output { min-width: 4.5rem; text-align: center; }
+
+.phone-only { display: none; }
+
+.playlists { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.playlist { display: inline-flex; }
+.playlist button + button { border-left: 0; opacity: 0.7; }
+.playlist button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
 
 /* Segmented switches */
 .segmented { display: inline-flex; }
@@ -197,7 +209,18 @@ input[type="text"], input[type="search"] { padding: 0.15rem 0.3rem; }
   .sub, kbd { display: none; }
   header { position: static; }
   .tools { top: 0; }
-  .grid { grid-template-columns: repeat(2, 1fr); }
+  /* Phone: four bars in a row, large chords, only the written hits. */
+  .phone-only { display: inline-block; }
+  body:not(.all-views) nav .desk, body:not(.all-views) .marks, body:not(.all-views) #view-play > h2,
+  body:not(.all-views) #view-play .hint:not(#nextChord), body:not(.all-views) #ratingCount, body:not(.all-views) #undoRating,
+  body:not(.all-views) #exportRatings, body:not(.all-views) .now-rhythm, body:not(.all-views) .eighths,
+  body:not(.all-views) #hitScope, body:not(.all-views) .controls:has(#hitScope) { display: none; }
+  body:not(.all-views) #view-play .title .hint { display: inline; }
+  body:not(.all-views) .cell { padding: 0.25rem; min-height: 3.2rem; font-size: 1.05rem; }
+  body:not(.all-views) .cell .rhythm svg:not(:has(path)) { display: none; }
+  .now-panel { margin-bottom: 0.5rem; padding: 0.4rem 0.75rem; }
+  .now-chord { flex-direction: row; gap: 1rem; align-items: baseline; }
+  header .bar h1, header .bar label:has(#theme) { display: none; }
   .level { grid-template-columns: 1fr 2.5rem; }
   .level .end { display: none; }
   .level input { grid-column: 1; grid-row: 2; }

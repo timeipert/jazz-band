@@ -13,7 +13,6 @@ import type { Phrase } from "./plan";
 import { createRng, streamSeed } from "./rng";
 import { buildTimeline } from "./timeline";
 import type { Timeline } from "./timeline";
-import { BEATS_PER_BAR } from "./types";
 import type { Arrangement, CompInstrument, NoteEvent, Song } from "./types";
 
 export interface Performance {
@@ -50,10 +49,10 @@ export function perform(song: Song, arrangement: Arrangement, seed: number, opti
   const stabs = [...new Set(piano.filter((e) => e.tag === undefined).map((e) => e.beat))];
   const drums = generateDrums(timeline, createRng(streamSeed(seed, "drums")), arrangement.countInBars, stabs, phrases);
 
-  const songStart = arrangement.countInBars * BEATS_PER_BAR;
+  const songStart = arrangement.countInBars * timeline.bars[0].beats;
   const tune: NoteEvent[] = !arrangement.melody
     ? []
-    : melodyNotes(arrangement.melody, song.form.length, arrangement.choruses.length)
+    : melodyNotes(arrangement.melody, song.form.map((_, i) => song.meters?.[i]), arrangement.choruses.length)
         // A pickup may sound in the count-in, but not before it.
         .filter((n) => n.beat >= -songStart)
         .map((n) => ({
@@ -63,7 +62,7 @@ export function perform(song: Song, arrangement: Arrangement, seed: number, opti
           midi: n.midi,
           velocity: 84,
           jitterMs: 0,
-          bar: Math.floor(n.beat / BEATS_PER_BAR),
+          bar: n.beat < 0 ? -1 : timeline.barAt(n.beat).index,
         }));
   const events = [...bass, ...drums, ...piano, ...tune]
     .map((e) => {
