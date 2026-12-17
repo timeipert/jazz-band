@@ -1216,19 +1216,17 @@ document.addEventListener("keydown", (event) => {
   else if (event.key.toLowerCase() === "f" && !typing) setStage(!staged);
 });
 
+// The chord rhythm is folded away; whoever opens it finds it open again.
 const STRIP_KEY = "jazz-band-strip";
-const rhythmBox = $<HTMLInputElement>("showRhythm");
+const rhythmFold = $<HTMLDetailsElement>("rhythmFold");
 try {
-  rhythmBox.checked = localStorage.getItem(STRIP_KEY) !== "off";
+  rhythmFold.open = localStorage.getItem(STRIP_KEY) === "open";
 } catch {
-  // Shown.
+  // Folded.
 }
-const showStrip = () => document.body.classList.toggle("no-strip", !rhythmBox.checked);
-showStrip();
-rhythmBox.addEventListener("change", () => {
-  showStrip();
+rhythmFold.addEventListener("toggle", () => {
   try {
-    localStorage.setItem(STRIP_KEY, rhythmBox.checked ? "on" : "off");
+    localStorage.setItem(STRIP_KEY, rhythmFold.open ? "open" : "closed");
   } catch {
     // Remembering is optional.
   }

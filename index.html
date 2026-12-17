@@ -48,16 +48,18 @@
               <button id="keyUp" aria-label="One half step up">+</button>
             </span>
             <label>Read in <select id="reading"></select></label>
-            <label class="check"><input id="showRhythm" type="checkbox" checked /> Rhythm strip</label>
             <button id="stage" aria-pressed="false">Stage view (F)</button>
           </div>
         </div>
+        <div id="grid" class="grid"></div>
         <div class="now-panel">
           <div class="now-chord"><span id="nowChord">–</span><span id="nextChord" class="hint"></span></div>
-          <div class="now-rhythm"><span class="hint">Chord rhythm, these two bars</span><div id="nowRhythm"></div></div>
         </div>
         <div class="controls"><span>Hits in chorus</span><div id="hitScope" class="strip"></div></div>
-        <div id="grid" class="grid"></div>
+        <details id="rhythmFold" class="fold">
+          <summary>Chord rhythm</summary>
+          <div class="now-rhythm"><span class="hint">What is struck in the two sounding bars</span><div id="nowRhythm"></div></div>
+        </details>
         <details class="fold"><summary>How to place hits</summary>
         <p class="hint">Hits: click a position under a bar to step through light accent, hit, big hit with cymbal, off.
           The whole band plays it. Choose a chorus above to set its hits alone; with “Every chorus” a small number

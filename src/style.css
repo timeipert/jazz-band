@@ -247,8 +247,7 @@ input[type="text"], input[type="search"] { padding: 0.15rem 0.3rem; }
 .fold { border-top: 1px solid var(--fg); margin-top: 1rem; padding-top: 0.5rem; }
 .fold summary { cursor: pointer; font-weight: bold; margin-bottom: 0.5rem; }
 .fold h3 { font-size: 0.95rem; margin: 1rem 0 0.5rem; }
-.no-strip .now-rhythm { display: none; }
-.stage header, .stage .fold, .stage #view-play .hint:not(#nextChord):not(#songInfo), .stage .now-rhythm,
+.stage header, .stage .fold, .stage #view-play .hint:not(#nextChord):not(#songInfo), .stage #rhythmFold,
 .stage .controls:has(#hitScope), .stage .key + label, .stage label.check, .stage .eighths { display: none; }
 .stage main { padding-top: 0.5rem; max-width: none; }
 .stage .grid .cell { font-size: clamp(1.4rem, 3.2vw, 3rem); min-height: 4.5rem; }
@@ -274,3 +273,6 @@ input[type="text"], input[type="search"] { padding: 0.15rem 0.3rem; }
 .form-block.now { background: var(--fg); color: var(--bg); }
 .form-row { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; padding: 0.5rem 0; border-top: 1px solid var(--faint); }
 .form-name { min-width: 5.5rem; font-weight: bold; }
+/* Below the chart: the sounding chord as a quiet line. */
+.now-panel { margin-top: 0.75rem; border: 0; padding: 0; }
+#nowChord { font-size: 1.8rem; }
