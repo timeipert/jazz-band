@@ -88,7 +88,7 @@ Design decisions (2026-12-17):
   `timing.ts` applies the swing ratio (falling with tempo, see `autoSwing`) and the placement of each
   musician relative to the beat (`PLACEMENT_MS`: bass slightly ahead, piano slightly behind).
 - **No GPL code.** Ideas from Impro-Visor and MMA (Musical MIDI Accompaniment), both GPL-licensed, may
-  be reused; their code is not copied, so the licence of this project stays open.
+  be reused; their code is not copied, so this project can stay under the MIT licence.
 - **No melodies of protected songs are shipped.** Chord progressions such as the blues are common
   material; melodies of standards are entered by users.
 
