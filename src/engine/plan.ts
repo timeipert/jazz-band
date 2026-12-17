@@ -12,6 +12,7 @@
 
 import { defaultRhythm, library as figuresOf } from "./figures";
 import type { Figure, RhythmSettings, Stab } from "./figures";
+import { drawCell, situationOf } from "./cells";
 import { RESPONSE } from "./response";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
@@ -102,6 +103,11 @@ export function unheard(stabs: Stab[], bars: Bar[]): number {
   return missed;
 }
 
+/** True when the swing figures were changed in the Rhythm view: then they are played, not the cell model. */
+function ownSwing(rhythm: RhythmSettings): boolean {
+  return rhythm.own.some((f) => f.style === "swing") || Object.entries(rhythm.weights).some(([id, w]) => id.startsWith("swing: ") && w !== 1);
+}
+
 export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings = defaultRhythm()): Phrase[] {
   const phrases: Phrase[] = [];
   const songBars = timeline.bars.filter((b) => !b.isEnding);
@@ -110,6 +116,8 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
   let motifChorus = -1;
   let lastBassFill = -2;
   let motifRun = 0;
+  const cellHistory: string[] = [];
+  let lastPush = false;
 
   for (let at = 0; at < songBars.length; ) {
     const first = songBars[at];
@@ -145,49 +153,66 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
     const wanted = !common
       ? (RESPONSE.strokesSwing(density) * first.beats) / 4
       : bossa ? RESPONSE.strokesBossa(density) : twoFeel ? RESPONSE.strokesTwoFeel(density) : RESPONSE.strokesSwing(density);
-    const halves: Stab[][] = [];
+    let stabs: Stab[] = [];
     const figureIds: string[] = [];
-    for (let h = 0; h * 2 < bars.length; h++) {
-      const pair = bars.slice(h * 2, h * 2 + 2);
-      const slot = Math.floor(((pair[0].formBar - 1) % 8) / 2);
-      const target = wanted * (rhythm.vary ? ARC[slot] : 1);
-      const keep =
-        motif &&
-        motifChorus === first.chorus &&
-        motifRun < 2 &&
-        choice.some((f) => f.id === motif!.id) &&
-        Math.abs(motif.stabs.length - target) <= 1.2 &&
-        // Changes within the bars are heard only if the figure has strokes there.
-        (unheard(motif.stabs, pair) <= 1 || target < 1.5);
-      if (keep) motifRun++;
-      else {
-        const previous = motif;
-        // Recently used figures are less likely, so the choruses differ. A figure that
-        // misses chords of these bars is less likely; strokes are never pushed into it.
-        motif = rng.weighted(choice, (f) =>
-          f.id === previous?.id && choice.length > 1
-            ? 0
-            : f.weight *
-              Math.exp(-((f.stabs.length - target) ** 2) / 1.5) *
-              Math.exp(-unheard(f.stabs, pair) * 2) *
-              (1 + 1.5 * related(previous?.stabs, f.stabs)) *
-              (used.slice(-4).includes(f.id) ? 0.15 : 1),
-        );
-        used.push(motif.id);
-        motifChorus = first.chorus;
-        motifRun = 1;
+    if (common && !twoFeel && !bossa && !ownSwing(rhythm)) {
+      // Swing: one rhythm cell per bar, drawn from the cell model (cells.ts).
+      bars.forEach((bar, k) => {
+        const before = songBars[bar.index - 1];
+        const pushedIn = !!before && before.chorus === bar.chorus ? lastPush : false;
+        const situation = situationOf(bar, before, songBars[bar.index + 1], pushedIn);
+        // The eight-bar arc, softened: it shapes the density, the rules set the places.
+        const arc = 1 + (ARC[Math.floor(((bar.formBar - 1) % 8) / 2)] - 1) * 0.6;
+        const cell = drawCell(situation, { density: (wanted / 2) * (rhythm.vary ? arc : 1), history: cellHistory, counts: rhythm.cells, split: bar.meter.split }, rng);
+        cellHistory.push(cell.id);
+        lastPush = cell.stabs.some(([q]) => q === 7);
+        stabs.push(...cell.stabs.map(([q, l]) => [q + k * eighths, l] as Stab));
+        if (k % 2 === 0) figureIds.push(`cell: ${cell.name}`);
+      });
+    } else {
+      const halves: Stab[][] = [];
+        for (let h = 0; h * 2 < bars.length; h++) {
+        const pair = bars.slice(h * 2, h * 2 + 2);
+        const slot = Math.floor(((pair[0].formBar - 1) % 8) / 2);
+        const target = wanted * (rhythm.vary ? ARC[slot] : 1);
+        const keep =
+          motif &&
+          motifChorus === first.chorus &&
+          motifRun < 2 &&
+          choice.some((f) => f.id === motif!.id) &&
+          Math.abs(motif.stabs.length - target) <= 1.2 &&
+          // Changes within the bars are heard only if the figure has strokes there.
+          (unheard(motif.stabs, pair) <= 1 || target < 1.5);
+        if (keep) motifRun++;
+        else {
+          const previous = motif;
+          // Recently used figures are less likely, so the choruses differ. A figure that
+          // misses chords of these bars is less likely; strokes are never pushed into it.
+          motif = rng.weighted(choice, (f) =>
+            f.id === previous?.id && choice.length > 1
+              ? 0
+              : f.weight *
+                Math.exp(-((f.stabs.length - target) ** 2) / 1.5) *
+                Math.exp(-unheard(f.stabs, pair) * 2) *
+                (1 + 1.5 * related(previous?.stabs, f.stabs)) *
+                (used.slice(-4).includes(f.id) ? 0.15 : 1),
+          );
+          used.push(motif.id);
+          motifChorus = first.chorus;
+          motifRun = 1;
+        }
+        let half = motif!.stabs;
+        // A figure heard right before comes back with one stroke left out.
+        if (keep && rhythm.vary) half = thin(half, rng);
+        // The end of a period, and always the end of a chorus, pushes into the next bar.
+        const lastHalf = (h + 1) * 2 >= bars.length;
+        if (rhythm.vary && common && !twoFeel && !bossa && lastHalf && (role === "build" || (slot === 3 && rng.chance(0.5)))) half = push(half, eighths);
+        halves.push(half);
+        figureIds.push(motif!.id);
       }
-      let half = motif!.stabs;
-      // A figure heard right before comes back with one stroke left out.
-      if (keep && rhythm.vary) half = thin(half, rng);
-      // The end of a period, and always the end of a chorus, pushes into the next bar.
-      const lastHalf = (h + 1) * 2 >= bars.length;
-      if (rhythm.vary && common && !twoFeel && !bossa && lastHalf && (role === "build" || (slot === 3 && rng.chance(0.5)))) half = push(half, eighths);
-      halves.push(half);
-      figureIds.push(motif!.id);
+      stabs = halves.flatMap((half, k) => half.map(([p, l]) => [p + k * 2 * eighths, l] as Stab));
+      stabs = stabs.filter(([p]) => p < bars.length * eighths);
     }
-    let stabs: Stab[] = halves.flatMap((half, k) => half.map(([p, l]) => [p + k * 2 * eighths, l] as Stab));
-    stabs = stabs.filter(([p]) => p < bars.length * eighths);
 
     // The fill at the end of the phrase. None where a hit already marks the end.
     const lastBar = bars[bars.length - 1];

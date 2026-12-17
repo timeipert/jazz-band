@@ -1,3 +1,4 @@
+import type { CellCounts } from "./cells";
 // The pianist's rhythm vocabulary: two-bar figures, and what the page can
 // change about them. Positions are eighths of two bars: 0–7 is the first bar,
 // 8–15 the second; 0 is beat 1, 1 the "and" of 1.
@@ -104,6 +105,8 @@ export const FIGURES: Figure[] = [
 ];
 
 export interface RhythmSettings {
+  /** Learnt pseudo-counts of the swing cell model (cells.ts), by situation and cell. */
+  cells?: CellCounts;
   /** Factor on a figure's weight by id: 0 switches it off; missing means 1. */
   weights: Record<string, number>;
   /** Figures made in the page. */

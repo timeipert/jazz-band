@@ -124,7 +124,16 @@ and no triplets, no ties across bar lines, no repeat signs or endings.
 
 ## Comping rhythm
 
-The chord instrument plays two-bar figures (`src/engine/figures.ts`). A figure is played as written:
+In 4/4 swing the chord instrument plays one rhythm **cell** per bar (`src/engine/cells.ts`), drawn
+from a probability model: where the chords of the bar change, its place in the four-bar phrase,
+whether the next bar brings a new chord and whether the bar before pushed into it decide the
+weights. Rules give the starting weights (a Dirichlet prior: a new chord at a phrase start is mostly
+set on the 1 or anticipated, a chord that goes on leaves room, the last bar pushes into a new chord);
+learnt counts can be added on top. Plan, measurements and next steps: `docs/comping-rhythm-plan.md`.
+`MEASURE=1 npx vitest run test/measure.test.ts` prints the rhythm measurements.
+
+Two-feel, bossa nova, other metres, and swing whose figures were changed in the Rhythm view use
+two-bar figures (`src/engine/figures.ts`). A figure is played as written:
 no strokes are moved or inserted, a figure is played at most twice in a row (the second time with one
 stroke left out), and the end of an eight-bar period or of a chorus may add a push on the "and" of beat 4. The one addition: a chord held across a chord change on beat 3
 is struck again on that beat. The **Play** view shows the sounding chord and the strokes of the
