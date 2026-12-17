@@ -7,12 +7,12 @@ import { PRESETS, presetCurves, spliceChorus } from "./engine/curves";
 import type { Preset } from "./engine/curves";
 import type { ChorusPlan, CompInstrument, Feel, Hit, HitStrength, Instrument } from "./engine/types";
 import { compSound, Player, SOLOISTS } from "./audio/player";
-import type { Soloist } from "./audio/player";
+import type { Loop, Soloist } from "./audio/player";
 import { addRating, AFTER, BEFORE, loadRatings, removeLastRating } from "./ratings";
 import type { Rating } from "./ratings";
 import { defaultArrangement, randomScheme, SCHEMES } from "./songs";
 import type { Scheme } from "./songs";
-import { chartBars, checkPiece, decodePiece, encodePiece, parseChart, parseMeters } from "./songs/piece";
+import { chartBars, checkPiece, decodePiece, encodePiece, parseAlts, parseChart, parseMeters } from "./songs/piece";
 import type { Piece } from "./songs/piece";
 import { barRhythm } from "./ui/rhythm";
 import { cycleHit, spliceHits } from "./songs/hits";
@@ -126,16 +126,19 @@ try {
 const rhythm = readRhythm(storedRhythm);
 
 function current() {
-  const arrangement = { ...defaultArrangement(scheme), choruses, curves, hits, melody, edits };
+  const arrangement = { ...defaultArrangement(scheme), choruses, curves, hits, melody, edits, alternatives: useAlt };
   return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp(), rules: activeRules(), rhythm });
 }
 
+/** Whether the alternative chords of the piece are played and shown instead of the main ones. */
+let useAlt = false;
 let perf = current();
 
 /** Regenerates after a change; while playing, only notes that have not sounded yet are replaced. */
 function refresh() {
   perf = current();
   player?.update(perf.events, timing());
+  player?.setLoop(loopSpan());
   levels.sync();
   showLens();
   drawScore();
@@ -199,6 +202,9 @@ function scheduleRefresh() {
 }
 
 function renderChoruses() {
+  const loopChorus = $<HTMLSelectElement>("loopChorus");
+  const keep = Math.min(Number(loopChorus.value) || 0, choruses.length - 1);
+  loopChorus.replaceChildren(...choruses.map((_, i) => new Option(String(i + 1), String(i), false, i === keep)));
   strip.replaceChildren(
     ...choruses.map((c, i) => {
       const button = document.createElement("button");
@@ -394,13 +400,17 @@ const readChord = (symbol: string) => prettyChord(transposeSymbol(symbol, readin
 /** Half steps the piece on the stand has been moved since it was opened. */
 let transposed = 0;
 
+const hasAlts = () => !!scheme.alts?.some(Boolean);
+/** The chords of each bar as they are played now. */
+const formNow = () => scheme.form.map((bar, i) => (useAlt && scheme.alts?.[i]) || bar);
+
 /** The metre of a bar of the form; 0 is the pickup, one past the form the closing bar. */
 const formMeter = (formBar: number) => meterOf(scheme.meters?.[Math.min(scheme.form.length, Math.max(1, formBar)) - 1]);
 
 const sheet = createSheet($<HTMLDivElement>("score"), $<HTMLDivElement>("noteTools"), {
   signature: () => keySignature(piece?.key, transposed + reading()),
   heading: () => ({ title: scheme.title, composer: piece?.composer, style: piece?.style }),
-  form: () => scheme.form,
+  form: formNow,
   ending: () => scheme.ending,
   choruses: () => choruses.length,
   hasPickup: () => $<HTMLInputElement>("pickupBar").checked,
@@ -450,7 +460,7 @@ for (const el of [scoreLook, zoomInput]) {
 }
 
 const roll = createRoll($<HTMLDivElement>("roll"), {
-  form: () => scheme.form,
+  form: formNow,
   chordsOf: (formBar) => sheet.chordsOf(formBar),
   bars: () => sheet.bars(),
   entries: (part, formBar) => sheetEntries(part, sheet.chorus(), formBar),
@@ -495,6 +505,7 @@ $("rollUndo").addEventListener("click", () => {
 function refreshBand() {
   perf = current();
   player?.update(perf.events, timing());
+  player?.setLoop(loopSpan());
 }
 
 function renderScoreChoruses() {
@@ -604,10 +615,12 @@ $("nextPiece").addEventListener("click", () => repertoire.step(1));
 // Lead-sheet grid: one cell per bar of the form, with its chords and hits.
 const grid = $<HTMLDivElement>("grid");
 function renderGrid() {
+  queueMicrotask(showLoop);
   $("songTitle").textContent = piece?.title ?? scheme.title;
   const key = piece?.key && transposeSymbol(piece.key, transposed + reading());
   $("songInfo").textContent = [piece?.composer, piece?.style, key].filter(Boolean).join(" · ");
   $("keyName").textContent = transposed ? `${transposed > 0 ? "+" : ""}${transposed}` : "original";
+  $("altBox").hidden = !hasAlts();
   grid.replaceChildren(
     ...scheme.form.map((symbols, i) => {
       const bar = i + 1;
@@ -619,14 +632,72 @@ function renderGrid() {
       number.className = "n";
       number.textContent = String(bar);
       const chords = document.createElement("div");
-      chords.textContent = barSymbols(symbols, readChord).join(symbols.length > 2 ? " " : "\u2003");
+      chords.textContent = barSymbols((useAlt && scheme.alts?.[i]) || symbols, readChord).join(symbols.length > 2 ? " " : "\u2003");
       const meter = formMeter(bar);
       if (meter.sig !== (bar === 1 ? "4/4" : formMeter(bar - 1).sig)) number.textContent = `${bar} · ${meter.sig}`;
+      const alt = scheme.alts?.[i];
+      if (alt) {
+        const other = document.createElement("div");
+        other.className = "alt";
+        // The small line shows what is not played now.
+        other.textContent = barSymbols(useAlt ? symbols : alt, readChord).join(" ");
+        cell.append(number, chords, other, barRhythm(bar, hits.filter((h) => h.bar === bar), hitChorus, (beat) => stepHit(bar, beat), meter.beats));
+        return cell;
+      }
       cell.append(number, chords, barRhythm(bar, hits.filter((h) => h.bar === bar), hitChorus, (beat) => stepHit(bar, beat), meter.beats));
       return cell;
     }),
   );
 }
+
+// --- loop: a stretch of bars in one chorus repeats until the band is stopped ---
+
+const loopOn = $<HTMLInputElement>("loopOn");
+/** First and last form bar of the loop. */
+let loopBars: [number, number] | null = null;
+/** True after the first click on a bar: the next click sets the end. */
+let loopPicking = false;
+
+/** The loop in beats of the performance, or undefined when it is off. */
+function loopSpan(): Loop | undefined {
+  if (!loopOn.checked || !loopBars) return undefined;
+  const chorus = Math.min(Number($<HTMLSelectElement>("loopChorus").value) || 0, choruses.length - 1);
+  const first = perf.timeline.bars[chorus * scheme.form.length + loopBars[0] - 1];
+  const last = perf.timeline.bars[chorus * scheme.form.length + loopBars[1] - 1];
+  return { from: perf.songStart + first.start, to: perf.songStart + last.start + last.beats, lead: perf.songStart };
+}
+
+function showLoop() {
+  $("loopWhere").hidden = !loopOn.checked || choruses.length < 2;
+  const [a, b] = loopBars ?? [0, -1];
+  grid.querySelectorAll<HTMLElement>(".cell").forEach((cell) => {
+    const bar = Number(cell.dataset.bar);
+    cell.classList.toggle("loop", loopOn.checked && bar >= a && bar <= b);
+  });
+  $("loopInfo").textContent = !loopOn.checked
+    ? ""
+    : loopPicking
+      ? `From bar ${a}: click the last bar of the loop.`
+      : `Bars ${a}–${b} repeat. Click a bar for a new start.`;
+  player?.setLoop(loopSpan());
+}
+
+loopOn.addEventListener("change", () => {
+  if (loopOn.checked && !loopBars) loopBars = [1, scheme.form.length];
+  loopPicking = false;
+  showLoop();
+});
+$("loopChorus").addEventListener("change", showLoop);
+grid.addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  if (!loopOn.checked || target.closest("button, svg")) return;
+  const bar = Number(target.closest<HTMLElement>(".cell")?.dataset.bar);
+  if (!bar) return;
+  if (loopPicking && loopBars) loopBars = [Math.min(loopBars[0], bar), Math.max(loopBars[0], bar)];
+  else loopBars = [bar, bar];
+  loopPicking = !loopPicking;
+  showLoop();
+});
 
 /** The chorus whose hits the lead sheet shows and edits; 0 means all together. */
 let hitChorus = 0;
@@ -669,6 +740,7 @@ function transposeBy(step: number) {
   scheme = {
     ...scheme,
     form: scheme.form.map((bar) => bar.map((symbol) => transposeSymbol(symbol, step))),
+    alts: scheme.alts?.map((bar) => bar?.map((symbol) => transposeSymbol(symbol, step))),
     ending: transposeSymbol(scheme.ending, step),
   };
   melody = transposeMelody(melody, step);
@@ -762,6 +834,11 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
     // Remembering is optional.
   }
   transposed = 0;
+  useAlt = false;
+  loopBars = null;
+  loopPicking = false;
+  loopOn.checked = false;
+  $<HTMLInputElement>("useAlt").checked = false;
   melody = structuredClone(nextPiece?.melody ?? { bars: {}, choruses: [1, choruses.length] });
   edits = structuredClone(nextPiece?.edits ?? emptyEdits());
   unsaved = false;
@@ -783,7 +860,7 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
 
 function openOwn(own: Piece) {
   const feels = [own.feels[0], own.feels[1] ?? own.feels[0], own.feels[2] ?? own.feels[0]] as Scheme["feels"];
-  openPiece({ id: `my:${own.title}`, title: own.title, form: parseChart(own.chart), meters: parseMeters(own.chart), ending: own.ending, feels }, own);
+  openPiece({ id: `my:${own.title}`, title: own.title, form: parseChart(own.chart), meters: parseMeters(own.chart), alts: parseAlts(own.chart), ending: own.ending, feels }, own);
 }
 
 /** A new chord scheme brings its own feels; a new seed redraws the random chords. */
@@ -811,7 +888,7 @@ function currentPiece(title: string): Piece {
     tags,
     tempo: piece ? timing().tempo : undefined,
     title,
-    chart: chartBars(scheme.form, scheme.meters).join(" | "),
+    chart: chartBars(scheme.form, scheme.meters, scheme.alts).join(" | "),
     ending: scheme.ending,
     hits,
     feels: choruses.map((c) => c.drums),
@@ -836,7 +913,7 @@ function showEditor(title: string, chart: string, ending: string) {
 }
 
 $("editPiece").addEventListener("click", () => {
-  const chart = chartBars(scheme.form, scheme.meters);
+  const chart = chartBars(scheme.form, scheme.meters, scheme.alts);
   const lines = chart.flatMap((_, i) => (i % 4 === 0 ? [chart.slice(i, i + 4).join(" | ")] : []));
   showEditor(piece?.title ?? `${scheme.title} (copy)`, lines.join("\n"), scheme.ending);
 });
@@ -846,11 +923,12 @@ $("applyPiece").addEventListener("click", () => {
   try {
     const form = parseChart(chartInput.value);
     const meters = parseMeters(chartInput.value);
+    const alts = parseAlts(chartInput.value);
     // Hits and curves stay when only chords change; curves need the same length.
     const sameLength = form.length === scheme.form.length;
     const next = checkPiece({
       ...currentPiece(titleInput.value),
-      chart: chartBars(form, meters).join(" | "),
+      chart: chartBars(form, meters, alts).join(" | "),
       ending: endingInput.value,
       curves: sameLength ? curves : undefined,
     });
@@ -1064,6 +1142,7 @@ function followScore(songBeat: number) {
 $("play").addEventListener("click", () => {
   if (!player) return;
   barNow = -1;
+  if (seedEachPlay.checked) useSeed(randomSeed());
   perf = current();
   player.onBeat = (beat) => {
     const songBeat = beat - perf.songStart;
@@ -1096,7 +1175,7 @@ $("play").addEventListener("click", () => {
   player.onEnd = ended;
   void prepareSoloist();
   markButtons.forEach((b) => (b.disabled = false));
-  player.play(perf.events, timing());
+  player.play(perf.events, timing(), loopSpan());
   void keepAwake(true);
   renderChoruses();
 });
@@ -1106,11 +1185,58 @@ $("stop").addEventListener("click", () => {
   ended();
 });
 
-$("newSeed").addEventListener("click", () => {
-  seedInput.value = String(Math.floor(Math.random() * 100000));
-  if (scheme.id === "random") openPiece(randomScheme(Number(seedInput.value) || 0));
+// --- seed: which take the band plays; earlier takes stay in a short history ---
+
+const SEEDS_KEY = "jazz-band-seeds";
+const SEED_AUTO_KEY = "jazz-band-seed-each-play";
+const seedHistory = $<HTMLSelectElement>("seedHistory");
+const seedEachPlay = $<HTMLInputElement>("seedEachPlay");
+/** Seeds played before, newest first, at most 20. */
+let earlier: number[] = [];
+try {
+  earlier = (JSON.parse(localStorage.getItem(SEEDS_KEY) ?? "[]") as unknown[]).filter((x): x is number => Number.isInteger(x)).slice(0, 20);
+  seedEachPlay.checked = localStorage.getItem(SEED_AUTO_KEY) === "1";
+} catch {
+  // A fresh history.
+}
+
+function renderSeedHistory() {
+  seedHistory.replaceChildren(
+    new Option(earlier.length ? "Earlier takes" : "No earlier takes", "", true, true),
+    ...earlier.map((seed) => new Option(String(seed), String(seed))),
+  );
+  seedHistory.disabled = earlier.length === 0;
+}
+
+/** Switches to another seed; the one before goes to the top of the history. */
+function useSeed(next: number) {
+  const before = Number(seedInput.value) || 0;
+  if (next === before) return;
+  earlier = [before, ...earlier.filter((x) => x !== before && x !== next)].slice(0, 20);
+  try {
+    localStorage.setItem(SEEDS_KEY, JSON.stringify(earlier));
+  } catch {
+    // The history is optional.
+  }
+  seedInput.value = String(next);
+  renderSeedHistory();
+  if (scheme.id === "random") openPiece(randomScheme(next));
   else refresh();
+}
+
+const randomSeed = () => Math.floor(Math.random() * 100000);
+$("newSeed").addEventListener("click", () => useSeed(randomSeed()));
+seedHistory.addEventListener("change", () => {
+  if (seedHistory.value) useSeed(Number(seedHistory.value));
 });
+seedEachPlay.addEventListener("change", () => {
+  try {
+    localStorage.setItem(SEED_AUTO_KEY, seedEachPlay.checked ? "1" : "0");
+  } catch {
+    // Remembering is optional.
+  }
+});
+renderSeedHistory();
 
 $("midi").addEventListener("click", () => {
   const { events, timeline, songStart } = current();
@@ -1130,6 +1256,7 @@ $("midi").addEventListener("click", () => {
 function timeChanged() {
   updateSwingDisplay();
   player?.update(perf.events, timing());
+  player?.setLoop(loopSpan());
 }
 tempoSlider.addEventListener("input", () => {
   tempoInput.value = tempoSlider.value;
@@ -1141,9 +1268,11 @@ tempoInput.addEventListener("change", () => {
   timeChanged();
 });
 for (const el of [swingInput, swingAuto]) el.addEventListener("input", timeChanged);
+seedInput.addEventListener("focus", () => (seedInput.dataset.before = seedInput.value));
 seedInput.addEventListener("change", () => {
-  if (scheme.id === "random") openPiece(randomScheme(Number(seedInput.value) || 0));
-  else refresh();
+  const next = Number(seedInput.value) || 0;
+  seedInput.value = seedInput.dataset.before ?? "0";
+  useSeed(next);
 });
 
 // --- the chord and the rhythm of the moment ---------------------------------
@@ -1169,7 +1298,7 @@ function showNow(songBeat: number) {
   $("nextChord").textContent = next === chord ? "" : `then ${readChord(next)}`;
 
   const phrase = perf.phrases.find((p) => bar.index >= p.startBar && bar.index < p.startBar + p.bars.length);
-  rhythmbook.setPlaying(player?.playing && phrase ? phrase.figure : "");
+  rhythmbook.setPlaying(player?.playing && phrase ? (phrase.figures[Math.floor((bar.index - phrase.startBar) / 2)] ?? phrase.figure) : "");
   const from = perf.timeline.bars[bar.index - (phrase ? (bar.index - phrase.startBar) % 2 : 0)].start;
   const perBar = bar.beats * 2;
   // The strokes as they are played, hits included, not the figure they came from.
@@ -1230,6 +1359,13 @@ rhythmFold.addEventListener("toggle", () => {
   } catch {
     // Remembering is optional.
   }
+});
+
+$<HTMLInputElement>("useAlt").addEventListener("change", (event) => {
+  useAlt = (event.target as HTMLInputElement).checked;
+  sheet.reset();
+  renderGrid();
+  refresh();
 });
 
 // --- small controls ----------------------------------------------------------

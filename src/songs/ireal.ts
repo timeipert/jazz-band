@@ -5,7 +5,7 @@
 // at most four chords per bar and the chord kinds of chords.ts.
 
 import { parseChord } from "../engine/chords";
-import { meterOf } from "../engine/meter";
+import { MAX_CHORDS, meterOf } from "../engine/meter";
 import { placeChords } from "./place";
 import type { Feel } from "../engine/types";
 
@@ -16,6 +16,8 @@ export interface Chart {
   key: string;
   /** Bars of one to four chord symbols, repeats written out. */
   form: string[][];
+  /** The alternative chords of each bar, where the chart prints them. */
+  alts: (string[] | undefined)[];
   /** Time signature of each bar. */
   meters: string[];
   feel: Feel;
@@ -89,10 +91,10 @@ export function readIreal(text: string): IrealImport {
       const [style = "", key = ""] = fields.slice(2, at).filter((f) => f !== "" && !/^-?\d+$/.test(f));
       const name = title.trim() || "Untitled";
       try {
-        const { form, meters, notes } = readChart(unscramble(fields[at].slice(PREFIX.length)));
+        const { form, meters, alts, notes } = readChart(unscramble(fields[at].slice(PREFIX.length)));
         const tempo = fields.slice(at + 1).map(Number).find((n) => n >= 40 && n <= 400);
         const feel: Feel = /bossa|latin|samba/i.test(`${style} ${fields[at + 1] ?? ""}`) ? "bossa" : /ballad/i.test(style) ? "halftime" : "swing";
-        result.charts.push({ title: name, composer: composer.trim(), style: style.trim(), key: key.trim(), form, meters, feel, ...(tempo ? { tempo } : {}), notes });
+        result.charts.push({ title: name, composer: composer.trim(), style: style.trim(), key: key.trim(), form, meters, alts, feel, ...(tempo ? { tempo } : {}), notes });
       } catch (err) {
         result.skipped.push({ title: name, reason: err instanceof Error ? err.message : String(err) });
       }
@@ -149,6 +151,8 @@ interface Measure {
   repeatEnd?: boolean;
   /** 1 for a first ending, 2 for a second, … */
   ending?: number;
+  /** Small chords printed over the bar, in the order written. */
+  alts?: string[];
   segno?: boolean;
   /** Number of coda signs seen up to and including this bar. */
   coda?: boolean;
@@ -157,7 +161,7 @@ interface Measure {
 
 const TOKEN = /XyQ|Kcl|LZ|<[^>]*>|\([^)]*\)|\*\w|T\d\d|N\d|r\|XyQ|[A-GW][+\-^\dhob#suadlt]*(?:\/[A-G][#b]?)?|[\s\S]/g;
 
-export function readChart(text: string): { form: string[][]; meters: string[]; notes: string[] } {
+export function readChart(text: string): { form: string[][]; meters: string[]; alts: (string[] | undefined)[]; notes: string[] } {
   const notes = new Set<string>();
   const measures: Measure[] = [];
   let measure: Measure = { chords: [], cells: 0 };
@@ -220,7 +224,15 @@ export function readChart(text: string): { form: string[][]; meters: string[]; n
     else if (token.startsWith("<")) {
       if (/D\.[CS]\./i.test(token)) jump = token.slice(1, -1).replace(/\*\d\d|XyQ/g, "").trim();
       else if (/fine/i.test(token)) (measure.chords.length ? measure : (measures[measures.length - 1] ?? measure)).fine = true;
-    } else if (token.startsWith("(")) notes.add("Alternative chords were left out.");
+    } else if (token.startsWith("(")) {
+      for (const [raw] of token.matchAll(/[A-G][+\-^\dhob#suadlt]*(?:\/[A-G][#b]?)?/g)) {
+        try {
+          (measure.alts ??= []).push(toSymbol(raw).symbol);
+        } catch {
+          // A chord this app cannot read is left out.
+        }
+      }
+    }
     else if (token === "n") {
       notes.add("“No chord” bars keep the chord before.");
       if (previous) chord(previous);
@@ -244,7 +256,7 @@ export function readChart(text: string): { form: string[][]; meters: string[]; n
   const bars = unfolded.map((m) => barChords(m, notes));
   if (bars.length > MAX_BARS) throw new Error(`longer than ${MAX_BARS} bars`);
   for (const symbol of bars.flat()) parseChord(symbol);
-  return { form: bars, meters: unfolded.map((m) => m.sig!), notes: [...notes] };
+  return { form: bars, meters: unfolded.map((m) => m.sig!), alts: unfolded.map((m, i) => alternatives(m, bars[i])), notes: [...notes] };
 }
 
 /** Writes out repeats, endings and "da capo al fine". */
@@ -326,4 +338,18 @@ function barChords(measure: Measure, notes: Set<string>): string[] {
     meter,
     notes,
   );
+}
+
+/** The alternative chords of a bar, spread over it; where they are fewer than the main chords, the rest stays. */
+function alternatives(measure: Measure, main: string[]): string[] | undefined {
+  const alts = measure.alts?.filter((s, i, list) => s !== list[i - 1]);
+  if (!alts?.length) return undefined;
+  const meter = meterOf(measure.sig);
+  const placed = placeChords(
+    alts.slice(0, MAX_CHORDS).map((symbol, i, list) => ({ beat: Math.floor((i * meter.beats) / list.length), symbol })),
+    meter,
+    new Set(),
+  );
+  const out = Array.from({ length: Math.max(placed.length, main.length) }, (_, k) => placed[k] ?? main[k]);
+  return out.join() === main.join() ? undefined : out;
 }

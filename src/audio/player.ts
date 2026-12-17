@@ -83,8 +83,19 @@ export function compSound(comp: CompInstrument, bossa: boolean): CompSound {
   return bossa ? "nylon" : "guitar";
 }
 
+/**
+ * A stretch that repeats until stopped, in beats from the start of the count-in.
+ * With `lead`, playback jumps from there (the end of the count-in) to the stretch.
+ */
+export interface Loop {
+  from: number;
+  to: number;
+  lead?: number;
+}
+
 const LOOKAHEAD_S = 0.3;
 const TICK_MS = 40;
+const CUT_S = 0.04;
 
 export class Player {
   readonly context = new AudioContext();
@@ -108,6 +119,13 @@ export class Player {
   /** Seconds from the start up to which notes have been handed to Web Audio. */
   private scheduledUntil = 0;
   private tempo = 120;
+  /** Beats (from the start of the count-in) of a stretch that repeats until stopped. */
+  private loop?: Loop;
+  /** Seconds that the loop has added, so the song position is the time played minus this. */
+  private looped = 0;
+  /** Time played (seconds) at which the last jump is heard, and how far it went. */
+  private jumpAt = -1;
+  private jumpShift = 0;
   onBeat?: (beat: number) => void;
   onEnd?: () => void;
 
@@ -238,23 +256,54 @@ export class Player {
     return this.timer !== undefined;
   }
 
-  play(events: NoteEvent[], timing: TimingOptions): void {
+  play(events: NoteEvent[], timing: TimingOptions, loop?: Loop): void {
     this.stop();
     void this.context.resume();
     this.tempo = timing.tempo;
+    this.setLoop(loop);
     this.startTime = this.context.currentTime + 0.15;
     this.scheduledUntil = 0;
+    this.looped = 0;
+    this.jumpAt = -1;
     this.enqueue(events, timing);
     const tick = () => {
-      const now = this.context.currentTime - this.startTime;
-      this.scheduledUntil = Math.max(this.scheduledUntil, now + LOOKAHEAD_S);
-      while (this.nextIndex < this.queue.length && this.queue[this.nextIndex].start < this.scheduledUntil) {
-        const item = this.queue[this.nextIndex++];
-        this.schedule(item.e, this.startTime + item.start, item.duration);
+      const played = this.context.currentTime - this.startTime;
+      // Notes up to `sent` (song seconds) are with Web Audio; `ahead` is how far they should go.
+      let sent = this.scheduledUntil;
+      let ahead = Math.max(sent, played - this.looped + LOOKAHEAD_S);
+      // The cut lies a little before the bar lines, so a note that is placed a few
+      // milliseconds early belongs to the pass in which its bar sounds.
+      const seconds = (beat: number) => (beat * 60) / this.tempo - CUT_S;
+      const loop = this.loop && { from: seconds(this.loop.from), to: seconds(this.loop.to), lead: this.loop.lead === undefined ? undefined : seconds(this.loop.lead) };
+      for (;;) {
+        // Where time jumps to the start of the loop: at its end; before it, at the end
+        // of the count-in; when the loop was set behind the sounding place, at once.
+        let edge = Infinity;
+        if (loop && sent < loop.from) edge = loop.lead === undefined ? Infinity : Math.max(loop.lead, sent);
+        else if (loop) edge = sent > loop.to ? sent : loop.to;
+        const limit = Math.min(ahead, edge);
+        while (this.nextIndex < this.queue.length && this.queue[this.nextIndex].start < limit) {
+          const item = this.queue[this.nextIndex++];
+          this.schedule(item.e, this.startTime + this.looped + item.start, item.duration);
+        }
+        sent = limit;
+        if (!loop || ahead < edge) break;
+        const shift = edge - loop.from;
+        this.jumpAt = edge + this.looped;
+        this.jumpShift = shift;
+        this.looped += shift;
+        ahead = loop.from + (ahead - edge);
+        sent = loop.from;
+        const next = this.queue.findIndex((q) => q.start >= loop.from);
+        this.nextIndex = next < 0 ? this.queue.length : next;
       }
-      this.onBeat?.((now * this.tempo) / 60);
+      this.scheduledUntil = sent;
+      const position = played - this.looped;
+      // Until the jump is heard, the sounding place is the one before it.
+      const shown = played < this.jumpAt ? position + this.jumpShift : position;
+      this.onBeat?.((shown * this.tempo) / 60);
       const last = this.queue[this.queue.length - 1];
-      if (!last || now > last.start + last.duration + 3) {
+      if (!this.loop && (!last || shown > last.start + last.duration + 3)) {
         this.stop();
         this.onEnd?.();
       }
@@ -273,10 +322,18 @@ export class Player {
       const now = this.context.currentTime;
       const factor = this.tempo / timing.tempo;
       this.startTime = now - (now - this.startTime) * factor;
+      this.looped *= factor;
+      this.jumpShift *= factor;
+      this.jumpAt *= factor;
       this.scheduledUntil *= factor;
       this.tempo = timing.tempo;
     }
     this.enqueue(events, timing);
+  }
+
+  /** Sets or clears the stretch that repeats; changes count from the next pass. */
+  setLoop(loop?: Loop): void {
+    this.loop = loop && loop.to > loop.from ? loop : undefined;
   }
 
   private enqueue(events: NoteEvent[], timing: TimingOptions): void {

@@ -276,3 +276,9 @@ input[type="text"], input[type="search"] { padding: 0.15rem 0.3rem; }
 /* Below the chart: the sounding chord as a quiet line. */
 .now-panel { margin-top: 0.75rem; border: 0; padding: 0; }
 #nowChord { font-size: 1.8rem; }
+.cell .alt { font-size: 0.8rem; font-weight: normal; opacity: 0.6; }
+.stage .cell .alt { display: none; }
+.cell.loop { box-shadow: inset 0 -5px 0 var(--fg); }
+.transport .seed { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.transport #seed { width: 5.5rem; }
+.stage .transport .seed { display: none; }

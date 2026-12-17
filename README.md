@@ -42,9 +42,19 @@ playing). Number keys switch the views, the space bar starts and stops.
 | 4 Song | own pieces (editor, save, link), MIDI export, sample credits |
 | 5 Score | melody, chords and bass as notes, with editing and MusicXML import |
 | 6 Rhythm | the pianist's two-bar figures: switch, weigh, hear alone, draw own ones; chord length |
-| 7 Style | swing and seed, one slider per style value, style curves |
+| 7 Style | swing, one slider per style value, style curves |
 | 8 Mixer | melody, chords, bass, drums and the five drum parts (ride, hi-hat, snare, bass drum, crash), master |
 | 9 Voicings | voicing rules and chord lens |
+
+**Take (seed)** in the transport bar: the seed fixes every chance decision of the band, so the same
+number plays the same again. "New" draws one at random, "Earlier takes" lists the last 20 (stored in
+the browser), "new each play" draws a fresh one at every start.
+
+**Loop** (Play view): switch on "Loop", click the first and the last bar in the chart and choose
+the chorus. After the count-in the band starts at the loop and repeats it until stopped.
+
+**Alternative chords:** a bar may carry substitutions in braces, `Dm7 G7 {Em7 A7}`. They show as a
+small line in the chart; "Alternative chords" in Play makes the band play them instead.
 
 **Stage view** (button in Play, or key F) shows only the chart and the transport, in large type and
 full screen where the browser allows it; Escape leaves it.
@@ -115,8 +125,8 @@ and no triplets, no ties across bar lines, no repeat signs or endings.
 ## Comping rhythm
 
 The chord instrument plays two-bar figures (`src/engine/figures.ts`). A figure is played as written:
-no strokes are moved or inserted, repetitions at most leave one out, and the last phrase of a chorus
-may add a push on the "and" of beat 4. The one addition: a chord held across a chord change on beat 3
+no strokes are moved or inserted, a figure is played at most twice in a row (the second time with one
+stroke left out), and the end of an eight-bar period or of a chorus may add a push on the "and" of beat 4. The one addition: a chord held across a chord change on beat 3
 is struck again on that beat. The **Play** view shows the sounding chord and the strokes of the
 current two bars; the **Rhythm** view shows all figures.
 
@@ -143,7 +153,7 @@ altered scale. A plain `7` leaves the colour to the pianist.
 **Imported charts** keep up to four chords per bar (chart text writes a held beat as `/`), slash
 basses (the bass player takes the written note), suspended, augmented, minor-sixth and minor-major-
 seventh chords, endings, "D.C./D.S. al 2nd ending" and "al coda". A plain coda is left out, because
-the chorus repeats. Alternative chords are left out, and rarer chord kinds become the nearest kind.
+the chorus repeats. Alternative chords (small chords in the chart) are kept, and rarer chord kinds become the nearest kind.
 A piece imported before 2026-12-17 keeps its simplified chart; importing again adds the fuller chart
 under a numbered title unless the old pieces are deleted first (Library: filter by tag, then delete
 the shown pieces).
@@ -204,8 +214,11 @@ Design decisions (2026-12-17):
 Before the musicians play, a "bandleader" plans every four-bar phrase of a chorus, and all three read
 the same plan:
 
-- **Role:** the first phrase states a two-bar motif, the middle ones repeat it with a small change,
-  the last one develops it. Each chorus has its own motif.
+- **Arc:** the pianist chooses a two-bar figure for every two bars. The wanted number of strokes
+  follows an arc over each eight-bar period (`ARC`, factors 0.7, 1, 0.85, 1.35): sparse where a
+  soloist starts a line, densest in bars 7–8, where the soloist breathes. A figure is played at most
+  twice in a row; the next one is preferably related to it (strokes on the same eighths).
+- **Role:** the last phrase of a chorus leads into the next one.
 - **Piano** plays the motif; a two-feel has its own library of held figures.
 - **Drums** double some offbeats of the motif, answer in its gaps, and repeat the same soft snare
   notes every two bars.

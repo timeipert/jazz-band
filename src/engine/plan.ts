@@ -2,9 +2,10 @@
 // Piano, bass and drums read the same plan, so they share a rhythmic idea,
 // know the role of the phrase and never fill at the same time.
 //
-// A chorus is divided into phrases of four bars. The first phrase states a
-// two-bar motif, the middle phrases repeat it with a small change, the last
-// phrase develops it and leads into the next chorus. Each chorus has its own motif.
+// A chorus is divided into phrases of four bars, each with two two-bar figures
+// of the pianist. Over an eight-bar period the figures grow from sparse to
+// dense (ARC); a figure is repeated at most once, then a related one follows.
+// The last phrase of a chorus leads into the next one.
 //
 // Positions are counted in eighths from the start of the phrase: 0–7 is its
 // first bar, 8–15 the second, and so on.
@@ -20,6 +21,21 @@ import type { Bar } from "./types";
 
 export const PHRASE_BARS = 4;
 
+/**
+ * Factor on the wanted number of strokes for each two bars of an eight-bar
+ * period: sparse at its start, densest in bars 7–8. Comping teaching commonly
+ * describes this as leaving room where the soloist starts a phrase and filling
+ * where the soloist rests; the values are a starting point to be tuned by ear.
+ */
+export const ARC = [0.7, 1, 0.85, 1.35];
+
+/** Share of the strokes of one figure that the other has on the same eighths, 0 to 1. */
+function related(a: Stab[] | undefined, b: Stab[]): number {
+  if (!a?.length || !b.length) return 0;
+  const at = new Set(a.map(([p]) => p));
+  return b.filter(([p]) => at.has(p)).length / Math.max(a.length, b.length);
+}
+
 export type { Stab };
 
 export type Role = "statement" | "repeat" | "build";
@@ -33,8 +49,10 @@ export interface Phrase {
   twoFeel: boolean;
   /** True when the band plays a bossa nova in this phrase. */
   bossa: boolean;
-  /** Id of the two-bar figure the phrase is built on (figures.ts). */
+  /** Id of the first two-bar figure of the phrase (figures.ts). */
   figure: string;
+  /** Ids of the two-bar figures of the phrase, one per two bars. */
+  figures: string[];
   /** The pianist's figure for the whole phrase. */
   stabs: Stab[];
   /** Positions on which the drummer may double the pianist. */
@@ -91,7 +109,7 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
   const used: string[] = [];
   let motifChorus = -1;
   let lastBassFill = -2;
-  let motifAge = 0;
+  let motifRun = 0;
 
   for (let at = 0; at < songBars.length; ) {
     const first = songBars[at];
@@ -112,7 +130,11 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
     const mean = (key: "density" | "ornaments" | "kicks") => bars.reduce((s, b) => s + b.expression[key], 0) / bars.length;
     const [density, ornaments, kicks] = [mean("density"), mean("ornaments"), mean("kicks")];
 
-    // A figure lasts two phrases at most; the density curve can change it earlier.
+    // The pianist plays two-bar figures. Their density follows an arc over the
+    // eight-bar period (ARC): little at its start, where a soloist begins a line,
+    // more towards its end, where the soloist breathes, then calm again. The same
+    // figure is played at most twice in a row; a new one is preferably related
+    // to the one before (shared strokes), so the comping develops instead of jumping.
     const choice = !common
       ? figuresOf(rhythm, sig)
       : bossa
@@ -123,36 +145,47 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
     const wanted = !common
       ? (RESPONSE.strokesSwing(density) * first.beats) / 4
       : bossa ? RESPONSE.strokesBossa(density) : twoFeel ? RESPONSE.strokesTwoFeel(density) : RESPONSE.strokesSwing(density);
-    const keep =
-      motif &&
-      motifChorus === first.chorus &&
-      motifAge < 2 &&
-      choice.some((f) => f.id === motif!.id) &&
-      Math.abs(motif.stabs.length - wanted) <= 1.5 &&
-      // Changes within the bars are heard only if the figure has strokes there.
-      (unheard(motif.stabs, bars) <= 1 || wanted < 1.5);
-    if (!keep) {
-      const previous = motif?.id;
-      // Recently used figures are less likely, so the choruses differ. A figure that
-      // misses chords of this phrase is less likely; strokes are never pushed into it.
-      motif = rng.weighted(choice, (f) =>
-        f.id === previous && choice.length > 1
-          ? 0
-          : f.weight *
-            Math.exp(-((f.stabs.length - wanted) ** 2) / 1.5) *
-            Math.exp(-unheard(f.stabs, bars) * 2) *
-            (used.slice(-4).includes(f.id) ? 0.15 : 1),
-      );
-      used.push(motif.id);
-      motifChorus = first.chorus;
-      motifAge = 0;
+    const halves: Stab[][] = [];
+    const figureIds: string[] = [];
+    for (let h = 0; h * 2 < bars.length; h++) {
+      const pair = bars.slice(h * 2, h * 2 + 2);
+      const slot = Math.floor(((pair[0].formBar - 1) % 8) / 2);
+      const target = wanted * (rhythm.vary ? ARC[slot] : 1);
+      const keep =
+        motif &&
+        motifChorus === first.chorus &&
+        motifRun < 2 &&
+        choice.some((f) => f.id === motif!.id) &&
+        Math.abs(motif.stabs.length - target) <= 1.2 &&
+        // Changes within the bars are heard only if the figure has strokes there.
+        (unheard(motif.stabs, pair) <= 1 || target < 1.5);
+      if (keep) motifRun++;
+      else {
+        const previous = motif;
+        // Recently used figures are less likely, so the choruses differ. A figure that
+        // misses chords of these bars is less likely; strokes are never pushed into it.
+        motif = rng.weighted(choice, (f) =>
+          f.id === previous?.id && choice.length > 1
+            ? 0
+            : f.weight *
+              Math.exp(-((f.stabs.length - target) ** 2) / 1.5) *
+              Math.exp(-unheard(f.stabs, pair) * 2) *
+              (1 + 1.5 * related(previous?.stabs, f.stabs)) *
+              (used.slice(-4).includes(f.id) ? 0.15 : 1),
+        );
+        used.push(motif.id);
+        motifChorus = first.chorus;
+        motifRun = 1;
+      }
+      let half = motif!.stabs;
+      // A figure heard right before comes back with one stroke left out.
+      if (keep && rhythm.vary) half = thin(half, rng);
+      // The end of a period, and always the end of a chorus, pushes into the next bar.
+      const lastHalf = (h + 1) * 2 >= bars.length;
+      if (rhythm.vary && common && !twoFeel && !bossa && lastHalf && (role === "build" || (slot === 3 && rng.chance(0.5)))) half = push(half, eighths);
+      halves.push(half);
+      figureIds.push(motif!.id);
     }
-    motifAge++;
-
-    const a = motif!.stabs;
-    const change = rhythm.vary;
-    const halves: [Stab[], Stab[]] =
-      !change || role === "statement" ? [a, a] : role === "repeat" ? [a, thin(a, rng)] : [a, twoFeel || bossa || !common ? a : push(a, eighths)];
     let stabs: Stab[] = halves.flatMap((half, k) => half.map(([p, l]) => [p + k * 2 * eighths, l] as Stab));
     stabs = stabs.filter(([p]) => p < bars.length * eighths);
 
@@ -188,7 +221,8 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
       role,
       twoFeel,
       bossa,
-      figure: motif!.id,
+      figure: figureIds[0],
+      figures: figureIds,
       stabs,
       doubles: kicks > 0 ? doubles : [],
       answer: kicks > 0 ? answer : [],

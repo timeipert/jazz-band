@@ -23,18 +23,21 @@ Nothing below has been judged by ear; all of it is checked only by tests on the 
 
 ## 3. Practising
 
-1. Loop a section (for example the bridge).
-2. Raise the tempo after each chorus.
-3. Move through the keys after each chorus.
+Done 2026-12-17: loop a stretch of bars in one chorus (Play view).
+
+1. Raise the tempo after each chorus.
+2. Move through the keys after each chorus.
 
 ## 4. Chords and charts
 
-1. Alternative chords. iReal charts print optional substitutions as small chords above the main ones.
-   The importer drops them because a bar holds one chord per place. Plan: store them per bar, show
-   them small, and let a click or a switch play them instead.
-2. Let the piano hear the melody: avoid voicings that rub against it or lie above it.
-3. Read the key and chord connections (ii–V–I) to choose scales and colour tones.
-4. Codas that are played only the last time, and repeats and endings in MusicXML.
+Done 2026-12-17: alternative chords, written in braces after the main chords of a bar
+(`Dm7 G7 {Em7 A7}`), read from iReal charts, shown small, played with "Alternative chords".
+Open: an intro before the first chorus (bars before the form shift the bar numbers of hits, curves
+and written notes, so the engine needs an offset for them).
+
+1. Let the piano hear the melody: avoid voicings that rub against it or lie above it.
+2. Read the key and chord connections (ii–V–I) to choose scales and colour tones.
+3. Codas that are played only the last time, and repeats and endings in MusicXML.
 
 ## 5. Styles and sound
 

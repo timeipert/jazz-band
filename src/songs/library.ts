@@ -17,7 +17,7 @@ export interface Backup {
 export function chartToPiece(chart: Chart, tags: string[]): Piece {
   return checkPiece({
     title: chart.title,
-    chart: chartBars(chart.form, chart.meters).join(" | "),
+    chart: chartBars(chart.form, chart.meters, chart.alts).join(" | "),
     ending: chart.form[0][0],
     feels: [chart.feel, chart.feel, chart.feel],
     composer: chart.composer,

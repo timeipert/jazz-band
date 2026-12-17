@@ -54,9 +54,23 @@ export function parseMeters(text: string): string[] {
   });
 }
 
+/** The words of a bar outside and inside braces: "Dm7 G7 {Em7 A7}" has alternative chords after the main ones. */
+function splitBar(bar: string[]): { main: string[]; alt: string[] } {
+  const main: string[] = [];
+  const alt: string[] = [];
+  let inside = false;
+  for (const word of bar) {
+    if (word.startsWith("{")) inside = true;
+    const text = word.replace(/^\{|\}$/g, "");
+    if (text) (inside ? alt : main).push(text);
+    if (word.endsWith("}")) inside = false;
+  }
+  return { main, alt };
+}
+
 /** Turns chart text into bars of chord symbols; "/" holds the chord before. Throws an Error that names the bar at fault. */
 export function parseChart(text: string): string[][] {
-  const bars = words(text).map((bar) => bar.filter((w) => !TIME.test(w)));
+  const bars = words(text).map((bar) => splitBar(bar.filter((w) => !TIME.test(w))).main);
   if (bars.length === 0) throw new Error("The chart has no bars.");
   if (bars.length > MAX_BARS) throw new Error(`The chart is longer than ${MAX_BARS} bars.`);
   parseMeters(text);
@@ -79,12 +93,33 @@ export function parseChart(text: string): string[][] {
   return bars;
 }
 
-/** Each bar as chart text, with the time written where it changes. */
-export function chartBars(form: string[][], meters: (string | undefined)[] = []): string[] {
+/** The alternative chords of each bar, as long as the main chords of the bar; undefined where there are none. */
+export function parseAlts(text: string): (string[] | undefined)[] {
+  const main = parseChart(text);
+  return words(text).map((bar, i) => {
+    const { alt } = splitBar(bar.filter((w) => !TIME.test(w)));
+    if (alt.length === 0) return undefined;
+    const held = alt.map((symbol, k) => (symbol === "/" && k > 0 ? alt[k - 1] : symbol));
+    if (held.length > MAX_CHORDS) throw new Error(`Bar ${i + 1}: at most four alternative chords per bar.`);
+    for (const symbol of held) {
+      try {
+        parseChord(symbol);
+      } catch {
+        throw new Error(`Bar ${i + 1}: unknown chord "${symbol}".`);
+      }
+    }
+    // Where the alternatives are fewer than the main chords, the rest stays as it is.
+    return Array.from({ length: Math.max(held.length, main[i].length) }, (_, k) => held[k] ?? main[i][k]);
+  });
+}
+
+/** Each bar as chart text, with the time written where it changes and the alternatives in braces. */
+export function chartBars(form: string[][], meters: (string | undefined)[] = [], alts: (string[] | undefined)[] = []): string[] {
   return form.map((symbols, i) => {
     const sig = meters[i] ?? "4/4";
     const changed = sig !== (i ? (meters[i - 1] ?? "4/4") : "4/4");
-    return [...(changed ? [sig] : []), ...barSymbols(symbols, (s) => s)].join(" ");
+    const alt = alts[i] ? [`{${barSymbols(alts[i]!, (s) => s).join(" ")}}`] : [];
+    return [...(changed ? [sig] : []), ...barSymbols(symbols, (s) => s), ...alt].join(" ");
   });
 }
 
@@ -93,6 +128,7 @@ export function checkPiece(data: unknown): Piece {
   const d = (data ?? {}) as Record<string, unknown>;
   if (typeof d.chart !== "string") throw new Error("Not a piece.");
   const bars = parseChart(d.chart);
+  parseAlts(d.chart);
   const meters = parseMeters(d.chart).map(meterOf);
   const ending = typeof d.ending === "string" && d.ending.trim() ? d.ending.trim() : bars[0][0];
   parseChord(ending);

@@ -48,12 +48,18 @@
               <button id="keyUp" aria-label="One half step up">+</button>
             </span>
             <label>Read in <select id="reading"></select></label>
+            <label id="altBox" class="check" hidden><input id="useAlt" type="checkbox" /> Alternative chords</label>
             <button id="stage" aria-pressed="false">Stage view (F)</button>
           </div>
         </div>
         <div id="grid" class="grid"></div>
         <div class="now-panel">
           <div class="now-chord"><span id="nowChord">–</span><span id="nextChord" class="hint"></span></div>
+        </div>
+        <div class="controls">
+          <label class="check"><input id="loopOn" type="checkbox" /> Loop</label>
+          <label id="loopWhere" hidden>in chorus <select id="loopChorus"></select></label>
+          <span id="loopInfo" class="hint"></span>
         </div>
         <div class="controls"><span>Hits in chorus</span><div id="hitScope" class="strip"></div></div>
         <details id="rhythmFold" class="fold">
@@ -145,7 +151,7 @@
         </div>
         <div id="editor" class="editor" hidden>
           <label>Title <input id="pieceTitle" type="text" maxlength="80" /></label>
-          <label>Chords: bars separated by | or a new line, one to four chords per bar, / holds the chord before
+          <label>Chords: bars separated by | or a new line, one to four chords per bar, / holds the chord before, {Em7 A7} after a bar gives alternative chords
             <textarea id="chart" rows="8" spellcheck="false"></textarea></label>
           <label>Final chord <input id="ending" type="text" maxlength="10" /></label>
           <p class="hint">For example: F7 | Bb7 | Cm7 F7. Another time: 3/4 Cm7 | F7 (it holds until the next one; also 5/4, 6/8, 7/4 …). Known: 7, 9, 13, 7b9, 7alt, m7, m9, maj7, 6, m7b5, dim7.</p>
@@ -230,8 +236,6 @@
         <div class="controls">
           <label>Swing <input id="swing" type="range" min="50" max="75" value="66" /> <output id="swingOut"></output></label>
           <label><input id="swingAuto" type="checkbox" checked /> follow the tempo</label>
-          <label>Seed <input id="seed" type="number" value="1" /></label>
-          <button id="newSeed">New seed</button>
         </div>
 
         <h2>Playing style</h2>
@@ -285,6 +289,12 @@
           <button id="nextPiece" aria-label="Next piece of the setlist">⏭</button></span>
         <label class="tempo">Tempo <input id="tempoSlider" type="range" min="60" max="320" value="140" aria-label="Tempo" />
           <input id="tempo" type="number" min="60" max="320" value="140" /> bpm</label>
+        <span class="seed" title="The seed fixes every chance decision of the band: the same seed plays the same again.">
+          <label>Take <input id="seed" type="number" value="1" /></label>
+          <button id="newSeed" aria-label="New random take">New</button>
+          <select id="seedHistory" aria-label="Earlier takes"></select>
+          <label class="check"><input id="seedEachPlay" type="checkbox" /> new each play</label>
+        </span>
         <span id="position" class="position"></span>
         <span id="status" role="status">Click “Load sounds” to start.</span>
       </div>

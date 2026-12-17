@@ -21,7 +21,8 @@ export interface Timeline {
 
 export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
   const meters = song.form.map((_, i) => meterOf(song.meters?.[i]));
-  const formBars = song.form.map((symbols, i) => {
+  const formBars = song.form.map((chosen, i) => {
+    const symbols = (arrangement.alternatives && song.alts?.[i]) || chosen;
     if (symbols.length < 1 || symbols.length > MAX_CHORDS) throw new Error(`A bar holds one to four chords, got ${symbols.join(" ")}`);
     const beats = chordBeats(meters[i], symbols.length);
     // A repeated symbol holds the chord; it is not a new chord.

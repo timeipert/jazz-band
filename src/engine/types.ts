@@ -80,6 +80,8 @@ export interface Song {
   form: string[][];
   /** Chord symbol of the final bar after the last chorus. */
   ending: string;
+  /** Alternative chords per form bar, played instead when the arrangement asks for them. */
+  alts?: (string[] | undefined)[];
   /** Time signature per form bar, for example "3/4"; absent: 4/4 throughout. */
   meters?: string[];
 }
@@ -138,6 +140,8 @@ export interface Arrangement {
   countInBars: number;
   choruses: ChorusPlan[];
   hits: Hit[];
+  /** Play the alternative chords of the song where it has them. */
+  alternatives?: boolean;
   /** Playing style over the whole piece: one value per bar (count-in and ending excluded). */
   curves: Record<keyof Expression, number[]>;
   /** A melody entered or loaded by the person playing (score.ts). */

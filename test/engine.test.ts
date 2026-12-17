@@ -9,7 +9,7 @@ import { cycleHit, spliceHits, strengthIn } from "../src/songs/hits";
 import { defaultRhythm, FIGURES, library, readRhythm } from "../src/engine/figures";
 import { unheard } from "../src/engine/plan";
 import { meterOf, METERS } from "../src/engine/meter";
-import { chartBars, parseMeters } from "../src/songs/piece";
+import { chartBars, parseAlts, parseMeters } from "../src/songs/piece";
 import { keySignature, transposeMelody, transposeSymbol } from "../src/engine/transpose";
 import { placeChords } from "../src/songs/place";
 import { removeTag } from "../src/songs/library";
@@ -992,5 +992,37 @@ describe("written tensions", () => {
 describe("key signatures", () => {
   it("names the signature of a key, also after transposing", () => {
     expect([keySignature("Bb"), keySignature("G-"), keySignature("Bb-", 3), keySignature("C", 8), keySignature(undefined)]).toEqual(["Bb", "Gm", "C#m", "Ab", undefined]);
+  });
+});
+
+describe("alternative chords", () => {
+  const chart = "Dm7 G7 {Em7 A7} | Cmaj7 {Am7} | Cmaj7";
+
+  it("are kept out of the main chords and read back", () => {
+    expect(parseChart(chart)).toEqual([["Dm7", "G7"], ["Cmaj7"], ["Cmaj7"]]);
+    expect(parseAlts(chart)).toEqual([["Em7", "A7"], ["Am7"], undefined]);
+  });
+
+  it("survive writing the chart out again", () => {
+    const text = chartBars(parseChart(chart), [], parseAlts(chart)).join(" | ");
+    expect(parseAlts(text)).toEqual(parseAlts(chart));
+    expect(parseChart(text)).toEqual(parseChart(chart));
+  });
+
+  it("make the piece play other chords on request", () => {
+    const scheme = { id: "t", title: "t", form: parseChart(chart), alts: parseAlts(chart), ending: "Cmaj7", feels: ["swing", "swing", "swing"] as ["swing", "swing", "swing"] };
+    const plain = perform(scheme, defaultArrangement(scheme), 1);
+    const other = perform(scheme, { ...defaultArrangement(scheme), alternatives: true }, 1);
+    expect(plain.timeline.bars[0].slots[0].chord.symbol).toBe("Dm7");
+    expect(other.timeline.bars[0].slots[0].chord.symbol).toBe("Em7");
+    expect(other.timeline.bars[2].slots[0].chord.symbol).toBe("Cmaj7");
+  });
+
+  it("are read from an iReal chart", () => {
+    const { form, alts } = readChart("T44*A[C^7 (E-7 A7) |D-7 G7 |C^7 ]");
+    expect(form.length).toBe(3);
+    expect(alts[0]).toEqual(["Em7", "A7"]);
+    expect(alts[0]).toBeTruthy();
+    expect(alts[1]).toBeUndefined();
   });
 });
