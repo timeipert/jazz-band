@@ -3,7 +3,7 @@
 
 import { parseChord } from "./chords";
 import { BEATS_PER_BAR } from "./types";
-import type { Arrangement, Bar, Chord, ChorusPlan, Expression, ResolvedHit, Song } from "./types";
+import type { Arrangement, Bar, Chord, ChorusPlan, Expression, Feel, ResolvedHit, Song } from "./types";
 
 export interface Timeline {
   bars: Bar[];
@@ -11,6 +11,8 @@ export interface Timeline {
   /** Number of song beats (count-in excluded), ending bar included. */
   length: number;
   chordAt(beat: number): Chord;
+  /** The playing style at a beat, gliding from the middle of one bar to the middle of the next. */
+  expressionAt(beat: number): Expression;
   barAt(beat: number): Bar;
   /** Song beat at which the next chord change after `beat` happens (end of song if none). */
   nextChangeAfter(beat: number): number;
@@ -28,10 +30,19 @@ export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
   });
 
   const bars: Bar[] = [];
-  arrangement.choruses.forEach((plan, chorus) => {
+  arrangement.choruses.forEach((chorusPlan, chorus) => {
+    const next = arrangement.choruses[chorus + 1];
     formBars.forEach((slots, i) => {
-      const expression = expressionAt(arrangement, plan, bars.length, i / Math.max(1, formBars.length - 1));
-      bars.push({ index: bars.length, chorus, formBar: i + 1, slots, plan, expression, isEnding: false });
+      const toEnd = formBars.length - 1 - i; // 0 in the last bar of the chorus
+      bars.push({
+        index: bars.length,
+        chorus,
+        formBar: i + 1,
+        slots,
+        expression: barExpression(arrangement, bars.length),
+        ...transition(chorusPlan, next, toEnd),
+        isEnding: false,
+      });
     });
   });
   const lastPlan = arrangement.choruses[arrangement.choruses.length - 1];
@@ -40,8 +51,8 @@ export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
     chorus: arrangement.choruses.length,
     formBar: 0,
     slots: [{ chord: parseChord(song.ending), beat: 0 }],
-    plan: lastPlan,
-    expression: expressionAt(arrangement, lastPlan, bars.length, 1),
+    ...transition(lastPlan, undefined, 0),
+    expression: barExpression(arrangement, bars.length),
     isEnding: true,
   });
 
@@ -80,7 +91,17 @@ export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
     return length;
   };
 
-  return { bars, hits, length, chordAt, barAt, nextChangeAfter };
+  const expressionAt = (beat: number): Expression => {
+    const at = beat / BEATS_PER_BAR - 0.5; // bar centres carry the values
+    const a = bars[Math.min(bars.length - 1, Math.max(0, Math.floor(at)))].expression;
+    const b = bars[Math.min(bars.length - 1, Math.max(0, Math.floor(at) + 1))].expression;
+    const t = Math.min(1, Math.max(0, at - Math.floor(at)));
+    const out = { ...a };
+    for (const key of Object.keys(out) as (keyof Expression)[]) out[key] = a[key] + (b[key] - a[key]) * t;
+    return out;
+  };
+
+  return { bars, hits, length, chordAt, barAt, nextChangeAfter, expressionAt };
 }
 
 /** True if `beat` lies inside the window in which the band holds a hit. */
@@ -93,13 +114,25 @@ export function hitLength(hit: ResolvedHit): number {
   return hit.final ? BEATS_PER_BAR + 0.5 : 1;
 }
 
-/** Resolves the expression of one bar. `position` runs from 0 (first bar of the form) to 1 (last bar). */
-function expressionAt(arrangement: Arrangement, plan: ChorusPlan, barIndex: number, position: number): Expression {
-  const live = arrangement.overrides?.filter((o) => o.fromBar <= barIndex).pop();
-  if (live?.expression) return live.expression;
-  const base = plan.expression;
-  if (!arrangement.autoArc) return base;
-  const rise = (position - 0.4) * 0.25; // slightly below the plan at the start, above it at the end
-  const clamp = (x: number) => Math.min(1, Math.max(0, x));
-  return { ...base, activity: clamp(base.activity + rise), intensity: clamp(base.intensity + rise), kicks: clamp(base.kicks + rise) };
+function barExpression(arrangement: Arrangement, bar: number): Expression {
+  const out = {} as Expression;
+  for (const [key, values] of Object.entries(arrangement.curves) as [keyof Expression, number[]][]) {
+    out[key] = values[Math.min(bar, values.length - 1)];
+  }
+  return out;
+}
+
+/**
+ * Prepares a change of feel so that it does not arrive all at once: the bass
+ * starts to walk (or stops walking) two bars early, the drums mix in the coming
+ * pattern over four bars, and the eighths straighten or swing over two bars.
+ */
+function transition(plan: ChorusPlan, next: ChorusPlan | undefined, toEnd: number) {
+  const even = (feel: Feel) => (feel === "bossa" ? 1 : 0);
+  let bass = plan.bass;
+  if (next && toEnd < 2 && plan.bass !== "bossa" && next.bass !== "bossa") bass = next.bass;
+  let straight = even(plan.drums);
+  if (next && toEnd < 2) straight += (even(next.drums) - straight) * (toEnd === 1 ? 1 / 3 : 2 / 3);
+  const leadIn = next && next.drums !== plan.drums && toEnd < 4 ? { drums: next.drums, amount: (4 - toEnd) / 5 } : undefined;
+  return { plan: { bass, drums: plan.drums }, straight, ...(leadIn ? { leadIn } : {}) };
 }

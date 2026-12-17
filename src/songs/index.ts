@@ -1,0 +1,110 @@
+// Chord schemes to play over. They are common harmonic patterns (blues, rhythm
+// changes, turnarounds), not the lead sheets of protected compositions.
+// One or two chords per bar; every form has a multiple of four bars.
+
+import { createRng } from "../engine/rng";
+import { presetCurves } from "../engine/curves";
+import type { Preset } from "../engine/curves";
+import type { Arrangement, Feel, Song } from "../engine/types";
+
+export interface Scheme extends Song {
+  id: string;
+  /** The feel the scheme starts with in each chorus. */
+  feels: [Feel, Feel, Feel];
+}
+
+const bars = (text: string): string[][] => text.split("|").map((bar) => bar.trim().split(/\s+/));
+
+const SWING: Scheme["feels"] = ["halftime", "swing", "swing"];
+const STRAIGHT: Scheme["feels"] = ["bossa", "bossa", "bossa"];
+
+export const SCHEMES: Scheme[] = [
+  {
+    id: "f-blues",
+    title: "Jazz blues in F",
+    form: bars("F7|Bb7|F7|Cm7 F7|Bb7|Bdim7|F7|Am7b5 D7|Gm7|C7|F7 D7|Gm7 C7"),
+    ending: "F6",
+    feels: SWING,
+  },
+  {
+    id: "bb-blues",
+    title: "Jazz blues in Bb",
+    form: bars("Bb7|Eb7|Bb7|Fm7 Bb7|Eb7|Edim7|Bb7|Dm7b5 G7|Cm7|F7|Bb7 G7|Cm7 F7"),
+    ending: "Bb6",
+    feels: SWING,
+  },
+  {
+    id: "minor-blues",
+    title: "Minor blues in C",
+    form: bars("Cm7|Dm7b5 G7|Cm7|Gm7 C7|Fm7|Fm7|Cm7|Cm7|Ab7|G7|Cm7|Dm7b5 G7"),
+    ending: "Cm7",
+    feels: SWING,
+  },
+  {
+    id: "rhythm-changes",
+    title: "Rhythm changes in Bb (AABA)",
+    form: bars(
+      "Bbmaj7 G7|Cm7 F7|Dm7 G7|Cm7 F7|Fm7 Bb7|Eb7 Edim7|Dm7 G7|Cm7 F7|" +
+        "Bbmaj7 G7|Cm7 F7|Dm7 G7|Cm7 F7|Fm7 Bb7|Eb7 Edim7|Cm7 F7|Bbmaj7|" +
+        "D7|D7|G7|G7|C7|C7|F7|F7|" +
+        "Bbmaj7 G7|Cm7 F7|Dm7 G7|Cm7 F7|Fm7 Bb7|Eb7 Edim7|Cm7 F7|Bbmaj7",
+    ),
+    ending: "Bb6",
+    feels: ["swing", "swing", "swing"],
+  },
+  {
+    id: "two-five-one",
+    title: "ii–V–I through keys",
+    form: bars("Dm7|G7|Cmaj7|Cmaj7|Cm7|F7|Bbmaj7|Bbmaj7|Bbm7|Eb7|Abmaj7|Abmaj7|Am7b5|D7|Gm7|A7"),
+    ending: "Dm7",
+    feels: SWING,
+  },
+  {
+    id: "modal",
+    title: "Modal, D and Eb minor (AABA)",
+    form: bars("Dm7|Dm7|Dm7|Dm7|Dm7|Dm7|Dm7|Dm7|Ebm7|Ebm7|Ebm7|Ebm7|Dm7|Dm7|Dm7|Dm7"),
+    ending: "Dm7",
+    feels: ["swing", "swing", "swing"],
+  },
+  {
+    id: "bossa",
+    title: "Bossa nova in C",
+    form: bars("Cmaj7|Cmaj7|D7|D7|Dm7|G7|Cmaj7|G7|Fmaj7|Bb7|Ebmaj7|Ab7|Dm7|G7|Cmaj7|Dm7 G7"),
+    ending: "C6",
+    feels: STRAIGHT,
+  },
+  {
+    id: "bossa-minor",
+    title: "Bossa nova in A minor",
+    form: bars("Am7|Am7|Dm7|Dm7|Bm7b5|E7|Am7|E7|Am7|Am7|Dm7|G7|Cmaj7|Fmaj7|Bm7b5|E7"),
+    ending: "Am7",
+    feels: STRAIGHT,
+  },
+];
+
+/**
+ * A practice scheme drawn from the seed: two-bar chords that move by fifths,
+ * whole steps and half steps, to play over without knowing what comes next.
+ */
+export function randomScheme(seed: number): Scheme {
+  const rng = createRng((seed ^ 0x5eed) >>> 0);
+  const names = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+  const form: string[][] = [];
+  let root = rng.int(0, 11);
+  for (let i = 0; i < 8; i++) {
+    const chord = names[root] + rng.pick(["maj7", "m7", "m7", "7", "7", "m7b5"]);
+    form.push([chord], [chord]);
+    root = (root + rng.weighted([5, 10, 2, 1, 11, 3, 8], (step) => (step === 5 ? 4 : 1))) % 12;
+  }
+  return { id: "random", title: "Random chords (from the seed)", form, ending: form[0][0], feels: ["swing", "swing", "swing"] };
+}
+
+/** Three choruses with a hit on the "and" of beat 4 of the last bar; the style follows a preset. */
+export function defaultArrangement(scheme: Scheme, preset: Preset = "build", shape = 1): Arrangement {
+  return {
+    countInBars: 1,
+    choruses: scheme.feels.map((feel) => ({ bass: feel, drums: feel })),
+    hits: [{ bar: scheme.form.length, beat: 3.5 }],
+    curves: presetCurves(preset, scheme.feels.length, scheme.form.length, shape),
+  };
+}

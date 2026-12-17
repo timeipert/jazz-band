@@ -36,6 +36,8 @@ export interface NoteEvent {
   jitterMs: number;
   /** 0-based bar of the song (count-in bars are negative). Used for display and tests. */
   bar: number;
+  /** How even the eighths are: 1 = straight (bossa nova), 0 or absent = swung. */
+  straight?: number;
   /** Optional label for debugging, for example "hit" or "fill". */
   tag?: string;
 }
@@ -64,36 +66,35 @@ export interface Song {
 }
 
 /** How the bass player and the drummer play a chorus. */
-export type Feel = "swing" | "halftime";
+export type Feel = "swing" | "halftime" | "bossa";
+
+/** The chord instrument. Guitar plays three-note voicings; "guitar-four" strums every beat in swing. */
+export type CompInstrument = "piano" | "epiano" | "guitar" | "guitar-four";
 
 /**
  * How the band plays at a given moment. All values are between 0 and 1.
- * They can be planned per chorus, rise automatically, or be changed live.
+ * The arrangement holds one curve per value over the whole piece (curves.ts).
  */
 export interface Expression {
-  /** How busy: comping density, snare conversation. */
-  activity: number;
+  /** Where the chord instrument plays: low and dark to high and bright. */
+  register: number;
+  /** How many chords: from one in two bars to almost every beat; also the snare conversation. */
+  density: number;
+  /** Harmonic colour: shells, then tensions, quartal shapes, upper structures and passing chords. */
+  color: number;
   /** How strong: loudness, big voicings, crashes. */
   intensity: number;
   /** Drum accents on bass drum and snare, partly doubling the pianist's figures. */
   kicks: number;
   /** Bass embellishments: triplet drops, skips, pickups. */
   ornaments: number;
-  /** Piano articulation: 0 = short stabs, 1 = long, connected chords. */
+  /** Chord articulation: 0 = short stabs, 1 = long, connected chords. */
   sustain: number;
 }
 
 export interface ChorusPlan {
   bass: Feel;
   drums: Feel;
-  expression: Expression;
-}
-
-/** A live change: from this bar on (0-based, count-in excluded) the band plays with this expression. */
-export interface Override {
-  fromBar: number;
-  /** Without an expression the band returns to the plan. */
-  expression?: Expression;
 }
 
 /**
@@ -111,10 +112,8 @@ export interface Arrangement {
   countInBars: number;
   choruses: ChorusPlan[];
   hits: Hit[];
-  /** When true, activity and intensity rise towards the end of each chorus. */
-  autoArc: boolean;
-  /** Live changes, in ascending bar order. They replace the planned expression. */
-  overrides?: Override[];
+  /** Playing style over the whole piece: one value per bar (count-in and ending excluded). */
+  curves: Record<keyof Expression, number[]>;
 }
 
 /** One bar of the rendered song, with its place in the form and its plan. */
@@ -126,9 +125,13 @@ export interface Bar {
   /** 1-based bar number in the form; 0 for the ending bar. */
   formBar: number;
   slots: ChordSlot[];
+  /** How bass and drums play this bar; near a change of feel it can differ from the chorus plan. */
   plan: ChorusPlan;
-  /** The expression that applies to this bar: plan, automatic rise and live changes resolved. */
   expression: Expression;
+  /** 0 = swung eighths, 1 = even eighths; in between while the feel changes. */
+  straight: number;
+  /** Set in the last bars before the drums change feel: the coming feel and how far it has arrived. */
+  leadIn?: { drums: Feel; amount: number };
   isEnding: boolean;
 }
 

@@ -23,10 +23,9 @@ select { font: inherit; }
 .strip { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .strip button.selected { background: #000; color: #fff; }
 .strip button.playing { text-decoration: underline; text-underline-offset: 3px; }
-.expression { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
-.pad { position: relative; width: 220px; height: 220px; border: 1px solid #000; touch-action: none; cursor: crosshair; }
-.dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #000; pointer-events: none; }
-.axis { display: flex; justify-content: space-between; font-size: 0.75rem; width: 220px; }
-.sliders { display: flex; flex-direction: column; gap: 0.6rem; min-width: 240px; }
-.sliders label { display: flex; justify-content: space-between; gap: 0.75rem; }
-.target { margin: 0.5rem 0 0; font-size: 0.85rem; max-width: 280px; }
+.lanes { border-top: 1px solid #000; }
+.lane { display: flex; border-bottom: 1px solid #000; }
+.lane-name { width: 8.5rem; flex: none; padding: 0.3rem 0.5rem 0.3rem 0; font-size: 0.85rem; line-height: 1.2; }
+.lane-name span { display: block; font-size: 0.7rem; }
+.lane canvas { flex: 1; min-width: 0; height: 46px; touch-action: none; cursor: crosshair; border-left: 1px solid #000; }
+.hint { font-size: 0.85rem; margin: 0 0 0.5rem; }

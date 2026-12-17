@@ -1,13 +1,16 @@
 // User interface of the listening prototype.
 
 import { perform } from "./engine/arrange";
-import type { PianoStyle } from "./engine/arrange";
 import { toMidi } from "./engine/midi";
 import { autoSwing } from "./engine/timing";
-import type { ChorusPlan, Expression, Feel, Instrument, Override } from "./engine/types";
-import { Player } from "./audio/player";
-import { addRating, loadRatings } from "./ratings";
-import { F_BLUES, F_BLUES_ARRANGEMENT } from "./songs/f-blues";
+import { PRESETS, presetCurves, spliceChorus } from "./engine/curves";
+import type { Preset } from "./engine/curves";
+import type { ChorusPlan, CompInstrument, Feel, Instrument } from "./engine/types";
+import { compSound, Player } from "./audio/player";
+import { addRating, AFTER, BEFORE, loadRatings, removeLastRating } from "./ratings";
+import type { Rating } from "./ratings";
+import { defaultArrangement, randomScheme, SCHEMES } from "./songs";
+import { createLanes } from "./ui/lanes";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const tempoInput = $<HTMLInputElement>("tempo");
@@ -33,17 +36,31 @@ function updateSwingDisplay() {
   swingOut.textContent = `${Math.round(swing * 100)} %`;
 }
 
-// The plan of the session: one entry per chorus, plus changes made live while playing.
-let choruses: ChorusPlan[] = structuredClone(F_BLUES_ARRANGEMENT.choruses);
-let overrides: Override[] = [];
+const schemeSelect = $<HTMLSelectElement>("scheme");
+const compSelect = $<HTMLSelectElement>("comp");
+for (const s of [...SCHEMES, randomScheme(0)]) schemeSelect.add(new Option(s.title, s.id));
+let scheme = SCHEMES[0];
+const comp = () => compSelect.value as CompInstrument;
+const FEEL_NAMES: Record<Feel, string> = { swing: "swing", halftime: "half-time", bossa: "bossa" };
+
+// The plan of the session: the feel of each chorus and the style curves over all bars.
+let choruses: ChorusPlan[] = defaultArrangement(scheme).choruses;
+let curves = defaultArrangement(scheme, "random").curves;
 let selected = 0;
 /** 0-based song bar that is sounding; negative during the count-in. */
 let barNow = -1;
+/** Sounding position in song beats (count-in excluded). */
+let beatNow = -1;
+
+const presetSelect = $<HTMLSelectElement>("preset");
+for (const [value, label] of Object.entries(PRESETS)) presetSelect.add(new Option(label, value));
+const preset = () => presetSelect.value as Preset;
+/** Seed of the random shape; "New random shape" draws another. */
+let shape = 1;
 
 function current() {
-  const piano = $<HTMLSelectElement>("pianoStyle").value as PianoStyle;
-  const arrangement = { ...F_BLUES_ARRANGEMENT, choruses, overrides, autoArc: $<HTMLInputElement>("autoArc").checked };
-  return perform(F_BLUES, arrangement, Number(seedInput.value) || 0, { piano });
+  const arrangement = { ...defaultArrangement(scheme), choruses, curves };
+  return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp() });
 }
 
 let perf = current();
@@ -54,45 +71,35 @@ function refresh() {
   player?.update(perf.events, timing());
 }
 
-// --- chorus strip, pad and sliders -----------------------------------------
+// --- chorus strip and style curves ------------------------------------------
 
 const strip = $<HTMLDivElement>("choruses");
-const pad = $<HTMLDivElement>("pad");
-const dot = $<HTMLDivElement>("dot");
-const sliderKeys = ["kicks", "ornaments", "sustain"] as const;
+const lanes = createLanes($<HTMLDivElement>("lanes"), {
+  curves: () => curves,
+  choruses: () => choruses.length,
+  onEdit: () => scheduleRefresh(),
+});
 
-/** The expression shown by pad and sliders: the sounding bar while playing, else the selected chorus. */
-function shown(): Expression {
-  if (player?.playing && barNow >= 0) {
-    const live = overrides[overrides.length - 1]?.expression;
-    return live ?? perf.timeline.barAt(barNow * 4).expression;
-  }
-  return choruses[selected].expression;
-}
-
-function showExpression(e: Expression = shown()) {
-  dot.style.left = `${e.activity * 100}%`;
-  dot.style.top = `${(1 - e.intensity) * 100}%`;
-  for (const key of sliderKeys) $<HTMLInputElement>(key).value = String(Math.round(e[key] * 100));
-  const live = overrides[overrides.length - 1]?.expression;
-  $<HTMLButtonElement>("toPlan").hidden = !live;
-  $<HTMLParagraphElement>("target").textContent = player?.playing
-    ? live
-      ? "Live: the band keeps this style until you return to the plan."
-      : "Playing the plan. Move the dot or a slider to take over from the next bar."
-    : `Editing the plan of chorus ${selected + 1}.`;
+// Drawing fires many events; the band is re-planned once per frame at most.
+let pending = false;
+function scheduleRefresh() {
+  if (pending) return;
+  pending = true;
+  setTimeout(() => {
+    pending = false;
+    refresh();
+  }, 50);
 }
 
 function renderChoruses() {
   strip.replaceChildren(
     ...choruses.map((c, i) => {
       const button = document.createElement("button");
-      button.textContent = `${i + 1} · ${c.drums === "halftime" ? "half-time" : "swing"}`;
+      button.textContent = `${i + 1} · ${FEEL_NAMES[c.drums]}`;
       button.className = i === selected ? "selected" : "";
       button.addEventListener("click", () => {
         selected = i;
         renderChoruses();
-        showExpression(player?.playing ? shown() : choruses[i].expression);
       });
       return button;
     }),
@@ -103,46 +110,6 @@ function renderChoruses() {
   $<HTMLButtonElement>("addChorus").disabled = choruses.length >= 12 || !!player?.playing;
 }
 
-/** A change of pad or slider: live while playing, otherwise part of the plan. */
-function setExpression(change: Partial<Expression>) {
-  const next = { ...shown(), ...change };
-  if (player?.playing) {
-    const fromBar = Math.max(0, barNow + 1);
-    overrides = [...overrides.filter((o) => o.fromBar < fromBar), { fromBar, expression: next }];
-  } else {
-    choruses[selected].expression = next;
-  }
-  refresh();
-  showExpression(next);
-}
-
-function padMove(event: PointerEvent) {
-  const box = pad.getBoundingClientRect();
-  const clamp = (x: number) => Math.min(1, Math.max(0, x));
-  setExpression({
-    activity: clamp((event.clientX - box.left) / box.width),
-    intensity: clamp(1 - (event.clientY - box.top) / box.height),
-  });
-}
-pad.addEventListener("pointerdown", (event) => {
-  pad.setPointerCapture(event.pointerId);
-  padMove(event);
-});
-pad.addEventListener("pointermove", (event) => {
-  if (pad.hasPointerCapture(event.pointerId)) padMove(event);
-});
-for (const key of sliderKeys) {
-  const input = $<HTMLInputElement>(key);
-  input.addEventListener("input", () => setExpression({ [key]: Number(input.value) / 100 }));
-}
-
-$("toPlan").addEventListener("click", () => {
-  const fromBar = Math.max(0, barNow + 1);
-  overrides = player?.playing ? [...overrides.filter((o) => o.fromBar < fromBar), { fromBar }] : [];
-  refresh();
-  showExpression(perf.timeline.barAt(Math.max(0, barNow + 1) * 4).expression);
-});
-
 for (const [id, part] of [["bassFeel", "bass"], ["drumFeel", "drums"]] as const) {
   $<HTMLSelectElement>(id).addEventListener("change", (event) => {
     choruses[selected][part] = (event.target as HTMLSelectElement).value as Feel;
@@ -151,30 +118,80 @@ for (const [id, part] of [["bassFeel", "bass"], ["drumFeel", "drums"]] as const)
   });
 }
 $("addChorus").addEventListener("click", () => {
+  spliceChorus(curves, selected, scheme.form.length, "copy");
   choruses.splice(selected + 1, 0, structuredClone(choruses[selected]));
   selected++;
   refresh();
   renderChoruses();
-  showExpression();
+  lanes.draw();
 });
 $("removeChorus").addEventListener("click", () => {
+  spliceChorus(curves, selected, scheme.form.length, "remove");
   choruses.splice(selected, 1);
   selected = Math.min(selected, choruses.length - 1);
   refresh();
   renderChoruses();
-  showExpression();
+  lanes.draw();
 });
-$("autoArc").addEventListener("change", refresh);
+function applyPreset() {
+  curves = presetCurves(preset(), choruses.length, scheme.form.length, shape);
+  refresh();
+  lanes.draw();
+}
+presetSelect.addEventListener("change", applyPreset);
+$("newShape").addEventListener("click", () => {
+  shape = Math.floor(Math.random() * 1e6);
+  presetSelect.value = "random";
+  applyPreset();
+});
 
 // Lead-sheet grid: one cell per bar of the form.
 const grid = $<HTMLDivElement>("grid");
-const hitBars = new Set(F_BLUES_ARRANGEMENT.hits.map((h) => h.bar));
-F_BLUES.form.forEach((symbols, i) => {
-  const cell = document.createElement("div");
-  cell.className = "cell" + (hitBars.has(i + 1) ? " hit" : "");
-  cell.dataset.bar = String(i + 1);
-  cell.innerHTML = `<span class="n">${i + 1}</span>${symbols.join(" &nbsp; ")}`;
-  grid.append(cell);
+function renderGrid() {
+  const hitBars = new Set(defaultArrangement(scheme).hits.map((h) => h.bar));
+  grid.replaceChildren(
+    ...scheme.form.map((symbols, i) => {
+      const cell = document.createElement("div");
+      cell.className = "cell" + (hitBars.has(i + 1) ? " hit" : "");
+      cell.dataset.bar = String(i + 1);
+      cell.innerHTML = `<span class="n">${i + 1}</span>${symbols.join(" &nbsp; ")}`;
+      return cell;
+    }),
+  );
+}
+
+/** A new chord scheme brings its own feels; a new seed redraws the random chords. */
+function chooseScheme() {
+  player?.stop();
+  const fresh = schemeSelect.value === "random" ? randomScheme(Number(seedInput.value) || 0) : SCHEMES.find((s) => s.id === schemeSelect.value)!;
+  scheme = fresh;
+  ({ choruses, curves } = defaultArrangement(scheme, preset(), shape));
+  selected = 0;
+  renderGrid();
+  ended();
+}
+
+/** Loads the sound that the chosen instrument and feel need. */
+async function prepareSound() {
+  if (!player) return;
+  const sound = compSound(comp(), choruses[0].bass === "bossa");
+  status.textContent = "Loading sound …";
+  try {
+    await player.useSound(sound);
+    status.textContent = "Ready.";
+  } catch (err) {
+    status.textContent = `Loading failed: ${String(err)}`;
+  }
+}
+
+schemeSelect.addEventListener("change", () => {
+  chooseScheme();
+  void prepareSound();
+});
+compSelect.addEventListener("change", async () => {
+  player?.stop();
+  ended();
+  await prepareSound();
 });
 
 $("load").addEventListener("click", async () => {
@@ -191,6 +208,7 @@ $("load").addEventListener("click", async () => {
   document.querySelectorAll<HTMLInputElement>(".vol").forEach((input) => {
     player!.setVolume(input.dataset.inst as Instrument, Number(input.value));
   });
+  await prepareSound();
   $<HTMLButtonElement>("play").disabled = false;
   $<HTMLButtonElement>("stop").disabled = false;
   $("load").remove();
@@ -198,36 +216,51 @@ $("load").addEventListener("click", async () => {
 
 // --- ratings while listening ------------------------------------------------
 
-const ratingButtons = [$<HTMLButtonElement>("good"), $<HTMLButtonElement>("odd")];
+const markButtons = [...document.querySelectorAll<HTMLButtonElement>(".marks button")];
 const ratingCount = $<HTMLSpanElement>("ratingCount");
-const showRatingCount = (n = loadRatings().length) => (ratingCount.textContent = `${n} saved`);
 
-/** Marks what has just been heard: the current bar and the three before it. */
-function rate(verdict: "good" | "odd") {
-  if (!player?.playing || barNow < 0) return;
-  const from = perf.songStart + Math.max(0, barNow - 3) * 4;
-  const to = perf.songStart + (barNow + 1) * 4;
-  const bar = perf.timeline.barAt(barNow * 4);
-  const count = addRating({
+function showRatings(all = loadRatings()) {
+  const last = all[all.length - 1];
+  ratingCount.textContent = last
+    ? `${all.length} saved · last: ${last.verdict} ${last.instrument ?? ""} at chorus ${last.chorus}, bar ${last.formBar}, beat ${Math.floor(last.beat)}`
+    : "No marks yet";
+  $<HTMLButtonElement>("undoRating").disabled = all.length === 0;
+}
+
+/** Saves a mark at the sounding moment, with the notes around it. */
+function rate(verdict: Rating["verdict"], instrument?: Instrument) {
+  if (!player?.playing || beatNow < 0) return;
+  const at = beatNow;
+  const bar = perf.timeline.barAt(at);
+  const events = perf.events
+    .map((e) => ({ ...e, beat: e.beat - perf.songStart - at }))
+    .filter((e) => e.beat >= -BEFORE && e.beat <= AFTER);
+  addRating({
     verdict,
+    instrument,
     time: new Date().toISOString(),
     seed: Number(seedInput.value) || 0,
     tempo: timing().tempo,
-    piano: $<HTMLSelectElement>("pianoStyle").value,
+    piano: `${scheme.id}, ${comp()}`,
     chorus: bar.chorus + 1,
     formBar: bar.formBar,
+    beat: 1 + (at % 4),
     expression: bar.expression,
-    events: perf.events.filter((e) => e.beat >= from && e.beat < to).map((e) => ({ ...e, beat: e.beat - from })),
+    events,
   });
-  showRatingCount(count);
+  showRatings();
 }
-$("good").addEventListener("click", () => rate("good"));
-$("odd").addEventListener("click", () => rate("odd"));
+for (const button of markButtons) {
+  button.addEventListener("click", () =>
+    rate(button.dataset.verdict as Rating["verdict"], button.dataset.instrument as Instrument | undefined),
+  );
+}
 document.addEventListener("keydown", (event) => {
-  if (event.metaKey || event.ctrlKey || event.target instanceof HTMLInputElement && event.target.type === "number") return;
-  if (event.key === "g") rate("good");
-  if (event.key === "o") rate("odd");
+  const typing = event.target instanceof HTMLInputElement && event.target.type === "number";
+  if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || typing) return;
+  markButtons.find((b) => b.dataset.key === event.key.toLowerCase())?.click();
 });
+$("undoRating").addEventListener("click", () => showRatings(removeLastRating()));
 $("exportRatings").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(loadRatings(), null, 1)], { type: "application/json" }));
   const a = document.createElement("a");
@@ -236,26 +269,27 @@ $("exportRatings").addEventListener("click", () => {
   a.click();
   URL.revokeObjectURL(url);
 });
-showRatingCount();
+showRatings();
 
 function ended() {
-  ratingButtons.forEach((b) => (b.disabled = true));
+  markButtons.forEach((b) => (b.disabled = true));
+  beatNow = -1;
   barNow = -1;
-  overrides = [];
+  lanes.setPlayhead(-1);
   document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
   position.textContent = "";
   perf = current();
   renderChoruses();
-  showExpression();
 }
 
 $("play").addEventListener("click", () => {
   if (!player) return;
-  overrides = [];
   barNow = -1;
   perf = current();
   player.onBeat = (beat) => {
     const songBeat = beat - perf.songStart;
+    beatNow = songBeat;
+    if (songBeat >= 0) lanes.setPlayhead(songBeat / 4);
     if (songBeat < 0) {
       position.textContent = `Count-in: ${Math.floor(beat) + 1}`;
       return;
@@ -265,20 +299,18 @@ $("play").addEventListener("click", () => {
     barNow = bar.index;
     document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
     strip.querySelectorAll("button").forEach((b, i) => b.classList.toggle("playing", i === bar.chorus));
-    showExpression();
     if (bar.isEnding) {
       position.textContent = "Ending";
       return;
     }
-    const feel = bar.plan.drums === "halftime" ? "half-time" : "swing";
+    const feel = FEEL_NAMES[bar.plan.drums];
     position.textContent = `Chorus ${bar.chorus + 1} of ${choruses.length} · bar ${bar.formBar} · ${feel}`;
     grid.querySelector(`[data-bar="${bar.formBar}"]`)?.classList.add("now");
   };
   player.onEnd = ended;
-  ratingButtons.forEach((b) => (b.disabled = false));
+  markButtons.forEach((b) => (b.disabled = false));
   player.play(perf.events, timing());
   renderChoruses();
-  showExpression();
 });
 
 $("stop").addEventListener("click", () => {
@@ -288,6 +320,7 @@ $("stop").addEventListener("click", () => {
 
 $("newSeed").addEventListener("click", () => {
   seedInput.value = String(Math.floor(Math.random() * 100000));
+  if (scheme.id === "random") chooseScheme();
 });
 
 $("midi").addEventListener("click", () => {
@@ -295,7 +328,7 @@ $("midi").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([bytes], { type: "audio/midi" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = `blues-in-f_seed-${seedInput.value}_${tempoInput.value}bpm_piano-${$<HTMLSelectElement>("pianoStyle").value}.mid`;
+  a.download = `${scheme.id}_seed-${seedInput.value}_${tempoInput.value}bpm_${comp()}.mid`;
   a.click();
   URL.revokeObjectURL(url);
 });
@@ -306,4 +339,5 @@ document.querySelectorAll<HTMLInputElement>(".vol").forEach((input) =>
 for (const el of [tempoInput, swingInput, swingAuto]) el.addEventListener("input", updateSwingDisplay);
 updateSwingDisplay();
 renderChoruses();
-showExpression();
+renderGrid();
+lanes.draw();

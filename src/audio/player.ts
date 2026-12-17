@@ -1,11 +1,11 @@
 // Browser playback of a performance with sampled instruments (smplr, Web Audio).
 // Samples are fetched at runtime from the public smplr sample hosts.
 
-import { Reverb, Smolken, SplendidGrandPiano, Versilian } from "smplr";
+import { Reverb, Smolken, Soundfont, SplendidGrandPiano, Versilian } from "smplr";
 import type { Smplr } from "smplr";
 import { eventTime } from "../engine/timing";
 import type { TimingOptions } from "../engine/timing";
-import type { DrumPiece, Instrument, NoteEvent } from "../engine/types";
+import type { CompInstrument, DrumPiece, Instrument, NoteEvent } from "../engine/types";
 
 const VCSL = {
   cymbal: "Idiophones/Struck Idiophones/Suspended Cymbal 1",
@@ -36,12 +36,31 @@ interface QueueItem {
   duration: number;
 }
 
+/** General-MIDI soundfonts (MusyngKite) for the chord instruments other than the grand piano. */
+const SOUNDFONTS = {
+  epiano: "electric_piano_1",
+  guitar: "electric_guitar_jazz",
+  nylon: "acoustic_guitar_nylon",
+} as const;
+export type CompSound = "piano" | keyof typeof SOUNDFONTS;
+
+/** Which instrument plays the chords for a way of comping. A bossa on guitar uses nylon strings. */
+export function compSound(comp: CompInstrument, bossa: boolean): CompSound {
+  if (comp === "piano" || comp === "epiano") return comp;
+  return bossa ? "nylon" : "guitar";
+}
+
 const LOOKAHEAD_S = 0.3;
 const TICK_MS = 40;
 
 export class Player {
   readonly context = new AudioContext();
+  /** The loaded chord instruments; `piano` is the one in use. */
+  private comps: Partial<Record<CompSound, Smplr>> = {};
   private piano?: Smplr;
+  private destination?: AudioNode;
+  private reverb?: InstanceType<typeof Reverb>;
+  private compVolume = 100;
   private bass?: Smplr;
   private kits: Partial<Record<keyof typeof VCSL, Smplr>> = {};
   private timer?: number;
@@ -68,8 +87,10 @@ export class Player {
     master.connect(limiter).connect(this.context.destination);
     const destination = master;
     this.master = master;
+    this.destination = master;
 
     const reverb = new Reverb(this.context);
+    this.reverb = reverb;
     onStatus("Loading piano, bass and drum samples …");
     this.piano = SplendidGrandPiano(this.context, { volume: 90, destination, decayTime: 0.25 });
     this.bass = Smolken(this.context, { instrument: "Pizzicato", volume: 70, destination });
@@ -86,10 +107,27 @@ export class Player {
     await Promise.all([this.piano.ready, this.bass.ready, ...Object.values(this.kits).map((k) => k!.ready)]);
     this.piano.output.addEffect("reverb", reverb, 0.12);
     this.kits.cymbal!.output.addEffect("reverb", reverb, 0.08);
+    this.comps.piano = this.piano;
     onStatus("Ready.");
   }
 
+  /** Loads the chord instrument if needed and switches to it. */
+  async useSound(sound: CompSound): Promise<void> {
+    let instrument = this.comps[sound];
+    if (!instrument && sound !== "piano") {
+      instrument = Soundfont(this.context, { instrument: SOUNDFONTS[sound], destination: this.destination });
+      this.comps[sound] = instrument;
+      await instrument.ready;
+      instrument.output.addEffect("reverb", this.reverb!, 0.1);
+    }
+    await instrument!.ready;
+    this.piano?.stop();
+    this.piano = instrument;
+    this.piano!.output.volume = this.compVolume;
+  }
+
   setVolume(instrument: Instrument, value: number): void {
+    if (instrument === "piano") this.compVolume = value;
     const targets = instrument === "piano" ? [this.piano] : instrument === "bass" ? [this.bass] : Object.values(this.kits);
     for (const t of targets) if (t) t.output.volume = value;
   }

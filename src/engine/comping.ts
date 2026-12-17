@@ -1,47 +1,108 @@
-// Piano comping, version 2. The rhythm comes from the phrase plan of the
-// bandleader (plan.ts); this file decides how the chords are voiced and struck.
+// The chord instrument. The rhythm comes from the phrase plan of the bandleader
+// (plan.ts); this file decides how the chords are voiced and struck.
 //
-// - Two kinds of voicing: compact rootless voicings for short stabs, two-handed
-//   spread voicings for held chords, accents, hits and the ending.
-// - Fresh voicings on a repeated chord, and in the last phrase of a chorus now
-//   and then a chromatic "slip" chord a half step above, before a downbeat stab.
+// - Register, colour, loudness and length follow the curves of the arrangement.
+// - All chords of a phrase are voiced together (voicings.ts).
+// - With much colour, some strokes of the figure change harmony: a chromatic
+//   approach chord before a new harmony, a passing chord a scale step up on a
+//   chord that lasts. They never add strokes, and they stay rare (response.ts).
+// - Never two chords an eighth apart: with swing that sounds like a rushed
+//   double stroke, especially when the second one falls on the downbeat.
 // - A chord ends before the next one and before the harmony changes (release.ts).
 
-import { chooseSpread, chooseVoicing } from "./voicings";
+import { voicePhrase } from "./voicings";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
 import type { Rng } from "./rng";
+import { CHORD_SCALES } from "./chords";
+import { RESPONSE } from "./response";
 import { BEATS_PER_BAR } from "./types";
-import type { NoteEvent } from "./types";
+import type { Chord, CompInstrument, NoteEvent } from "./types";
 import type { Phrase, Stab } from "./plan";
 import { releaseChords } from "./release";
 
-export function generateComping(timeline: Timeline, rng: Rng, phrases: Phrase[]): NoteEvent[] {
+export function generateComping(timeline: Timeline, rng: Rng, phrases: Phrase[], instrument: CompInstrument = "piano"): NoteEvent[] {
+  const guitar = instrument === "guitar" || instrument === "guitar-four";
   const events: NoteEvent[] = [];
   let previous: number[] | undefined;
-  let previousChordSymbol = "";
   let tiedIn = false;
 
   const nearHit = (beat: number) =>
     timeline.hits.some((h) => beat > h.beat - 1 - 1e-9 && beat < h.beat + hitLength(h) - 1e-9);
 
-  /** Chooses the voicing for a stab and remembers it for voice leading. */
-  const voice = (beat: number, spread: boolean): number[] => {
-    const chord = timeline.chordAt(beat % 1 === 0.5 ? beat + 0.5 : beat);
-    const next = timeline.chordAt(timeline.nextChangeAfter(beat + 0.5));
-    const repeated = chord.symbol === previousChordSymbol;
-    const ctx = { previous, next, avoid: repeated && rng.chance(0.45) ? previous : undefined };
-    const notes = spread ? chooseSpread(chord, ctx, rng) : chooseVoicing(chord, ctx, rng);
-    previous = notes;
-    previousChordSymbol = chord.symbol;
-    return notes;
+  interface Stroke {
+    beat: number;
+    duration: number;
+    velocity: number;
+    tag?: string;
+  }
+
+  /** The chord a stroke belongs to: an anticipation already sounds the next one. */
+  const chordFor = (beat: number) => timeline.chordAt(beat % 1 === 0.5 ? beat + 0.5 : beat);
+
+  /** Voices a group of strokes together and writes their notes. */
+  const playGroup = (strokes: Stroke[], target: (beat: number, index: number) => number, leaps: Set<number>) => {
+    strokes.sort((a, b) => a.beat - b.beat);
+    const requests = strokes.map((s, i) => {
+      const { color, intensity } = timeline.expressionAt(s.beat);
+      return {
+        chord: chordFor(s.beat),
+        next: timeline.chordAt(timeline.nextChangeAfter(s.beat + 0.5)),
+        guitar,
+        color,
+        intensity,
+        leap: leaps.has(i),
+        target: target(s.beat, i),
+      };
+    });
+    const voiced = voicePhrase(requests, previous, rng);
+    const played = voiced.map((notes) => ({ notes, tag: undefined as string | undefined }));
+    const free = (i: number) => strokes[i].tag === undefined && !nearHit(strokes[i].beat);
+    const same = (a: number, b: number) => requests[a].chord.symbol === requests[b].chord.symbol;
+
+    // Colour never adds strokes: it changes the harmony of strokes the figure already has,
+    // so the rhythm stays that of the figure. At most one of each kind per phrase.
+    //
+    // Approach chord ("sidestepping"): the stroke just before a new harmony that
+    // lands on beat 1 or 3 takes the target voicing a half step above or below.
+    // Only when the old harmony was already heard on an earlier stroke.
+    const approaches = strokes
+      .map((_, i) => i)
+      .filter((i) => {
+        const target = i + 1;
+        if (target >= strokes.length || i < 1 || !free(i)) return false;
+        const gap = strokes[target].beat - strokes[i].beat;
+        return !same(i, target) && same(i - 1, i) && gap >= 1 && gap <= 1.5 && strokes[target].beat % 2 === 0;
+      });
+    for (const i of approaches) {
+      if (!rng.chance(RESPONSE.approach(requests[i].color))) continue;
+      const shifted = voiced[i + 1].map((n) => n + (rng.chance(0.65) ? 1 : -1));
+      if (shifted[0] < 46 || shifted[shifted.length - 1] > 84) continue;
+      played[i] = { notes: shifted, tag: "approach" };
+      break;
+    }
+    // Passing chord: on a harmony that lasts, a weak stroke between two strokes of
+    // the same chord moves the shape a scale step up; the next stroke returns.
+    const passings = strokes
+      .map((_, i) => i)
+      .filter((i) => i >= 1 && i + 1 < strokes.length && free(i) && same(i - 1, i) && same(i, i + 1) && strokes[i].beat % 2 !== 0);
+    for (const i of passings) {
+      if (played[i].tag || !rng.chance(RESPONSE.passing(requests[i].color))) continue;
+      const moved = voiced[i].map((n) => scaleStep(n, requests[i].chord));
+      if (moved[moved.length - 1] > 84) continue;
+      played[i] = { notes: moved, tag: "approach" };
+      break;
+    }
+
+    played.forEach(({ notes, tag }, i) => emit(strokes[i].beat, strokes[i].duration, strokes[i].velocity - (tag ? 6 : 0), notes, tag ?? strokes[i].tag));
+    previous = voiced[voiced.length - 1];
   };
 
   /** Inner voices softer than the top voice, which carries the line. */
-  const balance = (i: number, size: number) => (i === size - 1 ? 8 : i === 0 ? -1 : -5);
+  const balance = (i: number, size: number) => (guitar ? (i === size - 1 ? 3 : 0) : i === size - 1 ? 8 : i === 0 ? -1 : -5);
 
   const emit = (beat: number, beats: number, velocity: number, notes: number[], tag?: string) => {
-    const roll = rng.range(0, notes.length > 4 ? 4 : 2.5); // the hands never strike all keys at once
+    const roll = guitar ? rng.range(5, 9) : rng.range(0, notes.length > 4 ? 4 : 2.5); // a strum, or two hands
     notes.forEach((midi, i) =>
       events.push({
         instrument: "piano",
@@ -60,51 +121,94 @@ export function generateComping(timeline: Timeline, rng: Rng, phrases: Phrase[])
     const { bars } = phrase;
     const first = bars[0];
     const start = first.index * BEATS_PER_BAR;
-    const { intensity, sustain, activity } = first.expression;
     const stabs: Stab[] = phrase.stabs.map(([p, l]) => [p, l]);
 
-    // Each chord of a two-chord bar must be heard.
+    // Each chord of a two-chord bar must be heard, unless the playing is very sparse.
     bars.forEach((bar, k) => {
-      if (bar.slots.length !== 2) return;
+      if (bar.slots.length !== 2 || bar.expression.density < 0.2) return;
       const base = k * 8;
       // An anticipation on the "and" of the previous beat 4 (position base - 1) already sounds the first chord.
       if (!stabs.some(([p]) => p >= base - 1 && p < base + 3) && !(k === 0 && tiedIn)) stabs.push([base, 2]);
       if (!stabs.some(([p]) => p >= base + 3 && p < base + 7)) stabs.push([phrase.twoFeel ? base + 4 : base + 3, 2]);
     });
     stabs.sort((a, b) => a[0] - b[0]);
+    const spaced = withoutDoubleStrokes(stabs);
 
+    const strokes: Stroke[] = [];
     let nextTiedIn = false;
-    stabs.forEach(([pos, len], i) => {
-      if (pos === 0 && tiedIn) return;
-      const beat = start + pos / 2;
-      if (nearHit(beat)) return;
-      if (pos === bars.length * 8 - 1) nextTiedIn = true;
-      const offbeat = pos % 2 === 1;
-      const spread = len >= 3 || (first.formBar === 1 && i === 0) || (offbeat && len >= 2 && rng.chance(0.2 + intensity * 0.5));
-      const velocity = 52 + intensity * 28 + (offbeat ? 4 : 0) + (pos / (bars.length * 8)) * 6;
+    const four = instrument === "guitar-four" && !phrase.bossa && !phrase.twoFeel;
 
-      const before = beat - 0.5;
-      const slip =
-        phrase.role === "build" && !phrase.twoFeel && !offbeat && pos > 0 &&
-        !stabs.some(([p]) => p === pos - 1) && !nearHit(before) && rng.chance(activity * 0.15);
-      const notes = voice(beat, spread);
-      if (slip) emit(before, 0.45, velocity - 16, notes.map((n) => n + 1), "approach");
-      // Articulation: even a short stab rings a little; with high sustain the chords connect.
-      emit(beat, Math.max(0.55, (len / 2) * (0.8 + sustain) + sustain * 0.8), velocity, notes);
-    });
+    if (four) {
+      // "Freddie Green": a short chord on every beat, leaning on 2 and 4.
+      for (let b = 0; b < bars.length * BEATS_PER_BAR; b++) {
+        const beat = start + b;
+        if (timeline.hits.some((h) => beat >= h.beat - 0.5 && beat < h.beat + hitLength(h))) continue;
+        const { intensity, sustain } = timeline.expressionAt(beat);
+        strokes.push({ beat, duration: 0.55 + sustain * 0.3, velocity: 40 + intensity * 32 + (b % 2 ? 10 : 0) });
+      }
+    } else {
+      spaced.forEach(([pos, len]) => {
+        if (pos === 0 && tiedIn) return;
+        const beat = start + pos / 2;
+        if (nearHit(beat)) return;
+        if (pos === bars.length * 8 - 1) nextTiedIn = true;
+        const offbeat = pos % 2 === 1;
+        const { intensity, sustain, density } = timeline.expressionAt(beat);
+        const velocity = 46 + intensity * 40 + (offbeat ? 4 : 0) + (pos / (bars.length * 8)) * 5;
+        // Articulation: even a short stab rings a little; sparse and long playing connects the chords.
+        const length = (len / 2) * (0.8 + sustain) + sustain * (phrase.bossa ? 0.3 : 0.8) + (1 - density) * sustain;
+        strokes.push({ beat, duration: Math.max(0.55, length), velocity });
+      });
+    }
     tiedIn = nextTiedIn;
 
     const end = start + bars.length * BEATS_PER_BAR;
     for (const hit of timeline.hits.filter((h) => h.beat >= start && h.beat < end)) {
-      emit(hit.beat, hitLength(hit), 102, voice(hit.beat, true), "hit");
+      strokes.push({ beat: hit.beat, duration: hitLength(hit), velocity: 102, tag: "hit" });
     }
+    strokes.sort((a, b) => a.beat - b.beat);
+
+    // The register curve places the top voice; the phrase arches around it. Now
+    // and then a phrase starts a little above or below, reached by a jump.
+    const offset = !four && rng.chance(0.3) ? rng.pick([-5, 5, 7]) : 0;
+    const target = (beat: number, i: number) => {
+      const x = strokes.length > 1 ? i / (strokes.length - 1) : 0;
+      const arch = phrase.role === "build" ? x * 4 - 1 : Math.sin(x * Math.PI) * 3 - 1;
+      return (guitar ? 55 + timeline.expressionAt(beat).register * 13 : 57 + timeline.expressionAt(beat).register * 21) + offset * (1 - x) + arch;
+    };
+    // Where the wanted register is far from the hands, the first chord jumps there.
+    const leaps = new Set<number>();
+    if (!four && previous && strokes.length > 0 && Math.abs(target(strokes[0].beat, 0) - previous[previous.length - 1]) > 4) leaps.add(0);
+    playGroup(strokes, target, leaps);
   }
 
   const ending = timeline.bars[timeline.bars.length - 1];
   if (!timeline.hits.some((h) => h.final)) {
     const beat = ending.index * BEATS_PER_BAR;
-    emit(beat, 4, 84, voice(beat, true), "ending");
+    playGroup([{ beat, duration: 4, velocity: 84, tag: "ending" }], () => (guitar ? 64 : 72), new Set());
   }
 
   return releaseChords(events.sort((a, b) => a.beat - b.beat), timeline);
+}
+
+/**
+ * Removes one of two stabs that are only an eighth apart. An anticipation on the
+ * "and" of beat 4 wins over the following downbeat; otherwise the later stab
+ * stays, because it carries the newer harmony.
+ */
+function withoutDoubleStrokes(stabs: Stab[]): Stab[] {
+  const out: Stab[] = [];
+  for (const stab of stabs) {
+    const previous = out[out.length - 1];
+    if (!previous || stab[0] - previous[0] >= 2) out.push(stab);
+    else if (previous[0] % 8 !== 7) out[out.length - 1] = stab;
+  }
+  return out;
+}
+
+/** The next note of the chord's scale above `note`. */
+function scaleStep(note: number, chord: Chord): number {
+  const scale = CHORD_SCALES[chord.quality];
+  for (let up = 1; up <= 3; up++) if (scale.includes((note + up - chord.root + 120) % 12)) return note + up;
+  return note;
 }

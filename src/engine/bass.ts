@@ -7,6 +7,7 @@
 // semitone from above (27 %) or below (21 %), then whole step, fourth, fifth.
 
 import { CHORD_SCALES, CHORD_TONES, nearest, notesInRange, pitchClassesOf } from "./chords";
+import { RESPONSE } from "./response";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
 import type { Rng } from "./rng";
@@ -78,7 +79,9 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
       continue;
     }
 
-    if (bar.plan.bass === "halftime") {
+    if (bar.plan.bass === "bossa") {
+      bossaBar(start);
+    } else if (bar.plan.bass === "halftime") {
       halftimeBar(start);
     } else {
       for (let b = 0; b < BEATS_PER_BAR; b++) walkBeat(start + b);
@@ -88,6 +91,27 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
       // The hit plays the root of the chord it lands on (anticipated if it falls on an offbeat).
       const chord = timeline.chordAt(hit.beat + 0.5);
       add(hit.beat, nearest(chord.root, hit.final ? 33 : prev, BASS_LO, BASS_HI), hitLength(hit), 108, "hit");
+    }
+  }
+
+  /** Bossa nova: root and fifth on 1 and 3, each with a short pickup eighth before the next. */
+  function bossaBar(start: number) {
+    const bar = timeline.barAt(start);
+    const velocity = () => rng.range(84, 92) + strength(start);
+    const free = (beat: number) => !silent(beat) && !timeline.hits.some((h) => h.beat === beat);
+    for (const half of [0, 2]) {
+      const beat = start + half;
+      const chord = timeline.chordAt(beat);
+      const root = nearest(chord.root, 36, BASS_LO, BASS_HI - 8);
+      const fifth = nearest((chord.root + CHORD_TONES[chord.quality][2]) % 12, root + 5, BASS_LO, BASS_HI);
+      const note = half === 0 || bar.slots.length === 2 ? root : fifth;
+      if (free(beat)) add(beat, note, hitWithin(beat + 0.5, beat + 2) ? 1 : 1.45, velocity());
+      const pickup = beat + 1.5;
+      if (free(pickup) && !hitWithin(pickup, pickup + 0.5)) {
+        const nextChord = timeline.chordAt(beat + 2);
+        const towards = half === 0 && bar.slots.length === 1 ? fifth : nearest(nextChord.root, 36, BASS_LO, BASS_HI - 8);
+        add(pickup, towards, 0.45, velocity() - 22, "pickup");
+      }
     }
   }
 
@@ -160,7 +184,7 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
     add(beat, note, hitSoon ? 0.45 : 0.96, velocity);
 
     // Skip: a short muted note on the last triplet, a typical walking ornament.
-    if (!hitSoon && rng.chance(ornaments * 0.07)) {
+    if (!hitSoon && rng.chance(RESPONSE.bassSkip(ornaments))) {
       events[events.length - 1].duration = 0.65;
       events.push({ ...events[events.length - 1], beat: beat + 2 / 3, duration: 0.2, velocity: 48, tag: "skip" });
     }

@@ -45,7 +45,8 @@ export function swingBeat(beat: number, swing: number): number {
 export function eventTime(event: NoteEvent, opts: TimingOptions): { start: number; duration: number } {
   const secondsPerBeat = 60 / opts.tempo;
   const offset = (PLACEMENT_MS[event.instrument] + event.jitterMs) / 1000;
-  const start = swingBeat(event.beat, opts.swing) * secondsPerBeat + offset;
-  const end = swingBeat(event.beat + event.duration, opts.swing) * secondsPerBeat + offset;
+  const swing = opts.swing + (0.5 - opts.swing) * (event.straight ?? 0);
+  const start = swingBeat(event.beat, swing) * secondsPerBeat + offset;
+  const end = swingBeat(event.beat + event.duration, swing) * secondsPerBeat + offset;
   return { start: Math.max(0, start), duration: Math.max(0.05, end - start) };
 }

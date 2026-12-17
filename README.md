@@ -5,7 +5,8 @@ spirit of play-along apps such as iReal Pro. This first stage is a **listening t
 whether rule-based accompaniment with free samples can sound close enough to a real session to be
 worth building a full application on.
 
-State: 2026-12-17, phrase plan (bandleader), chord-tone two-feel and listening ratings added; the phrase plan has not been judged by ear.
+State: 2026-12-17. Style curves, the richer voicings, passing chords, feel transitions, bossa nova and guitar
+have not been judged by ear.
 
 **Who is it for?** Developers and musicians who continue the work: tuning the comping, adding
 features (lead-sheet editor, user-defined hits, melody-aware voicings, feel changes, random chord
@@ -20,24 +21,31 @@ npm test         # engine tests (Node, no browser needed)
 npm run typecheck
 ```
 
-In the page: **Load sounds** (fetches samples, see below), then **Play**. **Piano comping** switches
-between version 1 and version 2 of the pianist (see below), so both can be compared on the same seed.
+In the page: **Load sounds** (fetches samples, see below), then **Play**. **Chords** selects the scheme,
+**Comping** the chord instrument.
 **Export MIDI** writes the
 same performance as a MIDI file, with swing and timing included, for inspection in a DAW (digital
 audio workstation) or notation program.
 
 ## What the prototype plays
 
-A jazz blues in F (`src/songs/f-blues.ts`), three choruses plus a final chord:
+A chord scheme (`src/songs/index.ts`), three choruses plus a final chord. The default is a jazz blues
+in F whose first chorus is a two-feel (half-time). Further schemes: blues in Bb, minor blues, rhythm
+changes, ii–V–I through keys, a modal AABA form, two bossa novas, and random chords drawn from the
+seed. They are common harmonic patterns, not lead sheets of protected songs.
 
-| Chorus | Bass | Drums | Piano |
+| Feel | Bass | Drums | Chords |
 |---|---|---|---|
-| 1 | half-time: long notes on 1 and 3, occasional pickups | half-time: ride on 1, 3 and the "and" of 4, cross-stick on 3 | sparse, longer chords |
-| 2, 3 | walking quarter notes | swing ride, hi-hat on 2 and 4, feathered bass drum, snare comping | short comping stabs |
+| swing | walking quarters, triplet drops | ride, hi-hat on 2 and 4, feathered bass drum | short comping figures |
+| half-time | chord tones on 1 and 3, pickups | sparse ride, cross-stick on 3 | held chords |
+| bossa nova | root and fifth with pickup eighths | hi-hat eighths, two-bar rim figure, no swing | two-bar bossa figures |
 
-A **hit** (a figure the whole band plays together) sits on the "and" of beat 4 in bar 12. All three
-musicians play it, the drummer sets it up with a snare note, and the band leaves room around it. In
-the last chorus the hit anticipates the final chord and rings out.
+A **hit** (a figure the whole band plays together) sits on the "and" of beat 4 in the last bar of the
+form. In the last chorus it anticipates the final chord and rings out.
+
+**Chord instruments:** grand piano, electric piano, guitar comping (three-note voicings) and guitar
+"four to the bar" (a chord on every beat, in swing only). A bossa on guitar uses nylon strings. Jazz
+waltz, ballad with brushes, Afro-Cuban styles, samba and funk are not implemented (state 2026-12-17).
 
 ## Architecture
 
@@ -45,14 +53,14 @@ the last chorus the hit anticipates the final chord and rings out.
 lead sheet + arrangement + seed
         │
         ▼
-  src/engine/  (pure TypeScript, no browser APIs)
+  src/engine/  (pure TypeScript, no browser APIs; the page is src/main.ts, the curve view src/ui/lanes.ts)
    timeline.ts   bars, chords per beat, hits resolved to beats
    bass.ts       walking line / half-time
    drums.ts      ride, hi-hat, kick, snare comping, fills, hit set-ups
+   curves.ts     style curves over all bars and their presets
    plan.ts       bandleader: four-bar phrases, motif, roles, fills
-   comping.ts    piano version 2 (default): voicing and striking the planned rhythm
-   piano.ts      piano version 1: one-bar rhythmic cells
-   voicings.ts   rootless and two-handed spread voicings, voice leading
+   comping.ts    chord instrument: voicing and striking the planned rhythm, passing chords
+   voicings.ts   voicing families and voice leading
    arrange.ts    runs all three, returns a list of NoteEvent
         │
         ▼  NoteEvent[] (beat positions, straight eighths)
@@ -100,28 +108,47 @@ A piano chord ends before the next one and at the latest when the harmony change
 
 ## Listening feedback
 
-**Good (G)** and **Odd (O)** save the current bar and the three before it (notes, seed, tempo, style
-values) in the browser; **Export ratings** writes them as `jazz-band-ratings.json`. An A/B comparison
+A mark points at **one spot**, not at the whole performance. Press at the moment something sounds
+good (**G**) or odd (**O**, or **P**, **B**, **D** to name piano, bass or drums). The mark saves the
+position and the notes from six beats before to one beat after it (listeners react late), with seed,
+tempo and style values. **Undo last mark** removes a wrong one; **Export ratings** writes all marks as
+`jazz-band-ratings.json`. Unmarked music counts as unjudged, not as good or bad. An A/B comparison
 mode is planned (open, state 2026-12-17).
 
-## Playing style: plan and live control
+## Playing style: curves over the whole piece
 
-Five values between 0 and 1 (`Expression` in `src/engine/types.ts`) steer the band:
+Seven values between 0 and 1 (`Expression` in `src/engine/types.ts`) steer the band. Each has one value
+per bar (`curves.ts`) and is drawn in the page as a line over all choruses, like an ECG trace.
 
-| Value | Effect | Control in the page |
-|---|---|---|
-| activity | comping density, snare conversation | pad, horizontal |
-| intensity | loudness, big voicings, crashes | pad, vertical |
-| kicks | bass-drum and snare accents, partly on the pianist's chords | slider |
-| ornaments | bass triplet drops, skips, pickups | slider |
-| sustain | short stabs (0) to connected chords (1) | slider |
+| Value | Low → high |
+|---|---|
+| register | chords low and dark → high and bright (top voice about E4 to F5) |
+| density | one chord in two bars → almost every beat; also the snare conversation |
+| color | guide-tone shells → tensions, quartal shapes, upper structures, passing chords |
+| intensity | soft → loud, block chords, crashes |
+| kicks | no drum accents → bass drum and snare accents, partly on the pianist's chords |
+| ornaments | plain bass → triplet drops |
+| sustain | short stabs → connected chords |
 
-Each chorus has its own values and its own bass and drum feel (swing or half-time); choruses can be
-added and removed. **Build up within each chorus** raises activity, intensity and kicks towards the
-end of a chorus. While playing, moving the pad or a slider takes over from the next bar (the piano
-from the next two-bar phrase) until **Back to the plan**. A live change regenerates the piece with an
-override from that bar; because generation is seeded and sequential, earlier bars stay identical.
-Live changes are not saved.
+**Shape of the piece** generates all curves. The default, **Random shape**, picks one of five broad
+outlines (build to the end, late peak, peak in the middle, two peaks, quiet theme then solos) and draws
+the details by chance: each four-bar phrase holds a level, the next chorus may start lower, now and then
+a breakdown or a push, and each parameter wanders a little on its own around the shared level
+(`randomCurves` in `curves.ts`). **New random shape** draws another. Fixed presets: slow build, peak in
+the middle, waves of 16 bars, steady. Dragging in a line redraws the bars passed over; Shift-drag draws a straight ramp.
+Both work while playing: the band plays the new values from the notes that are not yet scheduled.
+Editing later bars leaves earlier bars identical. Curves are not saved across page loads.
+
+**Logarithmic reading** (`response.ts`): a lane value turns into a rate on a logarithmic scale, so each
+equal step up the lane multiplies the rate by the same factor. Rare colours stay rare over most of the
+lane: approach and passing chords do not occur below colour 0.4 and 0.45, and the number of strokes
+per two-bar figure runs from 0.8 to 7. All mappings are listed in one table there, for tuning by ear.
+Measured over 100 seeds (2026-12-17): about 0.4 approach or passing chords and 1 triplet drop per run
+with the default slow build.
+
+**Changes of feel** between choruses are prepared (`transition` in `timeline.ts`): the bass starts or
+stops walking two bars early, the drums mix in the coming pattern over four bars and always play a
+fill, and the eighths straighten or swing over two bars.
 
 ## Bass
 
@@ -131,17 +158,40 @@ Live changes are not saved.
 - Triplet drop: a descending eighth-note triplet across the strings onto the next root (towards G:
   Bb2, G2, D2, then G1), mostly at the end of two-bar phrases.
 
-## Piano comping: versions
+## Voicings
 
-- **Version 1 "cells"** (`piano.ts`): one-bar rhythmic cells chosen independently, four-note
-  rootless voicings. Kept for comparison.
-- **Version 2 "phrases"** (`comping.ts`, default): rhythm from the phrase plan; rootless voicings for
-  short stabs, two-handed spread voicings for held chords, accents, hits and the ending; the top voice
-  moves by step where possible.
+The voicing families are guide-tone shells, rootless four-note shapes, rich shapes (quartal stacks,
+upper structures, #11, altered tensions), two-handed spreads and block chords. None is switched on or
+off; each gets a cost that depends on color and intensity (`candidatesFor` in `voicings.ts`). All
+chords of a phrase are then chosen together (`voicePhrase`, dynamic programming): the top voice
+follows the register curve by step, the other voices move little, a repeated chord gets a changed
+voicing, and a jump is allowed where the wanted register is more than a major third away. Colour never adds strokes:
+it changes the harmony of strokes that the rhythmic figure already has, at most once per kind and phrase
+(`comping.ts`). An approach chord ("sidestepping") is the target voicing a half step off, on the stroke
+just before a new harmony that lands on beat 1 or 3, and only after the old harmony was heard. A passing
+chord moves a weak stroke a scale step up on a harmony that lasts. Voicings whose neighbouring notes lie
+below the low interval limits of arranging practice (for example a minor second below E3, a minor third
+below C3) are avoided (`muddyIntervals`). Guitar uses shells and three-note shapes.
 
-Both versions take offbeat stabs as anticipations of the next beat's chord, make sure both chords
-of a two-chord bar are heard, leave room around hits, and use altered tensions (b9, b13) on a dominant
-that resolves to a minor chord.
+## Literature
+
+Background for the rules (state 2026-12-17). Only the papers listed as read were looked at; the books
+are standard teaching literature whose general content the rules follow, not quoted sources.
+
+- Comping practice: Mark Levine, *The Jazz Piano Book* (1989): rootless A and B voicings, quartal
+  ("So What") voicings, upper structures, comping rhythms. Paul Berliner, *Thinking in Jazz* (1994)
+  and Ingrid Monson, *Saying Something* (1996): comping as a conversation that leaves space.
+- Low interval limits: common arranging table, for example
+  <https://www.sweetwater.com/insync/low-interval-limit/> (octave names differ between sources).
+- Voicing models: Kitahara et al., "Computational Model for Automatic Chord Voicing based on Bayesian
+  Network", ICMPC 2008 (<https://ist.ksc.kwansei.ac.jp/~nagata/data/2008_kitahara_ICMPC2008.pdf>),
+  voicing and melody as one network, the closest model to a learnt version of `voicePhrase`. Dias,
+  Guedes and Marques, "A computer-mediated Interface for Jazz Piano Comping", ICMC 2014
+  (<https://quod.lib.umich.edu/i/icmc/bbp2372.2014.087/1/--computer-mediated-interface-for-jazz-piano-comping?page=root%3Bsize%3D150%3Bview%3Dtext>).
+- Recordings: Jazz Trio Database (<https://transactions.ismir.net/articles/10.5334/tismir.186>):
+  piano, bass and drums onsets of trio recordings; the piano there is the soloist, not the comping.
+- No public corpus of transcribed piano comping was found (searches 2026-12-17). Calibrating the
+  comping from data therefore remains open (open question 2).
 
 ## Samples
 
@@ -153,18 +203,21 @@ repository.
 |---|---|---|
 | Piano | Splendid Grand Piano (Steinway, 4 velocity layers) | good quality |
 | Bass | Smolken double bass, pizzicato | usable; no slides or dead notes |
+| Electric piano, guitar | MusyngKite General-MIDI soundfonts (about 2 MB each, loaded when selected) | simple quality |
 | Drums | Versilian Community Sample Library (VCSL): suspended cymbal, hi-hat, snare "Modern 1", bass drum 1 | orchestral percussion; **the ride is a stick hit on a suspended cymbal**, the weakest part of the sound |
 
 The licences of these sample sets have not been checked (open, state 2026-12-17).
 
 ## How it is checked
 
-- `npm test` (26 tests): determinism of the seed, bass range, half-time vs. walking density, roots on
+- `npm test` (39 tests): determinism of the seed, bass range, half-time vs. walking density, roots on
   chord changes, 3rd and 7th in every piano voicing and the piano range for both comping versions
   over 100 seeds, release of each chord before the next, motif repetition, spread voicings, rising
   loudness, hits played by all three musicians and the silence around them, swing mapping, MIDI header,
-  triplet drops landing on the next root, live changes leaving earlier bars unchanged, kicks and
-  density following the style values.
+  triplet drops landing on the next root, redrawn curves leaving earlier bars unchanged, number, size,
+  register, kicks and passing chords following the curves, fewer than 5 % identical repeated voicings,
+  prepared changes of feel, colour changing harmony but never rhythm, rare colour chords at medium
+  colour, low interval limits, random shapes repeatable and in range.
 - In the browser (2026-12-17, Chrome-based pane): all samples load without error (piano 226, bass 181,
   drum 42 files), playback runs through count-in, half-time chorus and swing choruses with both comping
   versions; master peak about 0.3–0.4 with all instruments, no clipping. **Not yet judged by ear.**
@@ -174,11 +227,10 @@ The licences of these sample sets have not been checked (open, state 2026-12-17)
 1. **Ride cymbal sound.** Context: the suspended-cymbal substitute lacks the wash and stick definition
    of a jazz ride. Options: (a) keep for now, (b) find a free multisampled jazz kit (licence check
    needed), (c) record or license a kit. Decides: project owner.
-2. **Comping vocabulary.** Context: version 2 (`comping.ts`) uses thirteen two-bar phrases with
-   hand-set weights. Options: (a) tune phrases and weights by ear, comparing with version 1 on the
-   same seeds, (b) derive phrase frequencies from transcriptions of comping (for example from the Jazz
-   Trio Database), (c) let the pianist react to a soloist or melody. Decides: project owner, after
-   listening.
+2. **Comping vocabulary.** Context: `plan.ts` holds hand-written two-bar figures (swing, two-feel,
+   bossa nova) with hand-set weights. Options: (a) tune figures and weights by ear, using the saved
+   marks, (b) derive figure frequencies from transcriptions of comping, if a suitable source is found,
+   (c) let the pianist react to a soloist or melody. Decides: project owner, after listening.
 3. **Timing values.** Context: `autoSwing` and `PLACEMENT_MS` are estimates. Options: (a) tune by ear,
    (b) measure from recordings. Decides: project owner.
 4. **Licence of this project.** Open until the sample sources and any reused material are settled.
@@ -186,7 +238,6 @@ The licences of these sample sets have not been checked (open, state 2026-12-17)
 
 ## Next steps (not started, state 2026-12-17)
 
-- Listen, tune, and record which seeds sound good or bad.
+- Listen, tune, and record which spots sound good or odd.
 - Lead-sheet format and editor, user-defined hits in rhythmic notation, melody input with voicings
-  that keep the melody note on top, planning per form section instead of per chorus, saving a plan,
-  random-chord practice mode.
+  that keep the melody note on top, saving a plan (curves and feels).

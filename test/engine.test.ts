@@ -2,9 +2,14 @@ import { describe, expect, it } from "vitest";
 import { perform } from "../src/engine/arrange";
 import { BASS_HI, BASS_LO, DROP_HI } from "../src/engine/bass";
 import { CHORD_TONES, parseChord } from "../src/engine/chords";
+import { flatCurves, randomCurves } from "../src/engine/curves";
+import { muddyIntervals } from "../src/engine/voicings";
 import { toMidi } from "../src/engine/midi";
 import { swingBeat } from "../src/engine/timing";
-import { F_BLUES, F_BLUES_ARRANGEMENT } from "../src/songs/f-blues";
+import { defaultArrangement, randomScheme, SCHEMES } from "../src/songs";
+
+const F_BLUES = SCHEMES[0];
+const F_BLUES_ARRANGEMENT = defaultArrangement(F_BLUES);
 
 const perf = perform(F_BLUES, F_BLUES_ARRANGEMENT, 1);
 const of = (instrument: string) => perf.events.filter((e) => e.instrument === instrument);
@@ -57,9 +62,9 @@ describe("bass", () => {
   });
 });
 
-for (const style of ["cells", "phrases"] as const) {
-  describe(`piano (${style})`, () => {
-    const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, 3, { piano: style });
+for (const style of ["piano", "guitar", "guitar-four"] as const) {
+  describe(`comping (${style})`, () => {
+    const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, 3, { comp: style });
     const stabs = new Map<number, number[]>();
     for (const e of p.events.filter((x) => x.instrument === "piano" && x.tag !== "approach")) {
       stabs.set(e.beat, [...(stabs.get(e.beat) ?? []), e.midi!]);
@@ -82,8 +87,8 @@ for (const style of ["cells", "phrases"] as const) {
   });
 }
 
-describe("piano comping v2 (phrases)", () => {
-  const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, 3, { piano: "phrases" });
+describe("piano comping", () => {
+  const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, 3);
   const piano = p.events.filter((e) => e.instrument === "piano");
 
   it("releases each chord before the next one starts", () => {
@@ -110,7 +115,7 @@ describe("piano comping v2 (phrases)", () => {
   it("uses two-handed spread voicings for some chords", () => {
     const sizes = new Map<number, number>();
     for (const e of piano) sizes.set(e.beat, (sizes.get(e.beat) ?? 0) + 1);
-    expect([...sizes.values()].some((n) => n === 5)).toBe(true);
+    expect([...sizes.values()].some((n) => n >= 5)).toBe(true);
   });
 
   it("is played louder in the last chorus than in the first", () => {
@@ -158,10 +163,10 @@ describe("MIDI export", () => {
 });
 
 describe("many seeds", () => {
-  it("keep 3rd and 7th in every voicing and every note in range (100 seeds, both comping versions)", () => {
+  it("keep 3rd and 7th in every voicing and every note in range (100 seeds, piano and guitar)", () => {
     for (let seed = 0; seed < 100; seed++) {
-      for (const piano of ["cells", "phrases"] as const) {
-        const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, seed, { piano });
+      for (const comp of ["piano", "guitar"] as const) {
+        const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, seed, { comp });
         const stabs = new Map<number, number[]>();
         for (const e of p.events.filter((x) => x.instrument === "piano" && x.tag !== "approach")) {
           stabs.set(e.beat, [...(stabs.get(e.beat) ?? []), e.midi!]);
@@ -171,7 +176,7 @@ describe("many seeds", () => {
           const chord = p.timeline.chordAt(sb % 1 === 0.5 ? sb + 0.5 : sb);
           const pcs = new Set(notes.map((n) => (n - chord.root + 120) % 12));
           const [, third, , seventh] = CHORD_TONES[chord.quality];
-          expect(pcs.has(third) && pcs.has(seventh), `seed ${seed}, ${piano}, ${chord.symbol} at ${sb}`).toBe(true);
+          expect(pcs.has(third) && pcs.has(seventh), `seed ${seed}, ${comp}, ${chord.symbol} at ${sb}`).toBe(true);
           for (const n of notes) expect(n >= 46 && n <= 84, `seed ${seed}, note ${n}`).toBe(true);
         }
         for (const e of p.events.filter((x) => x.instrument === "bass")) {
@@ -203,28 +208,69 @@ describe("triplet drops", () => {
   });
 });
 
-describe("expression", () => {
-  const calm = { activity: 0.1, intensity: 0.2, kicks: 0, ornaments: 0, sustain: 1 };
-  const wild = { activity: 1, intensity: 1, kicks: 1, ornaments: 1, sustain: 0 };
-  const withOverride = (expression: typeof calm, fromBar: number) =>
-    perform(F_BLUES, { ...F_BLUES_ARRANGEMENT, overrides: [{ fromBar, expression }] }, 5);
+describe("curves", () => {
+  const calm = { register: 0, density: 0, color: 0, intensity: 0.2, kicks: 0, ornaments: 0, sustain: 1 };
+  const wild = { register: 1, density: 1, color: 1, intensity: 1, kicks: 1, ornaments: 1, sustain: 0 };
+  const flat = (values: typeof calm, seed = 5) =>
+    perform(F_BLUES, { ...F_BLUES_ARRANGEMENT, curves: flatCurves(values, 36) }, seed);
+  const chords = (p: ReturnType<typeof perform>) => {
+    const at = new Map<number, number[]>();
+    for (const e of p.events.filter((x) => x.instrument === "piano" && !x.tag)) at.set(e.beat, [...(at.get(e.beat) ?? []), e.midi!].sort((a, b) => a - b));
+    return [...at].sort((a, b) => a[0] - b[0]).map(([, notes]) => notes);
+  };
+  const average = (list: number[]) => list.reduce((s, x) => s + x, 0) / list.length;
 
-  it("changes live from the given bar on and leaves earlier bars as they were", () => {
-    const before = (events: ReturnType<typeof perform>) =>
-      events.events.filter((e) => e.beat - events.songStart < 16 * 4 - 8 && e.instrument !== "piano");
-    expect(before(withOverride(wild, 16))).toEqual(before(perform(F_BLUES, F_BLUES_ARRANGEMENT, 5)));
+  it("leaves earlier bars as they were when a later part is redrawn", () => {
+    const curves = structuredClone(F_BLUES_ARRANGEMENT.curves);
+    for (const key of Object.keys(curves) as (keyof typeof curves)[]) curves[key].fill(1, 24);
+    const early = (p: ReturnType<typeof perform>) => p.events.filter((e) => e.beat - p.songStart < 16 * 4 && e.instrument !== "piano");
+    expect(early(perform(F_BLUES, { ...F_BLUES_ARRANGEMENT, curves }, 5))).toEqual(early(perform(F_BLUES, F_BLUES_ARRANGEMENT, 5)));
   });
 
-  it("adds drum kicks and piano chords when turned up", () => {
-    const count = (p: ReturnType<typeof perform>, test: (e: ReturnType<typeof perform>["events"][number]) => boolean) =>
-      p.events.filter(test).length;
-    const quiet = withOverride(calm, 0);
-    const busy = withOverride(wild, 0);
-    const kicks = (e: { tag?: string }) => e.tag === "kick" || e.tag === "bomb";
-    expect(count(quiet, kicks)).toBe(0);
-    expect(count(busy, kicks)).toBeGreaterThan(20);
-    expect(count(busy, (e) => e.instrument === "piano")).toBeGreaterThan(count(quiet, (e) => e.instrument === "piano"));
-    expect(count(quiet, (e) => e.tag === "drop")).toBe(0);
+  it("goes from few, lean, low chords to many, rich, high ones", () => {
+    const [quiet, busy] = [chords(flat(calm)), chords(flat(wild))];
+    expect(busy.length).toBeGreaterThan(quiet.length * 2);
+    expect(average(busy.map((c) => c.length))).toBeGreaterThan(average(quiet.map((c) => c.length)) + 1.5);
+    expect(average(busy.map((c) => c[c.length - 1]))).toBeGreaterThan(average(quiet.map((c) => c[c.length - 1])) + 12);
+  });
+
+  it("adds drum kicks and passing chords only when turned up", () => {
+    const count = (p: ReturnType<typeof perform>, ...tags: string[]) => p.events.filter((e) => tags.includes(e.tag ?? "")).length;
+    expect(count(flat(calm), "kick", "bomb", "approach", "drop")).toBe(0);
+    expect(count(flat(wild), "kick", "bomb")).toBeGreaterThan(20);
+    expect(count(flat(wild), "approach")).toBeGreaterThan(5);
+  });
+
+  it("rarely strikes the identical voicing twice in a row", () => {
+    let repeats = 0;
+    let all = 0;
+    for (let seed = 0; seed < 50; seed++) {
+      const list = chords(perform(F_BLUES, F_BLUES_ARRANGEMENT, seed));
+      all += list.length;
+      repeats += list.filter((c, i) => i > 0 && c.join() === list[i - 1].join()).length;
+    }
+    expect(repeats / all).toBeLessThan(0.05);
+  });
+});
+
+describe("changes of feel", () => {
+  it("are prepared: the bass walks two bars early and the drummer plays a fill", () => {
+    const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, 1);
+    expect(p.timeline.bars.slice(8, 12).map((b) => b.plan.bass)).toEqual(["halftime", "halftime", "swing", "swing"]);
+    expect(p.events.some((e) => e.tag === "fill" && e.bar === 11)).toBe(p.timeline.hits.every((h) => Math.floor(h.beat / 4) !== 11));
+  });
+
+  it("straighten and swing the eighths step by step", () => {
+    const arrangement = { ...F_BLUES_ARRANGEMENT, choruses: [{ bass: "swing", drums: "swing" }, { bass: "bossa", drums: "bossa" }, { bass: "swing", drums: "swing" }] as const };
+    const p = perform(F_BLUES, { ...arrangement, choruses: [...arrangement.choruses] }, 1);
+    const straight = [9, 10, 11, 12, 22, 23, 24].map((i) => p.timeline.bars[i].straight);
+    expect(straight[0]).toBe(0);
+    expect(straight[1]).toBeCloseTo(1 / 3);
+    expect(straight[2]).toBeCloseTo(2 / 3);
+    expect(straight[3]).toBe(1);
+    expect(straight[4]).toBeCloseTo(2 / 3);
+    expect(straight[5]).toBeCloseTo(1 / 3);
+    expect(straight[6]).toBe(0);
   });
 });
 
@@ -233,13 +279,13 @@ describe("harmony and phrases", () => {
 
   it("never lets a piano chord sound into a different harmony", () => {
     for (let seed = 0; seed < 100; seed++) {
-      for (const piano of ["cells", "phrases"] as const) {
-        const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, seed, { piano });
+      for (const comp of ["piano", "guitar"] as const) {
+        const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, seed, { comp });
         for (const e of p.events.filter((x) => x.instrument === "piano" && x.tag !== "hit" && x.tag !== "ending")) {
           const beat = e.beat - p.songStart;
           const chordBeat = beat % 1 === 0.5 ? beat + 0.5 : beat;
           for (let t = chordBeat; t < beat + e.duration; t += 0.25) {
-            expect(symbolAt(p, t), `seed ${seed}, ${piano}, beat ${beat}`).toBe(symbolAt(p, chordBeat));
+            expect(symbolAt(p, t), `seed ${seed}, ${comp}, beat ${beat}`).toBe(symbolAt(p, chordBeat));
           }
         }
       }
@@ -270,5 +316,103 @@ describe("harmony and phrases", () => {
     const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, 1);
     expect(p.phrases.map((x) => x.role).slice(0, 3)).toEqual(["statement", "repeat", "build"]);
     expect(p.phrases).toHaveLength(9);
+  });
+});
+
+describe("piano spacing", () => {
+  it("never strikes two chords less than one beat apart", () => {
+    for (let seed = 0; seed < 200; seed++) {
+      const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, seed);
+      const beats = [...new Set(p.events.filter((e) => e.instrument === "piano").map((e) => e.beat))].sort((a, b) => a - b);
+      for (let i = 1; i < beats.length; i++) expect(beats[i] - beats[i - 1], `seed ${seed}, beat ${beats[i]}`).toBeGreaterThanOrEqual(1);
+    }
+  });
+});
+
+describe("chord schemes", () => {
+  const all = [...SCHEMES, randomScheme(1), randomScheme(2)];
+
+  it("all play with every chord instrument, with forms of a multiple of four bars", () => {
+    for (const scheme of all) {
+      expect(scheme.form.length % 4, scheme.id).toBe(0);
+      for (const comp of ["piano", "epiano", "guitar", "guitar-four"] as const) {
+        const p = perform(scheme, defaultArrangement(scheme), 4, { comp });
+        for (const instrument of ["piano", "bass", "drums"]) {
+          expect(p.events.filter((e) => e.instrument === instrument).length, `${scheme.id} ${comp} ${instrument}`).toBeGreaterThan(50);
+        }
+        for (const e of p.events.filter((x) => x.instrument === "bass")) {
+          expect(e.midi! >= BASS_LO && e.midi! <= DROP_HI, `${scheme.id} bass ${e.midi}`).toBe(true);
+        }
+        for (const e of p.events.filter((x) => x.instrument === "piano")) {
+          expect(e.midi! >= 46 && e.midi! <= 84, `${scheme.id} ${comp} chord note ${e.midi}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("plays a bossa nova in even eighths with a rim figure and no ride", () => {
+    const bossa = SCHEMES.find((s) => s.id === "bossa")!;
+    const p = perform(bossa, defaultArrangement(bossa), 2);
+    const music = p.events.filter((e) => e.beat >= p.songStart && p.timeline.barAt(e.beat - p.songStart).plan.bass === "bossa");
+    expect(music.every((e) => e.straight)).toBe(true);
+    expect(music.filter((e) => e.piece === "ride")).toEqual([]);
+    expect(music.filter((e) => e.piece === "crossStick").length).toBeGreaterThan(40);
+  });
+
+});
+
+describe("colour and literature rules", () => {
+  const withColor = (color: number, seed: number) => {
+    const curves = structuredClone(F_BLUES_ARRANGEMENT.curves);
+    curves.color.fill(color);
+    return perform(F_BLUES, { ...F_BLUES_ARRANGEMENT, curves }, seed);
+  };
+  const onsets = (p: ReturnType<typeof perform>) => [...new Set(p.events.filter((e) => e.instrument === "piano").map((e) => e.beat))];
+
+  it("changes the harmony of strokes, never the rhythm", () => {
+    for (let seed = 0; seed < 20; seed++) expect(onsets(withColor(1, seed)), `seed ${seed}`).toEqual(onsets(withColor(0, seed)));
+  });
+
+  it("keeps approach and passing chords rare at medium colour (at most one each per phrase)", () => {
+    let colour = 0;
+    let phrases = 0;
+    for (let seed = 0; seed < 50; seed++) {
+      const p = withColor(0.6, seed);
+      phrases += p.phrases.length;
+      colour += new Set(p.events.filter((e) => e.tag === "approach").map((e) => e.beat)).size;
+    }
+    expect(colour / phrases).toBeLessThan(0.2);
+  });
+
+  it("respects the low interval limits in almost every voicing", () => {
+    let muddy = 0;
+    let all = 0;
+    for (let seed = 0; seed < 50; seed++) {
+      const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, seed);
+      const at = new Map<number, number[]>();
+      for (const e of p.events.filter((x) => x.instrument === "piano")) at.set(e.beat, [...(at.get(e.beat) ?? []), e.midi!]);
+      for (const notes of at.values()) {
+        all++;
+        if (muddyIntervals(notes.sort((a, b) => a - b)) > 0) muddy++;
+      }
+    }
+    expect(muddy / all).toBeLessThan(0.02);
+  });
+});
+
+describe("random shapes", () => {
+  it("are repeatable, differ between seeds, stay in range and change at phrase level", () => {
+    expect(randomCurves(3, 3, 12)).toEqual(randomCurves(3, 3, 12));
+    expect(randomCurves(3, 3, 12)).not.toEqual(randomCurves(4, 3, 12));
+    for (let seed = 0; seed < 50; seed++) {
+      const c = randomCurves(seed, 3, 12);
+      for (const values of Object.values(c)) {
+        expect(values).toHaveLength(36);
+        for (const v of values) expect(v >= 0 && v <= 1).toBe(true);
+      }
+      // Loud and busy move together more often than not.
+      const up = c.intensity.filter((v, i) => i > 0 && Math.sign(v - c.intensity[i - 1]) === Math.sign(c.density[i] - c.density[i - 1])).length;
+      expect(up).toBeGreaterThan(10);
+    }
   });
 });
