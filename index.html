@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jazz band – listening prototype</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Blues in F <span class="sub">listening prototype</span></h1>
+      <p class="plan">Hit on the “and” of 4 in bar 12</p>
+
+      <div class="transport">
+        <button id="play" disabled>Play</button>
+        <button id="stop" disabled>Stop</button>
+        <button id="midi">Export MIDI</button>
+        <span id="status">Click “Load sounds” to start.</span>
+        <button id="load">Load sounds</button>
+      </div>
+
+      <div class="controls">
+        <label>Tempo <input id="tempo" type="number" min="60" max="320" value="140" /> bpm</label>
+        <label>Seed <input id="seed" type="number" value="1" /> <button id="newSeed">New</button></label>
+        <label>Piano comping <select id="pianoStyle">
+          <option value="phrases">v2 phrases</option>
+          <option value="cells">v1 cells</option>
+        </select></label>
+        <label>Swing <input id="swing" type="range" min="50" max="75" value="66" /> <output id="swingOut"></output>
+          <input id="swingAuto" type="checkbox" checked /> auto</label>
+      </div>
+
+      <div class="controls">
+        <label>Piano <input class="vol" data-inst="piano" type="range" min="0" max="127" value="100" /></label>
+        <label>Bass <input class="vol" data-inst="bass" type="range" min="0" max="127" value="58" /></label>
+        <label>Drums <input class="vol" data-inst="drums" type="range" min="0" max="127" value="118" /></label>
+      </div>
+
+      <section class="shape">
+        <h2>Form and playing style</h2>
+        <div class="choruses">
+          <div id="choruses" class="strip"></div>
+          <button id="addChorus" title="Add a chorus">+</button>
+          <button id="removeChorus" title="Remove the selected chorus">−</button>
+        </div>
+        <div class="controls">
+          <label>Bass <select id="bassFeel"><option value="swing">swing</option><option value="halftime">half-time</option></select></label>
+          <label>Drums <select id="drumFeel"><option value="swing">swing</option><option value="halftime">half-time</option></select></label>
+          <label><input id="autoArc" type="checkbox" checked /> build up within each chorus</label>
+        </div>
+        <div class="expression">
+          <div>
+            <div id="pad" class="pad" role="application" aria-label="Activity (horizontal) and intensity (vertical)"><div id="dot" class="dot"></div></div>
+            <div class="axis"><span>↑ stronger</span><span>busier →</span></div>
+          </div>
+          <div class="sliders">
+            <label>Drum kicks <input id="kicks" type="range" min="0" max="100" /></label>
+            <label>Bass fills <input id="ornaments" type="range" min="0" max="100" /></label>
+            <label>Piano sustain <input id="sustain" type="range" min="0" max="100" /></label>
+            <p id="target" class="target"></p>
+            <button id="toPlan" hidden>Back to the plan</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="grid" class="grid"></div>
+      <p id="position" class="position"></p>
+      <div class="controls">
+        <button id="good" disabled>Good (G)</button>
+        <button id="odd" disabled>Odd (O)</button>
+        <span id="ratingCount"></span>
+        <button id="exportRatings">Export ratings</button>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

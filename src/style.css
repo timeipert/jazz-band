@@ -1,0 +1,32 @@
+/* Black and white; colour only where it carries meaning (there is none so far). */
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.4 system-ui, sans-serif; color: #000; background: #fff; }
+main { max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
+.sub { font-weight: normal; font-size: 0.9rem; }
+.plan { margin: 0 0 1.25rem; }
+button { font: inherit; border: 1px solid #000; background: #fff; padding: 0.3rem 0.8rem; cursor: pointer; }
+button:disabled { opacity: 0.35; cursor: default; }
+button:not(:disabled):hover { background: #000; color: #fff; }
+input[type="number"] { width: 4.5rem; font: inherit; }
+.transport, .controls { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; margin-bottom: 1rem; }
+#status { flex: 1; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid #000; border-left: 1px solid #000; margin-top: 1.5rem; }
+.cell { border-right: 1px solid #000; border-bottom: 1px solid #000; padding: 0.6rem 0.5rem; min-height: 3rem; font-weight: 600; }
+.cell .n { display: block; font-size: 0.7rem; font-weight: normal; }
+.cell.hit .n::after { content: " · hit"; }
+.cell.now { background: #000; color: #fff; }
+.position { min-height: 1.4em; }
+h2 { font-size: 1rem; margin: 1.5rem 0 0.75rem; border-top: 1px solid #000; padding-top: 0.75rem; }
+select { font: inherit; }
+.choruses { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; flex-wrap: wrap; }
+.strip { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.strip button.selected { background: #000; color: #fff; }
+.strip button.playing { text-decoration: underline; text-underline-offset: 3px; }
+.expression { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
+.pad { position: relative; width: 220px; height: 220px; border: 1px solid #000; touch-action: none; cursor: crosshair; }
+.dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #000; pointer-events: none; }
+.axis { display: flex; justify-content: space-between; font-size: 0.75rem; width: 220px; }
+.sliders { display: flex; flex-direction: column; gap: 0.6rem; min-width: 240px; }
+.sliders label { display: flex; justify-content: space-between; gap: 0.75rem; }
+.target { margin: 0.5rem 0 0; font-size: 0.85rem; max-width: 280px; }

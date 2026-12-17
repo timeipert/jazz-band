@@ -1,0 +1,21 @@
+{
+  "name": "jazz-band",
+  "version": "1.0.0",
+  "description": "Listening prototype of a browser jazz rhythm section (piano, bass, drums)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "vitest run",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "smplr": "^1.3.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}
