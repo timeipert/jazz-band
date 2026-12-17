@@ -12,6 +12,9 @@ have not been judged by ear.
 features (lead-sheet editor, user-defined hits, melody-aware voicings, feel changes, random chord
 practice), or replacing parts of the engine.
 
+Published page: <https://timeipert.github.io/jazz-band/>. Licence of the code: MIT (file `LICENSE`).
+A push to `master` runs the tests, builds the page and deploys it (`.github/workflows/pages.yml`).
+
 ## Quick start
 
 ```bash
@@ -203,10 +206,14 @@ repository.
 |---|---|---|
 | Piano | Splendid Grand Piano (Steinway, 4 velocity layers) | good quality |
 | Bass | Smolken double bass, pizzicato | usable; no slides or dead notes |
-| Electric piano, guitar | MusyngKite General-MIDI soundfonts (about 2 MB each, loaded when selected) | simple quality |
+| Electric piano, guitar | MusyngKite General-MIDI soundfonts (about 2 MB each, loaded when selected) | simple quality; CC BY-SA 3.0 |
 | Drums | Versilian Community Sample Library (VCSL): suspended cymbal, hi-hat, snare "Modern 1", bass drum 1 | orchestral percussion; **the ride is a stick hit on a suspended cymbal**, the weakest part of the sound |
 
-The licences of these sample sets have not been checked (open, state 2026-12-17).
+Licences as stated by the sources (checked 2026-12-17): Splendid Grand Piano "public domain samples by
+AKAI" (<https://github.com/smpldsnds/sfzinstruments-splendid-grand-piano>); double bass CC0
+(<https://github.com/sfzinstruments/dsmolken.double-bass>); VCSL CC0 (<https://github.com/sgossner/VCSL>);
+MusyngKite CC BY-SA 3.0 (<https://github.com/gleitz/midi-js-soundfonts>), which requires the credit
+shown at the bottom of the page.
 
 ## How it is checked
 
@@ -233,8 +240,6 @@ The licences of these sample sets have not been checked (open, state 2026-12-17)
    (c) let the pianist react to a soloist or melody. Decides: project owner, after listening.
 3. **Timing values.** Context: `autoSwing` and `PLACEMENT_MS` are estimates. Options: (a) tune by ear,
    (b) measure from recordings. Decides: project owner.
-4. **Licence of this project.** Open until the sample sources and any reused material are settled.
-   Decides: project owner.
 
 ## Next steps (not started, state 2026-12-17)
 
