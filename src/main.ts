@@ -21,9 +21,11 @@ import { DEFAULT_WEIGHTS, RULES } from "./engine/rules";
 import type { RuleWeights } from "./engine/rules";
 import { createLanes } from "./ui/lanes";
 import { createLevels } from "./ui/levels";
+import { strokeStrip } from "./ui/strip";
+import { createForm } from "./ui/form";
 import { createSheet } from "./ui/sheet";
 import { createRoll } from "./ui/roll";
-import { createRhythmbook, figurePicture } from "./ui/rhythmbook";
+import { createRhythmbook } from "./ui/rhythmbook";
 import { barSymbols, prettyChord } from "./ui/symbols";
 import { readRhythm } from "./engine/figures";
 import type { Stab } from "./engine/figures";
@@ -31,7 +33,7 @@ import type { Part } from "./engine/score";
 import { barKey, emptyEdits, TICKS, toEntries } from "./engine/score";
 import type { BarEntry, Edits, Melody } from "./engine/score";
 import { meterOf } from "./engine/meter";
-import { READINGS, transposeEdits, transposeMelody, transposeSymbol } from "./engine/transpose";
+import { keySignature, READINGS, transposeEdits, transposeMelody, transposeSymbol } from "./engine/transpose";
 import { readScoreFile } from "./songs/musicxml";
 import { checkSetlists } from "./songs/library";
 import type { Setlists } from "./songs/library";
@@ -209,44 +211,69 @@ function renderChoruses() {
       return button;
     }),
   );
-  $<HTMLSelectElement>("bassFeel").value = choruses[selected].bass;
-  $<HTMLSelectElement>("drumFeel").value = choruses[selected].drums;
-  $<HTMLButtonElement>("removeChorus").disabled = choruses.length === 1 || !!player?.playing;
-  $<HTMLButtonElement>("addChorus").disabled = choruses.length >= 12 || !!player?.playing;
   levels.sync();
+  form.render();
 }
 
-for (const [id, part] of [["bassFeel", "bass"], ["drumFeel", "drums"]] as const) {
-  $<HTMLSelectElement>(id).addEventListener("change", (event) => {
-    choruses[selected][part] = (event.target as HTMLSelectElement).value as Feel;
+/** Copies or removes a chorus, with its curves, hits, melody and corrections. */
+function changeChorus(index: number, action: "copy" | "remove") {
+  spliceChorus(curves, index, scheme.form.length, action);
+  if (action === "copy") choruses.splice(index + 1, 0, structuredClone(choruses[index]));
+  else choruses.splice(index, 1);
+  hits = spliceHits(hits, index, action);
+  spliceWritten(index, action);
+  selected = Math.min(action === "copy" ? index + 1 : index, choruses.length - 1);
+}
+
+function formChanged() {
+  refresh();
+  renderChoruses();
+  lanes.draw();
+  renderHitScope();
+  renderGrid();
+}
+
+const setMelodyChoruses = (list: number[]) => {
+  melody.choruses = list;
+  unsaved ||= Object.keys(melody.bars).length > 0;
+};
+
+const form = createForm($<HTMLDivElement>("form"), {
+  choruses: () => choruses,
+  isTheme: (c) => melody.choruses.includes(c),
+  bars: () => scheme.form.length,
+  ending: () => prettyChord(scheme.ending),
+  hasMelody: () => Object.keys(melody.bars).length > 0,
+  locked: () => !!player?.playing,
+  setTheme(c, theme) {
+    const others = melody.choruses.filter((x) => x !== c);
+    setMelodyChoruses(theme ? [...others, c].sort((a, b) => a - b) : others);
+    refreshBand();
+    form.render();
+  },
+  setFeel(index, part, feel) {
+    choruses[index][part] = feel;
     refresh();
     renderChoruses();
-  });
-}
-$("addChorus").addEventListener("click", () => {
-  spliceChorus(curves, selected, scheme.form.length, "copy");
-  choruses.splice(selected + 1, 0, structuredClone(choruses[selected]));
-  hits = spliceHits(hits, selected, "copy");
-  spliceWritten(selected, "copy");
-  selected++;
-  refresh();
-  renderChoruses();
-  lanes.draw();
-  renderHitScope();
-  renderGrid();
+  },
+  repeat(index) {
+    changeChorus(index, "copy");
+    formChanged();
+  },
+  remove(index) {
+    changeChorus(index, "remove");
+    formChanged();
+  },
+  standard(solos) {
+    const total = solos + 2;
+    while (choruses.length < total) changeChorus(choruses.length - 1, "copy");
+    while (choruses.length > total) changeChorus(choruses.length - 1, "remove");
+    setMelodyChoruses([1, total]);
+    selected = 0;
+    formChanged();
+  },
 });
-$("removeChorus").addEventListener("click", () => {
-  spliceChorus(curves, selected, scheme.form.length, "remove");
-  choruses.splice(selected, 1);
-  hits = spliceHits(hits, selected, "remove");
-  spliceWritten(selected, "remove");
-  selected = Math.min(selected, choruses.length - 1);
-  refresh();
-  renderChoruses();
-  lanes.draw();
-  renderHitScope();
-  renderGrid();
-});
+
 function applyPreset() {
   curves = presetCurves(preset(), choruses.length, scheme.form.length, shape);
   refresh();
@@ -371,6 +398,8 @@ let transposed = 0;
 const formMeter = (formBar: number) => meterOf(scheme.meters?.[Math.min(scheme.form.length, Math.max(1, formBar)) - 1]);
 
 const sheet = createSheet($<HTMLDivElement>("score"), $<HTMLDivElement>("noteTools"), {
+  signature: () => keySignature(piece?.key, transposed + reading()),
+  heading: () => ({ title: scheme.title, composer: piece?.composer, style: piece?.style }),
   form: () => scheme.form,
   ending: () => scheme.ending,
   choruses: () => choruses.length,
@@ -475,7 +504,7 @@ function renderScoreChoruses() {
         const button = document.createElement("button");
         button.textContent = String(i + 1);
         button.setAttribute("aria-pressed", String(pressed(i + 1)));
-        button.setAttribute("aria-label", `${id === "melodyChorus" ? "Melody in chorus" : "Show chorus"} ${i + 1}`);
+        button.setAttribute("aria-label", `Show chorus ${i + 1}`);
         button.addEventListener("click", () => {
           act(i + 1);
           renderScoreChoruses();
@@ -485,11 +514,6 @@ function renderScoreChoruses() {
       }),
     );
   make("scoreChorus", (c) => c === Math.min(sheet.chorus(), choruses.length), (c) => sheet.showChorus(c));
-  make("melodyChorus", (c) => melody.choruses.includes(c), (c) => {
-    melody.choruses = melody.choruses.includes(c) ? melody.choruses.filter((x) => x !== c) : [...melody.choruses, c].sort((a, b) => a - b);
-    unsaved ||= Object.keys(melody.bars).length > 0;
-    refreshBand();
-  });
 }
 
 for (const box of document.querySelectorAll<HTMLInputElement>("[data-part]")) {
@@ -588,7 +612,8 @@ function renderGrid() {
     ...scheme.form.map((symbols, i) => {
       const bar = i + 1;
       const cell = document.createElement("div");
-      cell.className = "cell";
+      // A thicker line opens each part of eight bars.
+      cell.className = i >= 8 && scheme.form.length % 8 === 0 && i % 8 < 4 ? "cell part" : "cell";
       cell.dataset.bar = String(bar);
       const number = document.createElement("span");
       number.className = "n";
@@ -731,6 +756,11 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   hits = nextPiece ? [...nextPiece.hits] : arrangement.hits;
   selected = 0;
   hitChorus = 0;
+  try {
+    localStorage.setItem("jazz-band-last", next.id);
+  } catch {
+    // Remembering is optional.
+  }
   transposed = 0;
   melody = structuredClone(nextPiece?.melody ?? { bars: {}, choruses: [1, choruses.length] });
   edits = structuredClone(nextPiece?.edits ?? emptyEdits());
@@ -1005,6 +1035,7 @@ function ended() {
   sheet.setSounding(-1);
   roll.setSounding(-1);
   rhythmbook.setPlaying("");
+  form.mark(-1);
   document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
   position.textContent = "";
   perf = current();
@@ -1052,6 +1083,7 @@ $("play").addEventListener("click", () => {
     if (bar.index === barNow) return;
     barNow = bar.index;
     strip.querySelectorAll("button").forEach((b, i) => b.classList.toggle("playing", i === bar.chorus));
+    form.mark(bar.chorus);
     if (bar.isEnding) {
       markBar(0);
       position.textContent = "Ending";
@@ -1126,6 +1158,7 @@ const rhythmbook = createRhythmbook($<HTMLDivElement>("rhythmBook"), rhythm, () 
 });
 
 let shownRhythm = "";
+let nowStrip: ReturnType<typeof strokeStrip> | undefined;
 /** The sounding chord, the next one, and what the chord instrument plays in these two bars. */
 function showNow(songBeat: number) {
   const beat = Math.max(0, Math.min(songBeat, perf.timeline.length - 1));
@@ -1153,10 +1186,66 @@ function showNow(songBeat: number) {
   const key = `${from}|${JSON.stringify(stabs)}`;
   if (key !== shownRhythm) {
     shownRhythm = key;
-    $("nowRhythm").replaceChildren(figurePicture(stabs, perBar));
+    nowStrip = strokeStrip(stabs, perBar);
+    $("nowRhythm").replaceChildren(nowStrip.root);
   }
-  [...$("nowRhythm").firstElementChild!.children].forEach((cell, i) => cell.classList.toggle("cursor-cell", i === at));
+  nowStrip?.at(at);
 }
+
+// --- stage view -------------------------------------------------------------
+
+// Only the chart and the transport, for reading from a distance.
+function setStage(on: boolean) {
+  if (on) document.querySelector<HTMLButtonElement>('#tabs button[data-view="play"]')!.click();
+  document.body.classList.toggle("stage", on);
+  $("stage").setAttribute("aria-pressed", String(on));
+  $("stage").textContent = on ? "Leave stage view (Esc)" : "Stage view (F)";
+  // Full screen where the browser offers it; the view works without.
+  if (on) void document.documentElement.requestFullscreen?.().catch(() => {});
+  else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+}
+$("stage").addEventListener("click", () => setStage(!document.body.classList.contains("stage")));
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement) setStage(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const typing = event.target instanceof HTMLElement && event.target.matches("input, textarea, select");
+  const staged = document.body.classList.contains("stage");
+  if (event.key === "Escape" && staged) setStage(false);
+  else if (event.key.toLowerCase() === "f" && !typing) setStage(!staged);
+});
+
+const STRIP_KEY = "jazz-band-strip";
+const rhythmBox = $<HTMLInputElement>("showRhythm");
+try {
+  rhythmBox.checked = localStorage.getItem(STRIP_KEY) !== "off";
+} catch {
+  // Shown.
+}
+const showStrip = () => document.body.classList.toggle("no-strip", !rhythmBox.checked);
+showStrip();
+rhythmBox.addEventListener("change", () => {
+  showStrip();
+  try {
+    localStorage.setItem(STRIP_KEY, rhythmBox.checked ? "on" : "off");
+  } catch {
+    // Remembering is optional.
+  }
+});
+
+// --- small controls ----------------------------------------------------------
+
+const toolsBox = $<HTMLInputElement>("showTools");
+toolsBox.addEventListener("change", () => $("sheetMode").classList.toggle("no-tools", !toolsBox.checked));
+
+// + and − change the tempo by four beats per minute, also while playing.
+document.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey || (event.key !== "+" && event.key !== "-")) return;
+  if (event.target instanceof HTMLElement && event.target.matches("input, textarea, select")) return;
+  tempoInput.value = String(timing().tempo + (event.key === "+" ? 4 : -4));
+  tempoInput.dispatchEvent(new Event("change"));
+});
 
 // --- phone ------------------------------------------------------------------
 
@@ -1186,6 +1275,7 @@ const tabs = createTabs($("tabs"), (view) => {
   // Canvases and meters can only be drawn while their view is visible.
   if (view === "library") repertoire.render();
   if (view === "style") lanes.draw();
+  if (view === "form") form.render();
   if (view === "score") {
     renderScoreChoruses();
     drawScore();
@@ -1204,4 +1294,19 @@ lanes.draw();
 listPieces(scheme.id);
 rulesChanged();
 tabs.restore();
+const LAST_KEY = "jazz-band-last";
+/** Opens what was on the stand when the page was left. */
+function openLast() {
+  try {
+    const last = localStorage.getItem(LAST_KEY);
+    if (!last || location.hash) return;
+    const own = savedPieces().find((p) => `my:${p.title}` === last);
+    if (own) return openOwn(own);
+    const builtIn = SCHEMES.find((s) => s.id === last);
+    if (builtIn) openPiece(builtIn);
+  } catch {
+    // The default piece.
+  }
+}
+openLast();
 openFromAddress();

@@ -37,13 +37,20 @@ playing). Number keys switch the views, the space bar starts and stops.
 | View | Content |
 |---|---|
 | 1 Play | lead sheet with hits, listening marks |
-| 2 Library | repertoire: search, tags, setlists, iReal import, backup |
-| 3 Song | own pieces (editor, save, link), MIDI export, sample credits |
-| 4 Score | melody, chords and bass as notes, with editing and MusicXML import |
-| 5 Rhythm | the pianist's two-bar figures: switch, weigh, hear alone, draw own ones; chord length |
-| 6 Style | choruses and their feel, swing and seed, one slider per style value, style curves |
-| 7 Mixer | melody, chords, bass, drums and the five drum parts (ride, hi-hat, snare, bass drum, crash), master |
-| 8 Voicings | voicing rules and chord lens |
+| 2 Form | the whole piece: choruses as theme or solo with their feel; repeat, remove, theme – solos – theme |
+| 3 Library | repertoire: search, tags, setlists, iReal import, backup |
+| 4 Song | own pieces (editor, save, link), MIDI export, sample credits |
+| 5 Score | melody, chords and bass as notes, with editing and MusicXML import |
+| 6 Rhythm | the pianist's two-bar figures: switch, weigh, hear alone, draw own ones; chord length |
+| 7 Style | swing and seed, one slider per style value, style curves |
+| 8 Mixer | melody, chords, bass, drums and the five drum parts (ride, hi-hat, snare, bass drum, crash), master |
+| 9 Voicings | voicing rules and chord lens |
+
+**Stage view** (button in Play, or key F) shows only the chart and the transport, in large type and
+full screen where the browser allows it; Escape leaves it.
+
+The lead sheet carries the key signature of the piece and its title, style and composer. The page
+opens the piece that was last on the stand; the keys + and − change the tempo.
 
 **Mixer:** each channel has a fader (up to +7 dB above the built-in level), level meter, mute, solo,
 pan and reverb send. The drum parts feed the channel **Drums**. A double click returns a control to its
@@ -101,7 +108,7 @@ and no triplets, no ties across bar lines, no repeat signs or endings.
 - **Transpose** (Play view) moves chords, melody and corrected bars by half steps; **Read in** shows
   chords and the lead sheet for B♭ or E♭ instruments while the band sounds as before. The note editor
   stays at sounding pitch.
-- **Phones:** on a narrow screen the page shows Play, Library and Song, with four bars in a row;
+- **Phones:** on a narrow screen the page shows Play, Form, Library and Song, with four bars in a row;
   **More** brings back every view. The screen stays on while the band plays. **Share backup** (Library)
   hands the repertoire to another device where the browser can share files.
 

@@ -25,38 +25,45 @@
       </div>
       <nav id="tabs" role="tablist" aria-label="Views">
         <button role="tab" data-view="play">Play <kbd>1</kbd></button>
-        <button role="tab" data-view="library">Library <kbd>2</kbd></button>
-        <button role="tab" data-view="song">Song <kbd>3</kbd></button>
-        <button role="tab" data-view="score" class="desk">Score <kbd>4</kbd></button>
-        <button role="tab" data-view="rhythm" class="desk">Rhythm <kbd>5</kbd></button>
-        <button role="tab" data-view="style" class="desk">Style <kbd>6</kbd></button>
-        <button role="tab" data-view="mixer" class="desk">Mixer <kbd>7</kbd></button>
-        <button role="tab" data-view="voicings" class="desk">Voicings <kbd>8</kbd></button>
+        <button role="tab" data-view="form">Form <kbd>2</kbd></button>
+        <button role="tab" data-view="library">Library <kbd>3</kbd></button>
+        <button role="tab" data-view="song">Song <kbd>4</kbd></button>
+        <button role="tab" data-view="score" class="desk">Score <kbd>5</kbd></button>
+        <button role="tab" data-view="rhythm" class="desk">Rhythm <kbd>6</kbd></button>
+        <button role="tab" data-view="style" class="desk">Style <kbd>7</kbd></button>
+        <button role="tab" data-view="mixer" class="desk">Mixer <kbd>8</kbd></button>
+        <button role="tab" data-view="voicings" class="desk">Voicings <kbd>9</kbd></button>
         <button id="allViews" class="phone-only" aria-pressed="false">More</button>
       </nav>
     </header>
 
     <main>
       <section id="view-play" class="view" role="tabpanel" aria-label="Play">
-        <div class="title"><h2 id="songTitle"></h2><span id="songInfo" class="hint"></span></div>
-        <div class="controls">
-          <span class="key">Transpose
-            <button id="keyDown" aria-label="One half step down">−</button>
-            <output id="keyName"></output>
-            <button id="keyUp" aria-label="One half step up">+</button>
-          </span>
-          <label>Read in <select id="reading"></select></label>
+        <div class="playhead">
+          <div class="title"><h2 id="songTitle"></h2><span id="songInfo" class="hint"></span></div>
+          <div class="controls">
+            <span class="key">Transpose
+              <button id="keyDown" aria-label="One half step down">−</button>
+              <output id="keyName"></output>
+              <button id="keyUp" aria-label="One half step up">+</button>
+            </span>
+            <label>Read in <select id="reading"></select></label>
+            <label class="check"><input id="showRhythm" type="checkbox" checked /> Rhythm strip</label>
+            <button id="stage" aria-pressed="false">Stage view (F)</button>
+          </div>
         </div>
         <div class="now-panel">
           <div class="now-chord"><span id="nowChord">–</span><span id="nextChord" class="hint"></span></div>
-          <div class="now-rhythm"><span class="hint">What the chord instrument strikes in these two bars</span><div id="nowRhythm"></div></div>
+          <div class="now-rhythm"><span class="hint">Chord rhythm, these two bars</span><div id="nowRhythm"></div></div>
         </div>
         <div class="controls"><span>Hits in chorus</span><div id="hitScope" class="strip"></div></div>
         <div id="grid" class="grid"></div>
+        <details class="fold"><summary>How to place hits</summary>
         <p class="hint">Hits: click a position under a bar to step through light accent, hit, big hit with cymbal, off.
           The whole band plays it. Choose a chorus above to set its hits alone; with “Every chorus” a small number
           under a position names the choruses that have it.</p>
-        <h2>Listening marks</h2>
+        </details>
+        <details class="fold marks-fold"><summary>Listening marks</summary>
         <p class="hint">Mark a single spot the moment it sounds. Only that spot is judged.</p>
         <div class="controls marks">
           <button data-verdict="good" data-key="g" disabled>Good here (G)</button>
@@ -70,6 +77,11 @@
           <button id="undoRating">Undo last mark</button>
           <button id="exportRatings">Export ratings</button>
         </div>
+        </details>
+      </section>
+
+      <section id="view-form" class="view" role="tabpanel" aria-label="Form" hidden>
+        <div id="form"></div>
       </section>
 
       <section id="view-library" class="view" role="tabpanel" aria-label="Library" hidden>
@@ -91,7 +103,8 @@
         <div id="playlists" class="playlists"></div>
         <p class="hint"><span id="pieceCount"></span></p>
         <div id="pieceList" class="pieces"></div>
-        <h2>Standard playlists</h2>
+        <details id="importFold" class="fold"><summary>Import and backup</summary>
+        <h3>Standard playlists</h3>
         <p class="hint">iReal Pro publishes playlists written by its users, among them “Jazz 1460”, “Latin 50” and
           “Blues 50”. This app cannot download them itself; their server does not allow other pages to read it.
           Open the page, copy the link of a playlist (right click or long press, “Copy link”), come back and press
@@ -100,7 +113,7 @@
           <a class="button" href="https://www.irealpro.com/main-playlists" target="_blank" rel="noopener">1. Open the playlist page</a>
           <button id="pasteImport">2. Import the copied link</button>
         </div>
-        <h2>Import and backup</h2>
+        <h3>Links, files and backup</h3>
         <p class="hint">Paste <code>irealb://</code> links (a song or a playlist), or load a file that iReal Pro exported.
           Charts stay in this browser. Up to four chords per bar are kept; rarer chord kinds are simplified.</p>
         <textarea id="irealText" rows="3" spellcheck="false" aria-label="iReal links"></textarea>
@@ -112,6 +125,7 @@
           <button id="shareLibrary" hidden>Share backup</button>
           <button id="deleteShown">Delete the pieces shown</button>
         </div>
+        </details>
         <p id="libraryStatus" class="hint" role="status"></p>
       </section>
 
@@ -152,12 +166,13 @@
           <label><input id="followScore" type="checkbox" checked /> Follow the music</label>
         </div>
 
-        <div id="sheetMode">
+        <div id="sheetMode" class="no-tools">
           <div class="controls">
             <label><input type="checkbox" data-part="melody" checked /> Melody</label>
             <label><input type="checkbox" data-part="piano" /> Chord part</label>
             <label><input type="checkbox" data-part="bass" /> Bass</label>
             <label>Look <select id="scoreLook"><option value="hand">hand-written</option><option value="print">engraved</option></select></label>
+            <label class="check"><input id="showTools" type="checkbox" /> Note buttons</label>
             <label>Size <input id="zoom" type="range" min="0.8" max="1.8" step="0.1" value="1.2" /></label>
           </div>
           <div id="noteTools" class="tools" role="toolbar" aria-label="Note entry"></div>
@@ -187,7 +202,6 @@
         <h2>Melody and files</h2>
         <div class="controls">
           <label>Played on <select id="soloist"></select></label>
-          <span>Melody in chorus</span><div id="melodyChorus" class="strip"></div>
           <label><input id="pickupBar" type="checkbox" /> Pickup bar</label>
         </div>
         <div class="controls">
@@ -206,16 +220,9 @@
       </section>
 
       <section id="view-style" class="view" role="tabpanel" aria-label="Style" hidden>
-        <h2>Choruses</h2>
-        <div class="choruses">
-          <div id="choruses" class="strip"></div>
-          <button id="addChorus" title="Add a chorus">+</button>
-          <button id="removeChorus" title="Remove the selected chorus">−</button>
-        </div>
-        <div class="controls">
-          <label>Bass <select id="bassFeel"><option value="swing">swing</option><option value="halftime">half-time</option><option value="bossa">bossa nova</option></select></label>
-          <label>Drums <select id="drumFeel"><option value="swing">swing</option><option value="halftime">half-time</option><option value="bossa">bossa nova</option></select></label>
-        </div>
+        <h2>Chorus for the sliders</h2>
+        <div id="choruses" class="strip"></div>
+        <p class="hint">Which choruses there are, theme or solo, and the feel of each is set in the Form view.</p>
 
         <h2>Time</h2>
         <div class="controls">

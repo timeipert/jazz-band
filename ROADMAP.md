@@ -45,5 +45,5 @@ Nothing below has been judged by ear; all of it is checked only by tests on the 
 ## 6. Page
 
 1. Install as an app and use without a network (progressive web app).
-2. Key signatures in the notation; hits as triplets and sixteenths; ties across bar lines.
+2. Hits as triplets and sixteenths; ties across bar lines.
 3. A shorter README: split the description of the engine from the instructions for use.

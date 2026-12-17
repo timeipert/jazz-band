@@ -34,3 +34,13 @@ export const READINGS = [
   { id: "bb", label: "B♭ instrument", shift: 2 },
   { id: "eb", label: "E♭ instrument", shift: 9 },
 ];
+
+/** The key signature name of a key such as "Bb" or "G-" moved by some half steps; undefined if it is none. */
+export function keySignature(key: string | undefined, by = 0): string | undefined {
+  const match = /^([A-G][#b]?)(-|m(?!aj))?/.exec(key ?? "");
+  if (!match) return undefined;
+  const root = transposeSymbol(match[1], by);
+  if (!match[2]) return { "D#": "Eb", "G#": "Ab", "A#": "Bb" }[root] ?? root;
+  // These minor keys are written from the other side of the circle of fifths.
+  return ({ Db: "C#", Gb: "F#" }[root] ?? root) + "m";
+}

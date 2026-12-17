@@ -130,6 +130,12 @@ export interface DrawnLine {
   bars: DrawnBar[];
 }
 
+/** Sharps (positive) or flats of each key signature. */
+const FIFTHS: Record<string, number> = {
+  C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, "F#": 6, "C#": 7, F: -1, Bb: -2, Eb: -3, Ab: -4, Db: -5, Gb: -6, Cb: -7,
+  Am: 0, Em: 1, Bm: 2, "F#m": 3, "C#m": 4, "G#m": 5, "D#m": 6, "A#m": 7, Dm: -1, Gm: -2, Cm: -3, Fm: -4, Bbm: -5, Ebm: -6, Abm: -7,
+};
+
 const STAVE_GAP = 72;
 /** Room above the first stave for chord symbols and notes above it. */
 const HEADROOM = 16;
@@ -145,6 +151,8 @@ export async function engraveLine(
   look: ScoreLook,
   /** Half steps the written music lies above the sounding one, for transposing instruments. */
   reading = 0,
+  /** Key signature of the written music, for example "Bb" or "Gm". */
+  signature?: string,
 ): Promise<DrawnLine> {
   const { Accidental, Barline, Beam, Dot, Formatter, Fraction, Renderer, Stave, StaveConnector, StaveNote, StaveTie, Tuplet, Voice } =
     await vexflow(look);
@@ -156,7 +164,8 @@ export async function engraveLine(
   context.setFillStyle("currentColor");
   context.setStrokeStyle("currentColor");
 
-  const clefWidth = bars[0]?.showMeter ? 58 : 34;
+  const accidentals = signature ? Math.abs(FIFTHS[signature] ?? 0) : 0;
+  const clefWidth = (bars[0]?.showMeter ? 58 : 34) + accidentals * 10;
   const barWidth = (width - LABEL_WIDTH - clefWidth - 1) / barsPerLine;
   const out: DrawnLine = { height, staves: [], bars: [] };
   /** The last note of each staff, if it is tied into what follows. */
@@ -168,6 +177,7 @@ export async function engraveLine(
     const staves = rows.map(({ clef }, row) => {
       const stave = new Stave(x, HEADROOM + row * STAVE_GAP, w);
       if (i === 0) stave.addClef(clef);
+      if (i === 0 && accidentals) stave.addKeySignature(signature!);
       if (bar.showMeter) stave.addTimeSignature(bar.meter.sig);
       if (bar.end) stave.setEndBarType(bar.end === "final" ? Barline.type.END : Barline.type.DOUBLE);
       return stave.setContext(context);
@@ -215,7 +225,7 @@ export async function engraveLine(
       });
       const tuplets = [...groups.values()].map((group) => new Tuplet(group, { numNotes: 3, notesOccupied: 2 }));
       const voice = new Voice({ numBeats: bar.meter.beats, beatValue: 4 }).setMode(Voice.Mode.SOFT).addTickables(notes);
-      Accidental.applyAccidentals([voice], "C");
+      Accidental.applyAccidentals([voice], signature ?? "C");
       const beams = Beam.generateBeams(notes, { groups: [new Fraction(bar.meter.compound ? 3 : 2, 8)], maintainStemDirections: false });
       return { voice, notes, figures, tuplets, beams, ties };
     });

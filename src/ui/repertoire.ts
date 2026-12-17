@@ -72,6 +72,7 @@ export function createRepertoire(options: RepertoireOptions) {
     );
     const total = options.pieces().length;
     renderPlaylists();
+    if (total === 0) $<HTMLDetailsElement>("importFold").open = true;
     $<HTMLSpanElement>("pieceCount").textContent =
       total === 0
         ? "No pieces yet."

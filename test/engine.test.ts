@@ -10,7 +10,7 @@ import { defaultRhythm, FIGURES, library, readRhythm } from "../src/engine/figur
 import { unheard } from "../src/engine/plan";
 import { meterOf, METERS } from "../src/engine/meter";
 import { chartBars, parseMeters } from "../src/songs/piece";
-import { transposeMelody, transposeSymbol } from "../src/engine/transpose";
+import { keySignature, transposeMelody, transposeSymbol } from "../src/engine/transpose";
 import { placeChords } from "../src/songs/place";
 import { removeTag } from "../src/songs/library";
 import { chordTones } from "../src/engine/chords";
@@ -986,5 +986,11 @@ describe("written tensions", () => {
     );
     expect(chordTones(parseChord("C7b5"))).toEqual([0, 4, 6, 10]);
     expect(() => parseChord("Cconstructor")).toThrow(/quality/);
+  });
+});
+
+describe("key signatures", () => {
+  it("names the signature of a key, also after transposing", () => {
+    expect([keySignature("Bb"), keySignature("G-"), keySignature("Bb-", 3), keySignature("C", 8), keySignature(undefined)]).toEqual(["Bb", "Gm", "C#m", "Ab", undefined]);
   });
 });

@@ -9,6 +9,10 @@ import type { ScoreLook } from "./notation";
 import type { BarToDraw, DrawnLine } from "./notation";
 
 export interface SheetOptions {
+  /** The written key signature, if the piece names a key. */
+  signature(): string | undefined;
+  /** What stands above the music. */
+  heading(): { title: string; composer?: string; style?: string };
   form(): string[][];
   ending(): string;
   choruses(): number;
@@ -110,6 +114,7 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
         perLine,
         options.look(),
         options.reading(),
+        options.signature(),
       );
       if (run !== generation) return;
       const svg = ink.querySelector("svg")!;
@@ -144,7 +149,11 @@ export function createSheet(container: HTMLElement, toolbar: HTMLElement, option
       line.addEventListener("pointerleave", () => (ghost.hidden = true));
       lines.push(line);
     }
-    container.replaceChildren(...lines);
+    const { title, composer = "", style = "" } = options.heading();
+    const head = document.createElement("div");
+    head.className = "sheet-head";
+    for (const text of [style, title, composer]) head.append(Object.assign(document.createElement("span"), { textContent: text }));
+    container.replaceChildren(head, ...lines);
     marks = nextMarks;
     marks.get(sounding)?.classList.add("now");
   }
