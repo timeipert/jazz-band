@@ -9,6 +9,8 @@
 // Positions are counted in eighths from the start of the phrase: 0–7 is its
 // first bar, 8–15 the second, and so on.
 
+import { defaultRhythm, library as figuresOf } from "./figures";
+import type { Figure, RhythmSettings, Stab } from "./figures";
 import { RESPONSE } from "./response";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
@@ -18,8 +20,7 @@ import type { Bar } from "./types";
 
 export const PHRASE_BARS = 4;
 
-/** [position in eighths, length in eighths] */
-export type Stab = [number, number];
+export type { Stab };
 
 export type Role = "statement" | "repeat" | "build";
 
@@ -32,6 +33,8 @@ export interface Phrase {
   twoFeel: boolean;
   /** True when the band plays a bossa nova in this phrase. */
   bossa: boolean;
+  /** Id of the two-bar figure the phrase is built on (figures.ts). */
+  figure: string;
   /** The pianist's figure for the whole phrase. */
   stabs: Stab[];
   /** Positions on which the drummer may double the pianist. */
@@ -46,92 +49,44 @@ export interface Phrase {
   bassPattern: "fifth" | "third";
 }
 
-interface Motif {
-  name: string;
-  stabs: Stab[];
-  weight: number;
+/**
+ * A repetition with one small change that keeps the figure recognisable: one
+ * stroke is left out. Strokes are never moved; a shifted figure sounds like a
+ * mistake.
+ */
+function thin(stabs: Stab[], rng: Rng): Stab[] {
+  if (stabs.length < 3) return stabs;
+  const i = rng.int(1, stabs.length - 1);
+  return stabs.filter((_, k) => k !== i);
 }
 
-/** Two-bar figures for swing, in the spare style of Wynton Kelly and Red Garland. */
-const SWING_MOTIFS: Motif[] = [
-  { name: "charleston twice", stabs: [[0, 1], [3, 1], [8, 1], [11, 1]], weight: 2.5 },
-  { name: "and-of-2, tied and-of-4", stabs: [[3, 1], [7, 3], [13, 1]], weight: 2.5 },
-  { name: "quiet bar, then anticipation", stabs: [[11, 1], [15, 2]], weight: 1.5 },
-  { name: "Garland: and-of-4 in both bars", stabs: [[7, 2], [15, 2]], weight: 2 },
-  { name: "reverse charleston", stabs: [[1, 1], [4, 1], [9, 1], [12, 1]], weight: 1 },
-  { name: "and-of-2, and-of-3 / beat 3", stabs: [[3, 1], [5, 1], [12, 2]], weight: 1.5 },
-  { name: "sparse offbeats", stabs: [[5, 1], [13, 2]], weight: 2 },
-  { name: "call and short answer", stabs: [[0, 1], [3, 1], [6, 1], [9, 1], [15, 2]], weight: 1 },
-  { name: "long chord, late answer", stabs: [[0, 6], [11, 1]], weight: 1.2 },
-  { name: "beat 2, and-of-3", stabs: [[2, 1], [5, 1], [10, 1], [13, 1]], weight: 1.2 },
-  { name: "and-of-1 pushes", stabs: [[1, 3], [9, 1], [12, 2]], weight: 1 },
-  { name: "three against four", stabs: [[0, 1], [3, 1], [6, 1], [9, 1], [12, 1]], weight: 0.8 },
-  { name: "beat 4 to beat 2", stabs: [[6, 2], [10, 1], [15, 2]], weight: 1 },
-  { name: "quiet first bar, busy second", stabs: [[5, 1], [9, 1], [11, 1], [15, 2]], weight: 1 },
-  { name: "busy first bar, held second", stabs: [[1, 1], [3, 1], [6, 1], [9, 6]], weight: 1 },
-  { name: "beats 1 and 4", stabs: [[0, 2], [6, 1], [14, 1]], weight: 0.8 },
-  { name: "single push", stabs: [[7, 4]], weight: 0.8 },
-  { name: "and-of-4, and-of-2", stabs: [[7, 2], [11, 2]], weight: 1.2 },
-  { name: "one chord per two bars", stabs: [[0, 8]], weight: 0.8 },
-  { name: "late single chord", stabs: [[11, 4]], weight: 0.6 },
-  { name: "running offbeats", stabs: [[1, 1], [3, 1], [6, 1], [9, 1], [11, 1], [14, 1]], weight: 1 },
-  { name: "busy conversation", stabs: [[0, 1], [3, 1], [5, 1], [8, 1], [11, 1], [13, 1]], weight: 1 },
-  { name: "full", stabs: [[0, 1], [2, 1], [5, 1], [7, 1], [10, 1], [13, 1], [15, 2]], weight: 0.9 },
-  { name: "full, on the beat and off", stabs: [[1, 1], [4, 1], [7, 1], [9, 1], [12, 1], [15, 2]], weight: 0.9 },
-];
-
-/** Two-bar figures for bossa nova, in even eighths. */
-const BOSSA_MOTIFS: Motif[] = [
-  { name: "clave-like", stabs: [[0, 2], [3, 2], [6, 2], [10, 2], [13, 2]], weight: 3 },
-  { name: "reversed", stabs: [[2, 2], [4, 2], [8, 2], [11, 2], [14, 2]], weight: 1.5 },
-  { name: "syncopated push", stabs: [[0, 2], [3, 3], [7, 2], [11, 2], [14, 1]], weight: 2 },
-  { name: "sparse", stabs: [[0, 4], [5, 2], [10, 4]], weight: 1.5 },
-  { name: "partido-like", stabs: [[1, 2], [3, 1], [6, 2], [9, 2], [12, 2], [14, 1]], weight: 1 },
-];
-
-/** Two-bar figures for a two-feel: mostly held chords on the downbeat. */
-const TWO_FEEL_MOTIFS: Motif[] = [
-  { name: "held downbeats", stabs: [[0, 6], [8, 6]], weight: 3 },
-  { name: "held, then anticipation", stabs: [[0, 6], [15, 2]], weight: 2 },
-  { name: "charleston, held", stabs: [[0, 3], [3, 4], [8, 6]], weight: 1.5 },
-  { name: "one chord per two bars", stabs: [[0, 8]], weight: 1.5 },
-  { name: "held, and-of-2 in bar 2", stabs: [[0, 6], [11, 4]], weight: 1.5 },
-];
-
-/** Small changes that keep a figure recognisable. */
-function vary(stabs: Stab[], rng: Rng): Stab[] {
-  const out = stabs.map(([p, l]) => [p, l] as Stab);
-  const i = rng.int(0, out.length - 1);
-  const free = (p: number) => p >= 0 && p <= 15 && !out.some(([q]) => Math.abs(q - p) < 2);
-  const kind = rng.weighted(["drop", "move", "length", "add", "answer"], () => 1);
-  if (kind === "drop" && out.length > 2) out.splice(i, 1);
-  else if (kind === "move") {
-    const moved = out[i][0] + (rng.chance(0.5) ? 1 : -1);
-    if (free(moved)) out[i][0] = moved;
-  } else if (kind === "length") {
-    out[i][1] = out[i][1] > 1 ? 1 : 4; // a short stab becomes a held chord or the reverse
-  } else if (kind === "add") {
-    const extra = rng.pick([1, 2, 5, 6, 9, 12, 13]);
-    if (free(extra)) out.push([extra, 1]);
-  } else {
-    // Keep the first bar, let the second bar answer it shifted by a beat.
-    const answered = out.map(([p, l]) => (p >= 8 && free(p + 2) ? ([p + 2, l] as Stab) : ([p, l] as Stab)));
-    return answered.sort((a, b) => a[0] - b[0]);
-  }
-  return out.sort((a, b) => a[0] - b[0]);
+/** The last phrase of a chorus pushes into the next one on the "and" of beat 4, if there is room. */
+function push(stabs: Stab[]): Stab[] {
+  return stabs.some(([p]) => p >= 13) ? stabs : [...stabs, [15, 2] as Stab];
 }
 
-/** Adds one stab in the second bar of the figure, the development of the last phrase. */
-function develop(stabs: Stab[]): Stab[] {
-  const free = [15, 13, 11].find((p) => !stabs.some(([q]) => Math.abs(q - p) < 2));
-  return free === undefined ? stabs : [...stabs, [free, free === 15 ? 2 : 1] as Stab].sort((a, b) => a[0] - b[0]);
+/**
+ * How many harmonies of two-chord bars a figure leaves unplayed. A chord counts
+ * as heard if a stroke falls in its half of the bar, anticipation included.
+ */
+export function unheard(stabs: Stab[], bars: Bar[]): number {
+  let missed = 0;
+  bars.forEach((bar, k) => {
+    if (bar.slots.length !== 2) return;
+    // The figure is two bars long and repeats.
+    const base = (k % 2) * 8;
+    for (const [from, to] of [[base - 1, base + 3], [base + 3, base + 7]]) {
+      if (!stabs.some(([p]) => (p >= from && p < to) || (from < 0 && p === 15))) missed++;
+    }
+  });
+  return missed;
 }
 
-export function planPhrases(timeline: Timeline, rng: Rng): Phrase[] {
+export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings = defaultRhythm()): Phrase[] {
   const phrases: Phrase[] = [];
   const songBars = timeline.bars.filter((b) => !b.isEnding);
-  let motif: Motif | undefined;
-  const used: Motif[] = [];
+  let motif: Figure | undefined;
+  const used: string[] = [];
   let motifChorus = -1;
   let lastBassFill = -2;
   let motifAge = 0;
@@ -149,25 +104,43 @@ export function planPhrases(timeline: Timeline, rng: Rng): Phrase[] {
     const mean = (key: "density" | "ornaments" | "kicks") => bars.reduce((s, b) => s + b.expression[key], 0) / bars.length;
     const [density, ornaments, kicks] = [mean("density"), mean("ornaments"), mean("kicks")];
 
-    // A motif lasts two phrases at most; the density curve can change it earlier.
-    const twoFeelLibrary = density > 0.6 ? [...TWO_FEEL_MOTIFS, ...SWING_MOTIFS] : TWO_FEEL_MOTIFS;
-    const library = bossa ? BOSSA_MOTIFS : twoFeel ? twoFeelLibrary : SWING_MOTIFS;
+    // A figure lasts two phrases at most; the density curve can change it earlier.
+    const choice = bossa
+      ? figuresOf(rhythm, "bossa")
+      : twoFeel
+        ? [...figuresOf(rhythm, "twoFeel"), ...(density > 0.6 ? figuresOf(rhythm, "swing") : [])]
+        : figuresOf(rhythm, "swing");
     const wanted = bossa ? RESPONSE.strokesBossa(density) : twoFeel ? RESPONSE.strokesTwoFeel(density) : RESPONSE.strokesSwing(density);
-    if (!motif || motifChorus !== first.chorus || motifAge >= 2 || !library.includes(motif) || Math.abs(motif.stabs.length - wanted) > 1.5) {
-      const previous = motif;
-      // Recently used figures are less likely, so the choruses differ.
-      motif = rng.weighted(library, (m) =>
-        m === previous ? 0 : m.weight * Math.exp(-((m.stabs.length - wanted) ** 2) / 1.5) * (used.slice(-4).includes(m) ? 0.15 : 1),
+    const keep =
+      motif &&
+      motifChorus === first.chorus &&
+      motifAge < 2 &&
+      choice.some((f) => f.id === motif!.id) &&
+      Math.abs(motif.stabs.length - wanted) <= 1.5 &&
+      // Changes within the bars are heard only if the figure has strokes there.
+      (unheard(motif.stabs, bars) <= 1 || wanted < 1.5);
+    if (!keep) {
+      const previous = motif?.id;
+      // Recently used figures are less likely, so the choruses differ. A figure that
+      // misses chords of this phrase is less likely; strokes are never pushed into it.
+      motif = rng.weighted(choice, (f) =>
+        f.id === previous && choice.length > 1
+          ? 0
+          : f.weight *
+            Math.exp(-((f.stabs.length - wanted) ** 2) / 1.5) *
+            Math.exp(-unheard(f.stabs, bars) * 2) *
+            (used.slice(-4).includes(f.id) ? 0.15 : 1),
       );
-      used.push(motif);
+      used.push(motif.id);
       motifChorus = first.chorus;
       motifAge = 0;
     }
     motifAge++;
 
-    const a = motif.stabs;
+    const a = motif!.stabs;
+    const change = rhythm.vary;
     const halves: [Stab[], Stab[]] =
-      role === "statement" ? [a, a] : role === "repeat" ? [a, vary(a, rng)] : [vary(a, rng), twoFeel || bossa ? vary(a, rng) : develop(a)];
+      !change || role === "statement" ? [a, a] : role === "repeat" ? [a, thin(a, rng)] : [a, twoFeel || bossa ? a : push(a)];
     let stabs: Stab[] = halves.flatMap((half, k) => half.map(([p, l]) => [p + k * 16, l] as Stab));
     stabs = stabs.filter(([p]) => p < bars.length * 8);
 
@@ -202,6 +175,7 @@ export function planPhrases(timeline: Timeline, rng: Rng): Phrase[] {
       role,
       twoFeel,
       bossa,
+      figure: motif!.id,
       stabs,
       doubles: kicks > 0 ? doubles : [],
       answer: kicks > 0 ? answer : [],

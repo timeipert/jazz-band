@@ -2,7 +2,7 @@
 // The engine is pure TypeScript without browser APIs, so it runs in Node tests,
 // in a Web Worker or on a server, and its output can be inspected as data.
 
-export type Instrument = "piano" | "bass" | "drums";
+export type Instrument = "piano" | "bass" | "drums" | "melody";
 
 /** Drum kit pieces. The audio layer and the MIDI export map them to samples or General MIDI notes. */
 export type DrumPiece =
@@ -26,7 +26,7 @@ export interface NoteEvent {
   beat: number;
   /** Length in beats (straight). */
   duration: number;
-  /** MIDI note number, for piano and bass. */
+  /** MIDI note number, for all but the drums. */
   midi?: number;
   /** Drum kit piece, for drums. */
   piece?: DrumPiece;
@@ -99,13 +99,20 @@ export interface ChorusPlan {
 
 /**
  * A rhythmic figure that the whole band plays together ("hit", "kick").
- * Position is in the form, so the hit repeats in every chorus.
+ * Position is in the form, so the hit can repeat in several choruses.
  */
+/** 1 = light accent (time goes on), 2 = hit (the band stops for a beat), 3 = big hit with cymbal. */
+export type HitStrength = 1 | 2 | 3;
+
 export interface Hit {
   /** 1-based bar number in the form. */
   bar: number;
   /** 0-based beat within the bar; 3.5 is the "and" of beat 4. */
   beat: number;
+  /** Default: 2. */
+  strength?: HitStrength;
+  /** 1-based numbers of the choruses that play the hit; absent: every chorus. */
+  choruses?: number[];
 }
 
 export interface Arrangement {
@@ -114,6 +121,10 @@ export interface Arrangement {
   hits: Hit[];
   /** Playing style over the whole piece: one value per bar (count-in and ending excluded). */
   curves: Record<keyof Expression, number[]>;
+  /** A melody entered or loaded by the person playing (score.ts). */
+  melody?: import("./score").Melody;
+  /** Bars of the chord and bass parts that were corrected by hand. */
+  edits?: import("./score").Edits;
 }
 
 /** One bar of the rendered song, with its place in the form and its plan. */
@@ -140,6 +151,9 @@ export interface ResolvedHit {
   beat: number;
   /** True when the hit anticipates the ending bar: the band holds it instead of going on. */
   final: boolean;
+  /** How long the band holds it, in beats: up to the next hit, at most one beat; a final hit rings. */
+  length: number;
+  strength: HitStrength;
 }
 
 export const BEATS_PER_BAR = 4;

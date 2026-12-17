@@ -9,7 +9,7 @@ State: 2026-12-17. Style curves, the richer voicings, passing chords, feel trans
 have not been judged by ear.
 
 **Who is it for?** Developers and musicians who continue the work: tuning the comping, adding
-features (lead-sheet editor, user-defined hits, melody-aware voicings, feel changes, random chord
+features (melody-aware voicings, feel changes, random chord
 practice), or replacing parts of the engine.
 
 Published page: <https://timeipert.github.io/jazz-band/>. Licence of the code: MIT (file `LICENSE`).
@@ -24,11 +24,35 @@ npm test         # engine tests (Node, no browser needed)
 npm run typecheck
 ```
 
-In the page: **Load sounds** (fetches samples, see below), then **Play**. **Chords** selects the scheme,
-**Comping** the chord instrument.
-**Export MIDI** writes the
-same performance as a MIDI file, with swing and timing included, for inspection in a DAW (digital
-audio workstation) or notation program.
+In the page: **Load sounds** (fetches samples, see below), then **Play**.
+
+## The page
+
+The header selects the chord scheme, the chord instrument and the theme (light, dark, or following the
+system). The bar at the bottom holds load, play, stop and tempo (60–320 beats per minute, also while
+playing). Number keys switch the views, the space bar starts and stops.
+
+| View | Content |
+|---|---|
+| 1 Play | lead sheet with hits, listening marks |
+| 2 Library | repertoire: search, tags, setlists, iReal import, backup |
+| 3 Song | own pieces (editor, save, link), MIDI export, sample credits |
+| 4 Score | melody, chords and bass as notes, with editing and MusicXML import |
+| 5 Rhythm | the pianist's two-bar figures: switch, weigh, hear alone, draw own ones; chord length |
+| 6 Style | choruses and their feel, swing and seed, one slider per style value, style curves |
+| 7 Mixer | melody, chords, bass, drums and the five drum parts (ride, hi-hat, snare, bass drum, crash), master |
+| 8 Voicings | voicing rules and chord lens |
+
+**Mixer:** each channel has a fader (up to +7 dB above the built-in level), level meter, mute, solo,
+pan and reverb send. The drum parts feed the channel **Drums**. A double click returns a control to its
+built-in value; **Reset mixer** does so for all. Settings are kept in the browser. Code:
+`src/audio/mix.ts` (channels, mute and solo), `src/audio/player.ts` (audio nodes), `src/ui/mixer.ts`.
+
+**Style sliders** raise or lower a curve as a whole and keep its shape, for the whole piece, the
+selected chorus, or from the sounding bar on (`src/ui/levels.ts`, `shiftTo` in `curves.ts`).
+
+**Export MIDI** writes the performance as a MIDI file, with swing and timing included (mixer settings
+are not applied), for inspection in a DAW (digital audio workstation) or notation program.
 
 ## What the prototype plays
 
@@ -44,11 +68,54 @@ seed. They are common harmonic patterns, not lead sheets of protected songs.
 | bossa nova | root and fifth with pickup eighths | hi-hat eighths, two-bar rim figure, no swing | two-bar bossa figures |
 
 A **hit** (a figure the whole band plays together) sits on the "and" of beat 4 in the last bar of the
-form. In the last chorus it anticipates the final chord and rings out.
+last chorus. It anticipates the final chord and rings out.
 
 **Chord instruments:** grand piano, electric piano, guitar comping (three-note voicings) and guitar
 "four to the bar" (a chord on every beat, in swing only). A bossa on guitar uses nylon strings. Jazz
 waltz, ballad with brushes, Afro-Cuban styles, samba and funk are not implemented (state 2026-12-17).
+
+## Own pieces and hits
+
+**New piece** and **Edit chords** open a text field: bars separated by `|` or a new line, one or two
+chords per bar, up to 128 bars (suffixes: see `chords.ts`; extensions such as 9, 13 or 7alt are read as
+their chord family, the players choose the tensions). Under each bar of the grid, eight positions set
+**hits**, shown above them in rhythmic notation with slash note heads. A click steps through three
+strengths: a light accent (snare and bass drum, the time goes on), a hit (the band stops for a beat,
+with a set-up on the snare; mark `>`) and a big hit (mark `^`), the only one with the crash cymbal.
+**Hits in chorus** above the grid chooses whether a click sets the hit for every chorus or for one
+chorus alone; with **Every chorus**, a number under a position names the choruses that have it
+(`src/songs/hits.ts`). In a run of eighths each hit lasts until the next one. **Save** keeps the piece (chords,
+hits, feels, curves) in this browser; **Copy link** puts the whole piece into the part of the address
+after `#`, which is not sent to a server. Code: `src/songs/piece.ts` (format and input checks),
+`src/ui/rhythm.ts` (notation). Open limits (state 2026-12-17): 4/4 only, no hits finer than eighths
+and no triplets, no ties across bar lines, no repeat signs or endings, no transposing.
+
+## Comping rhythm
+
+The chord instrument plays two-bar figures (`src/engine/figures.ts`). A figure is played as written:
+no strokes are moved or inserted, repetitions at most leave one out, and the last phrase of a chorus
+may add a push on the "and" of beat 4. The one addition: a chord held across a chord change on beat 3
+is struck again on that beat. The **Play** view shows the sounding chord and the strokes of the
+current two bars; the **Rhythm** view shows all figures.
+
+## Repertoire
+
+The **Library** view lists the pieces kept in the browser, with search (title, composer, style, key,
+tag), tags, and ordered setlists; with a setlist chosen, the bar at the bottom steps through it. A
+piece opens with its tempo and feel. **Save a backup** writes all pieces and setlists as JSON, which
+**Load file** reads again. Storage is the browser's local storage (a few thousand charts fit); the
+backup is the only copy elsewhere.
+
+**Import from iReal Pro** (a chord chart app whose users share charts as `irealb://` links): paste
+links or load an exported file. Charts are reduced to what this app plays: 4/4 (other metres are
+skipped), at most two chords per bar, no slash basses, sus and augmented chords as dominants, repeats
+and endings written out, codas left out. The import names what it left out. Code: `src/songs/ireal.ts`;
+the format follows the open parsers [ireal-reader](https://github.com/pianosnake/ireal-reader) and
+[pyRealParser](https://github.com/drs251/pyRealParser) (MIT). Checked with generated test links
+(state 2026-12-17), not yet with a file exported by iReal Pro.
+
+No charts are shipped with the app and none belong in this repository. Which charts may be copied is
+for the person importing to check: melodies and lyrics of most jazz standards are protected.
 
 ## Architecture
 
@@ -56,7 +123,7 @@ waltz, ballad with brushes, Afro-Cuban styles, samba and funk are not implemente
 lead sheet + arrangement + seed
         │
         ▼
-  src/engine/  (pure TypeScript, no browser APIs; the page is src/main.ts, the curve view src/ui/lanes.ts)
+  src/engine/  (pure TypeScript, no browser APIs; the page is src/main.ts with its parts in src/ui/)
    timeline.ts   bars, chords per beat, hits resolved to beats
    bass.ts       walking line / half-time
    drums.ts      ride, hi-hat, kick, snare comping, fills, hit set-ups
@@ -128,7 +195,7 @@ per bar (`curves.ts`) and is drawn in the page as a line over all choruses, like
 | register | chords low and dark → high and bright (top voice about E4 to F5) |
 | density | one chord in two bars → almost every beat; also the snare conversation |
 | color | guide-tone shells → tensions, quartal shapes, upper structures, passing chords |
-| intensity | soft → loud, block chords, crashes |
+| intensity | soft → loud, crashes |
 | kicks | no drum accents → bass drum and snare accents, partly on the pianist's chords |
 | ornaments | plain bass → triplet drops |
 | sustain | short stabs → connected chords |
@@ -161,10 +228,65 @@ fill, and the eighths straighten or swing over two bars.
 - Triplet drop: a descending eighth-note triplet across the strings onto the next root (towards G:
   Bb2, G2, D2, then G1), mostly at the end of two-bar phrases.
 
+## Voicing rules and chord lens
+
+The view **Voicings** lists every rule that chooses a voicing (`src/engine/rules.ts`):
+the four kinds of voicing, the shape of one chord, the step from chord to chord, approach and passing
+chords, and chance. Each can be switched off or set to 25–200 % of its built-in strength; changes apply
+while playing, are kept in the browser and are written into listening marks. **Compare** plays with the
+built-in rules without losing the changes. The **chord lens** shows one chord at a time: keys, notes,
+the voicing as music notation, kind, the penalty points per rule (fewer is better) and the four next best voicings, each with a
+**Listen** button. The points are those of the single chord and its neighbours; the choice itself is
+made for a whole phrase, so an alternative can show fewer points than the played voicing. Rhythm, bass
+and drums have no switches (state 2026-12-17).
+
+## Notation
+
+Staves are engraved with [VexFlow](https://github.com/vexflow/vexflow) 5.11 (MIT), loaded with its
+fonts (about 1 MB, 475 KB compressed) when the first staff is drawn (`src/ui/notation.ts`).
+`src/engine/spelling.ts` names each note by its place in the chord (the seventh of Ab7 is Gb, not F#).
+
+## Score: melody, chords and bass as notes
+
+The view **Score** shows one chorus and has two ways of working on it. The **lead sheet** shows the
+melody as notation, in a hand-written or engraved look with adjustable size; the chord part (two
+staves) and the bass (written an octave higher than it sounds, as usual for double bass) can be added.
+The **note editor** is a piano roll with the chords above it: drag on an empty spot to draw a note,
+drag a note to move it or its right end to stretch it, double-click to delete. Melody, chord part and
+bass can be edited in both.
+
+- **Writing in the lead sheet.** Click into a staff to write a note of the chosen length or to select one. Keys: `a`–`g`
+  write and move on, `1`–`5` length (1/16 to 1/1), `.` dot, `t` triplet, `r` rest, arrows move and
+  change the pitch (Shift: octave), Backspace deletes, Ctrl or Cmd + `z` undoes. In the chord staves a
+  click or letter adds a note to the chord.
+- **Melody.** One line over the form, played by a solo instrument (soundfont) in the chosen choruses,
+  with its own mixer channel. A pickup bar before bar 1 is optional.
+- **Corrections.** An edited bar of chords or bass is stored for that chorus and bar and stays as
+  written; the band goes on inventing all other bars. **Restore bar** gives it back. The bar keeps the
+  loudness it was generated with; lengths are those of the notation from then on.
+- **Saving.** Melody and corrections belong to the piece: **Save piece**, **Copy link**. MIDI export
+  includes them.
+- **MusicXML** (the common exchange format of notation programs): `.musicxml`, `.xml` and zipped
+  `.mxl`. Read are title, the melody (first part, first voice, top note of chords), chord symbols,
+  pickup bar and transposition. Only 4/4; repeats and endings are not unfolded; at most two chords per
+  bar; chord kinds unknown to the app are simplified. The page says what it left out.
+- **Code.** `src/engine/score.ts` (notes on a grid of 12 ticks per quarter, note values),
+  `src/songs/musicxml.ts` (reader), `src/ui/sheet.ts` (lead sheet), `src/ui/roll.ts` (note editor),
+  `src/ui/notation.ts` (engraving).
+
+Not done (state 2026-12-17): drums as notation, key signatures, MusicXML export, input from a MIDI
+keyboard, voicings that keep the melody in view (the chord part does not listen to the melody).
+
 ## Voicings
 
+Spots marked while listening (11 marks, 2026-12-17) set the shape rules in `shapeCost`: close voicings
+in the middle register were judged good; holes between voices, doubled notes, three notes within a few
+steps, a top voice above D5 and sudden changes between two and five notes were judged odd. Block chords
+were removed. Over all schemes and 30 seeds, voicings with a doubled note fell from 26 % to 1.5 %, with
+a top above D5 from 12 % to 0.4 %.
+
 The voicing families are guide-tone shells, rootless four-note shapes, rich shapes (quartal stacks,
-upper structures, #11, altered tensions), two-handed spreads and block chords. None is switched on or
+upper structures, #11, altered tensions) and two-handed spreads. None is switched on or
 off; each gets a cost that depends on color and intensity (`candidatesFor` in `voicings.ts`). All
 chords of a phrase are then chosen together (`voicePhrase`, dynamic programming): the top voice
 follows the register curve by step, the other voices move little, a repeated chord gets a changed
@@ -213,28 +335,32 @@ Licences as stated by the sources (checked 2026-12-17): Splendid Grand Piano "pu
 AKAI" (<https://github.com/smpldsnds/sfzinstruments-splendid-grand-piano>); double bass CC0
 (<https://github.com/sfzinstruments/dsmolken.double-bass>); VCSL CC0 (<https://github.com/sgossner/VCSL>);
 MusyngKite CC BY-SA 3.0 (<https://github.com/gleitz/midi-js-soundfonts>), which requires the credit
-shown at the bottom of the page.
+shown in the Song view.
 
 ## How it is checked
 
-- `npm test` (39 tests): determinism of the seed, bass range, half-time vs. walking density, roots on
+- `npm test` (77 tests): determinism of the seed, bass range, half-time vs. walking density, roots on
   chord changes, 3rd and 7th in every piano voicing and the piano range for both comping versions
   over 100 seeds, release of each chord before the next, motif repetition, spread voicings, rising
   loudness, hits played by all three musicians and the silence around them, swing mapping, MIDI header,
   triplet drops landing on the next root, redrawn curves leaving earlier bars unchanged, number, size,
   register, kicks and passing chords following the curves, fewer than 5 % identical repeated voicings,
   prepared changes of feel, colour changing harmony but never rhythm, rare colour chords at medium
-  colour, low interval limits, random shapes repeatable and in range.
+  colour, low interval limits, random shapes repeatable and in range, mute and solo of the mixer, style
+  sliders keeping the order of a curve, hits per chorus, note
+  spelling, note values filling each bar, corrections replacing only their bar, melody ties and pickup,
+  reading MusicXML, switched-off and single rhythm figures, reading and unfolding iReal charts, the repertoire.
 - In the browser (2026-12-17, Chrome-based pane): all samples load without error (piano 226, bass 181,
   drum 42 files), playback runs through count-in, half-time chorus and swing choruses with both comping
-  versions; master peak about 0.3–0.4 with all instruments, no clipping. **Not yet judged by ear.**
+  versions; views without horizontal overflow at 375 pixels width, light and dark theme, solo and level
+  meters of the mixer. **Not yet judged by ear.**
 
 ## Open questions
 
 1. **Ride cymbal sound.** Context: the suspended-cymbal substitute lacks the wash and stick definition
    of a jazz ride. Options: (a) keep for now, (b) find a free multisampled jazz kit (licence check
    needed), (c) record or license a kit. Decides: project owner.
-2. **Comping vocabulary.** Context: `plan.ts` holds hand-written two-bar figures (swing, two-feel,
+2. **Comping vocabulary.** Context: `figures.ts` holds hand-written two-bar figures (swing, two-feel,
    bossa nova) with hand-set weights. Options: (a) tune figures and weights by ear, using the saved
    marks, (b) derive figure frequencies from transcriptions of comping, if a suitable source is found,
    (c) let the pianist react to a soloist or melody. Decides: project owner, after listening.
@@ -243,6 +369,7 @@ shown at the bottom of the page.
 
 ## Next steps (not started, state 2026-12-17)
 
-- Listen, tune, and record which spots sound good or odd.
-- Lead-sheet format and editor, user-defined hits in rhythmic notation, melody input with voicings
-  that keep the melody note on top, saving a plan (curves and feels).
+- Listen, tune, and record which spots sound good or odd. The one mark on the bass (walking line over
+  a diminished chord, rhythm changes bar 14) led to no rule.
+- Voicings that keep the melody in view, jazz waltz and ballad with brushes,
+  transposing, a better ride cymbal.

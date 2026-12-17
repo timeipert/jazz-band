@@ -3,6 +3,8 @@
 // 3rd, 7th and colour tones (9th, 13th). Form A starts on the 3rd, form B on the 7th.
 
 import { CHORD_TONES } from "./chords";
+import { DEFAULT_WEIGHTS, total } from "./rules";
+import type { Penalties, RuleId, RuleWeights } from "./rules";
 import type { Chord, ChordQuality } from "./types";
 import type { Rng } from "./rng";
 
@@ -217,57 +219,40 @@ export interface VoiceRequest {
   target: number;
 }
 
+export type Family = "shell" | "rootless" | "rich" | "spread";
+
 export interface Candidate {
   notes: number[];
-  /** How badly this kind of voicing fits the requested style. */
+  family: Family;
+  /** How badly this kind of voicing fits the requested colour and loudness. */
   style: number;
 }
 
 /**
  * All voicings that may be used for a request. The families are not switched on
- * and off: each gets a cost that depends on colour and loudness, so the sound
- * changes gradually along the curves.
+ * and off by the curves: each gets a cost that depends on colour and loudness,
+ * so the sound changes gradually. A family whose rule has weight 0 is left out;
+ * if that leaves nothing, the rootless voicings are used.
  */
-export function candidatesFor(request: VoiceRequest): Candidate[] {
+export function candidatesFor(request: VoiceRequest, weights: RuleWeights = DEFAULT_WEIGHTS): Candidate[] {
   const { chord, next, color, intensity } = request;
-  const family = (list: number[][], style: number) => list.map((notes) => ({ notes, style }));
-  if (request.guitar) {
-    return [
-      ...family(place(chord, shellShapes(chord, next).slice(0, 2)), color * 6 + intensity * 2),
-      ...family(guitarCandidates(chord, next), Math.abs(color - 0.6) * 3),
-    ];
-  }
+  // A family with a weight below 1 is chosen less readily, above 1 more readily.
+  const family = (name: Family, list: number[][], style: number) =>
+    weights[name] > 0 ? list.map((notes) => ({ notes, family: name, style: style + (1 - weights[name]) * 5 })) : [];
   const rootless = voicingCandidates(chord, next);
-  // Block chords: a rootless voicing with its top note doubled an octave lower.
-  const block = rootless
-    .map((notes) => [...new Set([notes[notes.length - 1] - 12, ...notes])].sort((a, b) => a - b))
-    .filter((notes) => notes.length === 5 && notes[0] >= LOWEST_MIN);
-  return [
-    ...family(place(chord, shellShapes(chord, next)), color * 9 + intensity * 4),
-    ...family(rootless, Math.abs(color - 0.45) * 4),
-    ...(color > 0.3 ? family(place(chord, richShapes(chord, next)), (1 - color) * 6) : []),
-    ...family(spreadCandidates(chord, next), Math.abs(intensity - 0.7) * 5 + (1 - color) * 2),
-    ...(intensity > 0.5 ? family(block, (1 - intensity) * 9) : []),
-  ];
-}
-
-/** Cost of going from one voicing to the next. */
-export function transitionCost(from: number[], to: number[], leap = false, sameChord = false): number {
-  const top = Math.abs(to[to.length - 1] - from[from.length - 1]);
-  const low = Math.abs(to[0] - from[0]);
-  // Each new note is compared with the closest old one: held notes cost nothing.
-  const inner = to.reduce((sum, note) => sum + Math.min(...from.map((old) => Math.abs(note - old))), 0) / to.length;
-  // Striking the same chord again, the pianist moves something: an identical
-  // voicing, or even an unchanged top note, sounds mechanical.
-  const identical = sameChord && from.length === to.length && from.every((n, i) => n === to[i]);
-  const repeat = identical ? 5 : sameChord && top === 0 ? 1.2 : 0;
-  if (leap) return inner * 0.3 + (top < 3 ? 2 : 0) + repeat; // a wanted jump: staying put is what costs
-  return (
-    (top <= 2 ? top * 0.25 : 0.5 + (top - 2) * 1.8) + // the top line moves by step
-    Math.max(0, low - 4) * 0.5 + // the bottom of the hand does not jump
-    inner * 0.9 +
-    repeat
-  );
+  const all = request.guitar
+    ? [
+        ...family("shell", place(chord, shellShapes(chord, next).slice(0, 2)), color * 6 + intensity * 2),
+        ...family("rootless", guitarCandidates(chord, next), Math.abs(color - 0.6) * 3),
+      ]
+    : [
+        ...family("shell", place(chord, shellShapes(chord, next)), color * 9 + intensity * 4),
+        ...family("rootless", rootless, Math.abs(color - 0.45) * 4),
+        ...(color > 0.3 ? family("rich", place(chord, richShapes(chord, next)), (1 - color) * 6) : []),
+        ...family("spread", spreadCandidates(chord, next), Math.abs(intensity - 0.7) * 5 + (1 - color) * 2),
+      ];
+  if (all.length > 0) return all;
+  return (request.guitar ? guitarCandidates(chord, next) : rootless).map((notes) => ({ notes, family: "rootless", style: 0 }));
 }
 
 /**
@@ -296,31 +281,148 @@ export function muddyIntervals(notes: number[]): number {
   return count;
 }
 
-/** Cost of one voicing on its own. */
-function placeCost(candidate: Candidate, request: VoiceRequest): number {
-  const { notes } = candidate;
-  const top = notes[notes.length - 1];
-  const semitoneOnTop = top - notes[notes.length - 2] === 1 ? 3 : 0; // harsh under the melody
-  const tooThinHigh = notes.length === 2 && request.target > 72 ? 2 : 0;
-  return Math.abs(top - request.target) * 0.7 + candidate.style + semitoneOnTop + tooThinHigh + muddyIntervals(notes) * 6;
+/** Top voice above this note (D5) sounds thin and shrill in comping. */
+const TOP_CEILING = 74;
+
+/** Keeps the terms that count and multiplies them by their weights. */
+function weighted(terms: Penalties, weights: RuleWeights): Penalties {
+  const out: Penalties = {};
+  for (const [id, points] of Object.entries(terms) as [RuleId, number][]) {
+    const value = points * weights[id];
+    if (value > 0) out[id] = value;
+  }
+  return out;
 }
 
-export function voicePhrase(requests: VoiceRequest[], previous: number[] | undefined, rng: Rng): number[][] {
-  if (requests.length === 0) return [];
-  const options = requests.map(candidatesFor);
-  // Noise, so two passes over the same chords are not identical.
-  const own = options.map((list, i) => list.map((c) => placeCost(c, requests[i]) + rng.next() * 2.2));
-  const step = (i: number, old: number[], notes: number[]) =>
-    transitionCost(old, notes, requests[i].leap, i > 0 && requests[i - 1].chord.symbol === requests[i].chord.symbol);
+/**
+ * What makes a voicing sound hollow, crowded or shrill. The rules come from the
+ * listening marks of 2026-12-17: spots judged good were close four-note
+ * voicings in the middle register; spots judged odd had holes between the
+ * voices, doubled notes, three notes within a few steps, or a very high top.
+ */
+function shapeTerms(notes: number[]): Penalties {
+  let gaps = 0;
+  let cluster = 0;
+  for (let i = 1; i < notes.length; i++) {
+    const gap = notes[i] - notes[i - 1];
+    // The two hands may sit a little further apart at the bottom than higher up.
+    gaps += Math.max(0, gap - (i === 1 ? 9 : 7)) * 1.5;
+    if (i >= 2 && gap <= 2 && notes[i - 1] - notes[i - 2] <= 2) cluster += 3;
+  }
+  return {
+    gaps,
+    cluster,
+    ceiling: Math.max(0, notes[notes.length - 1] - TOP_CEILING) * 1.5,
+    doubled: (notes.length - new Set(notes.map((n) => n % 12)).size) * 2.5,
+  };
+}
 
-  let best = options[0].map((c, j) => own[0][j] + (previous ? step(0, previous, c.notes) : 0));
+export const shapeCost = (notes: number[]): number => total(shapeTerms(notes));
+
+/** Penalty points of one voicing on its own. */
+export function placeTerms(candidate: Candidate, request: VoiceRequest, weights: RuleWeights = DEFAULT_WEIGHTS): Penalties {
+  const { notes } = candidate;
+  const top = notes[notes.length - 1];
+  const tooThinHigh = notes.length === 2 && request.target > 67 ? 2 : 0;
+  return {
+    ...weighted(
+      {
+        register: Math.abs(top - request.target) * 0.7 + tooThinHigh,
+        muddy: muddyIntervals(notes) * 6,
+        semitoneTop: top - notes[notes.length - 2] === 1 ? 3 : 0, // harsh under the melody
+        ...shapeTerms(notes),
+      },
+      weights,
+    ),
+    // How well the family fits the colour and loudness lines is listed under its name.
+    ...(candidate.style > 0 ? { [candidate.family]: candidate.style } : {}),
+  };
+}
+
+// The terms of a step from one voicing to the next. The search evaluates many
+// millions of steps, so the numbers are written into one reused array.
+const STEP_RULES = ["stepTop", "bottom", "inner", "noRepeat", "thickness", "jumps"] as const;
+const terms = new Float64Array(STEP_RULES.length);
+
+function measureStep(from: number[], to: number[], leap: boolean, sameChord: boolean, weights: RuleWeights): void {
+  const top = Math.abs(to[to.length - 1] - from[from.length - 1]);
+  // Each new note is compared with the closest old one: held notes cost nothing.
+  let inner = 0;
+  for (const note of to) {
+    let nearest = 128;
+    for (const old of from) nearest = Math.min(nearest, Math.abs(note - old));
+    inner += nearest;
+  }
+  inner /= to.length;
+  // Striking the same chord again, the pianist moves something: an identical
+  // voicing, or even an unchanged top note, sounds mechanical.
+  let identical = sameChord && from.length === to.length;
+  for (let i = 0; identical && i < to.length; i++) identical = from[i] === to[i];
+  const noRepeat = identical ? 7 : sameChord && top === 0 ? 1.2 : 0;
+  // The thickness of the sound changes gradually, not from two notes to five.
+  const thickness = Math.abs(to.length - from.length) * 1.5;
+  // With a wanted jump, staying put is what costs.
+  const jump = leap && weights.jumps > 0;
+  terms[0] = jump ? 0 : (top <= 2 ? top * 0.25 : 0.5 + (top - 2) * 1.8) * weights.stepTop;
+  terms[1] = jump ? 0 : Math.max(0, Math.abs(to[0] - from[0]) - 4) * 0.5 * weights.bottom;
+  terms[2] = inner * (jump ? 0.3 : 0.9) * weights.inner;
+  terms[3] = noRepeat * weights.noRepeat;
+  terms[4] = thickness * weights.thickness;
+  terms[5] = jump && top < 3 ? 2 * weights.jumps : 0;
+}
+
+/** Penalty points for going from one voicing to the next, as one sum. */
+export function transitionCost(from: number[], to: number[], leap = false, sameChord = false, weights: RuleWeights = DEFAULT_WEIGHTS): number {
+  measureStep(from, to, leap, sameChord, weights);
+  return terms[0] + terms[1] + terms[2] + terms[3] + terms[4] + terms[5];
+}
+
+/** The same points listed per rule. */
+export function transitionTerms(from: number[], to: number[], leap = false, sameChord = false, weights: RuleWeights = DEFAULT_WEIGHTS): Penalties {
+  measureStep(from, to, leap, sameChord, weights);
+  const out: Penalties = {};
+  STEP_RULES.forEach((id, i) => {
+    if (terms[i] > 0) out[id] = terms[i];
+  });
+  return out;
+}
+
+/** How the voicing of one stroke came about, for the page to show. */
+export interface Choice {
+  notes: number[];
+  family: Family;
+  /** Penalty points per rule, including those of the step from the chord before. */
+  penalties: Penalties;
+  /** The best other voicings for this spot, between the same neighbours. Computed when asked for. */
+  alternatives(): { notes: number[]; family: Family; penalties: Penalties }[];
+}
+
+const ALTERNATIVES = 4;
+
+export function voicePhrase(
+  requests: VoiceRequest[],
+  previous: number[] | undefined,
+  rng: Rng,
+  weights: RuleWeights = DEFAULT_WEIGHTS,
+): Choice[] {
+  if (requests.length === 0) return [];
+  const options = requests.map((r) => candidatesFor(r, weights));
+  // Chance, so two passes over the same chords are not identical.
+  const own = options.map((list, i) => list.map((c) => total(placeTerms(c, requests[i], weights)) + rng.next() * 2.2 * weights.chance));
+  const sameAsBefore = (i: number) => i > 0 && requests[i - 1].chord.symbol === requests[i].chord.symbol;
+  const step = (i: number, old: number[], notes: number[]) =>
+    transitionTerms(old, notes, requests[i].leap, sameAsBefore(i), weights);
+  const stepSum = (i: number, old: number[], notes: number[]) =>
+    transitionCost(old, notes, requests[i].leap, sameAsBefore(i), weights);
+
+  let best = options[0].map((c, j) => own[0][j] + (previous ? stepSum(0, previous, c.notes) : 0));
   const from: number[][] = [];
   for (let i = 1; i < options.length; i++) {
     const back: number[] = [];
     best = options[i].map((c, j) => {
       let cheapest = Infinity;
       options[i - 1].forEach((old, k) => {
-        const cost = best[k] + step(i, old.notes, c.notes);
+        const cost = best[k] + stepSum(i, old.notes, c.notes);
         if (cost < cheapest) {
           cheapest = cost;
           back[j] = k;
@@ -332,12 +434,34 @@ export function voicePhrase(requests: VoiceRequest[], previous: number[] | undef
   }
 
   let j = best.indexOf(Math.min(...best));
-  const out: number[][] = [];
+  const path: Candidate[] = [];
   for (let i = options.length - 1; i >= 0; i--) {
-    out[i] = options[i][j].notes;
+    path[i] = options[i][j];
     if (i > 0) j = from[i - 1][j];
   }
-  return out;
+
+  return path.map((chosen, i) => {
+    const before = i > 0 ? path[i - 1].notes : previous;
+    const points = (c: Candidate): Penalties => {
+      const out = placeTerms(c, requests[i], weights);
+      if (before) {
+        for (const [id, x] of Object.entries(step(i, before, c.notes)) as [RuleId, number][]) out[id] = (out[id] ?? 0) + x;
+      }
+      return out;
+    };
+    // Alternatives are ranked including the way on to the next chord.
+    const alternatives = () => {
+    const onward = (c: Candidate) => (i + 1 < path.length ? total(step(i + 1, c.notes, path[i + 1].notes)) : 0);
+    return options[i]
+      .filter((c) => c.notes.join() !== chosen.notes.join())
+      .map((c) => ({ c, cost: total(points(c)) + onward(c) }))
+      .sort((a, b) => a.cost - b.cost)
+      .filter((a, k, all) => all.findIndex((b) => b.c.notes.join() === a.c.notes.join()) === k)
+      .slice(0, ALTERNATIVES)
+      .map(({ c }) => ({ notes: c.notes, family: c.family, penalties: points(c) }));
+    };
+    return { notes: chosen.notes, family: chosen.family, penalties: points(chosen), alternatives };
+  });
 }
 
 // ---------------------------------------------------------------------------

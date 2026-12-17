@@ -99,12 +99,12 @@ export function randomScheme(seed: number): Scheme {
   return { id: "random", title: "Random chords (from the seed)", form, ending: form[0][0], feels: ["swing", "swing", "swing"] };
 }
 
-/** Three choruses with a hit on the "and" of beat 4 of the last bar; the style follows a preset. */
+/** Three choruses, the last with a hit on the "and" of beat 4 of its last bar; the style follows a preset. */
 export function defaultArrangement(scheme: Scheme, preset: Preset = "build", shape = 1): Arrangement {
   return {
     countInBars: 1,
     choruses: scheme.feels.map((feel) => ({ bass: feel, drums: feel })),
-    hits: [{ bar: scheme.form.length, beat: 3.5 }],
+    hits: [{ bar: scheme.form.length, beat: 3.5, choruses: [scheme.feels.length] }],
     curves: presetCurves(preset, scheme.feels.length, scheme.form.length, shape),
   };
 }

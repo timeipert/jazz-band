@@ -5,12 +5,39 @@ import { toMidi } from "./engine/midi";
 import { autoSwing } from "./engine/timing";
 import { PRESETS, presetCurves, spliceChorus } from "./engine/curves";
 import type { Preset } from "./engine/curves";
-import type { ChorusPlan, CompInstrument, Feel, Instrument } from "./engine/types";
-import { compSound, Player } from "./audio/player";
+import type { ChorusPlan, CompInstrument, Feel, Hit, HitStrength, Instrument } from "./engine/types";
+import { compSound, Player, SOLOISTS } from "./audio/player";
+import type { Soloist } from "./audio/player";
 import { addRating, AFTER, BEFORE, loadRatings, removeLastRating } from "./ratings";
 import type { Rating } from "./ratings";
 import { defaultArrangement, randomScheme, SCHEMES } from "./songs";
+import type { Scheme } from "./songs";
+import { checkPiece, decodePiece, encodePiece, parseChart } from "./songs/piece";
+import type { Piece } from "./songs/piece";
+import { barRhythm } from "./ui/rhythm";
+import { cycleHit, spliceHits } from "./songs/hits";
+import { createLens, createRulePanel } from "./ui/rulebook";
+import { DEFAULT_WEIGHTS, RULES } from "./engine/rules";
+import type { RuleWeights } from "./engine/rules";
 import { createLanes } from "./ui/lanes";
+import { createLevels } from "./ui/levels";
+import { createSheet } from "./ui/sheet";
+import { createRoll } from "./ui/roll";
+import { createRhythmbook, figurePicture } from "./ui/rhythmbook";
+import { prettyChord } from "./ui/symbols";
+import { readRhythm } from "./engine/figures";
+import type { Stab } from "./engine/figures";
+import type { Part } from "./engine/score";
+import { barKey, emptyEdits, toEntries } from "./engine/score";
+import type { BarEntry, Edits, Melody } from "./engine/score";
+import { BEATS_PER_BAR } from "./engine/types";
+import { readScoreFile } from "./songs/musicxml";
+import { checkSetlists } from "./songs/library";
+import type { Setlists } from "./songs/library";
+import { createRepertoire } from "./ui/repertoire";
+import { createMixer } from "./ui/mixer";
+import { createTabs, createTheme } from "./ui/views";
+import { readMix } from "./audio/mix";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const tempoInput = $<HTMLInputElement>("tempo");
@@ -19,12 +46,13 @@ const swingInput = $<HTMLInputElement>("swing");
 const swingAuto = $<HTMLInputElement>("swingAuto");
 const swingOut = $<HTMLOutputElement>("swingOut");
 const status = $<HTMLSpanElement>("status");
-const position = $<HTMLParagraphElement>("position");
+const position = $<HTMLSpanElement>("position");
+const tempoSlider = $<HTMLInputElement>("tempoSlider");
 
 let player: Player | undefined;
 
 function timing() {
-  const tempo = Number(tempoInput.value) || 140;
+  const tempo = Math.min(320, Math.max(60, Number(tempoInput.value) || 140));
   const swing = swingAuto.checked ? autoSwing(tempo) : Number(swingInput.value) / 100;
   return { tempo, swing };
 }
@@ -38,8 +66,9 @@ function updateSwingDisplay() {
 
 const schemeSelect = $<HTMLSelectElement>("scheme");
 const compSelect = $<HTMLSelectElement>("comp");
-for (const s of [...SCHEMES, randomScheme(0)]) schemeSelect.add(new Option(s.title, s.id));
-let scheme = SCHEMES[0];
+let scheme: Scheme = SCHEMES[0];
+/** The hits of the form, each for every chorus or for some. */
+let hits: Hit[] = defaultArrangement(scheme).hits;
 const comp = () => compSelect.value as CompInstrument;
 const FEEL_NAMES: Record<Feel, string> = { swing: "swing", halftime: "half-time", bossa: "bossa" };
 
@@ -47,6 +76,14 @@ const FEEL_NAMES: Record<Feel, string> = { swing: "swing", halftime: "half-time"
 let choruses: ChorusPlan[] = defaultArrangement(scheme).choruses;
 let curves = defaultArrangement(scheme, "random").curves;
 let selected = 0;
+// What was written by hand: the melody and corrected bars of chords and bass.
+let melody: Melody = { bars: {}, choruses: [] };
+let edits: Edits = emptyEdits();
+/** True while there is written music that is not saved. */
+let unsaved = false;
+window.addEventListener("beforeunload", (event) => {
+  if (unsaved) event.preventDefault();
+});
 /** 0-based song bar that is sounding; negative during the count-in. */
 let barNow = -1;
 /** Sounding position in song beats (count-in excluded). */
@@ -58,9 +95,36 @@ const preset = () => presetSelect.value as Preset;
 /** Seed of the random shape; "New random shape" draws another. */
 let shape = 1;
 
+// Voicing rules changed in the page are kept in this browser.
+const RULES_KEY = "jazz-band-rules";
+const weights: RuleWeights = { ...DEFAULT_WEIGHTS };
+try {
+  const stored = JSON.parse(localStorage.getItem(RULES_KEY) ?? "{}") as Partial<RuleWeights>;
+  for (const { id } of RULES) {
+    const value = stored[id];
+    if (typeof value === "number" && value >= 0 && value <= 2) weights[id] = value;
+  }
+} catch {
+  // Unreadable settings: the built-in rules apply.
+}
+const compare = $<HTMLInputElement>("compareRules");
+const activeRules = () => (compare.checked ? DEFAULT_WEIGHTS : weights);
+/** The rules that differ from the built-in strength. */
+const changedRules = () => Object.fromEntries(RULES.filter((r) => activeRules()[r.id] !== 1).map((r) => [r.id, activeRules()[r.id]]));
+
+// The pianist's figures and articulation, changed in the Rhythm view.
+const RHYTHM_KEY = "jazz-band-rhythm";
+let storedRhythm: unknown;
+try {
+  storedRhythm = JSON.parse(localStorage.getItem(RHYTHM_KEY) ?? "null");
+} catch {
+  // Unreadable settings: the built-in figures apply.
+}
+const rhythm = readRhythm(storedRhythm);
+
 function current() {
-  const arrangement = { ...defaultArrangement(scheme), choruses, curves };
-  return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp() });
+  const arrangement = { ...defaultArrangement(scheme), choruses, curves, hits, melody, edits };
+  return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp(), rules: activeRules(), rhythm });
 }
 
 let perf = current();
@@ -69,7 +133,47 @@ let perf = current();
 function refresh() {
   perf = current();
   player?.update(perf.events, timing());
+  levels.sync();
+  showLens();
+  drawScore();
+  showNow(Math.max(0, beatNow));
 }
+
+// --- voicing rules and chord lens -------------------------------------------
+
+const lens = createLens($<HTMLDivElement>("lens"), {
+  voicings: () => perf.voicings,
+  place: (beat) => {
+    const bar = perf.timeline.barAt(beat);
+    const where = bar.isEnding ? "ending" : `chorus ${bar.chorus + 1}, bar ${bar.formBar}`;
+    return `${where}, beat ${Math.floor(((beat % 4) + 4) % 4) + 1}${beat % 1 ? " and" : ""}`;
+  },
+  listen: (notes) => {
+    if (player) player.audition(notes);
+    else status.textContent = "Click “Load sounds” to listen.";
+  },
+});
+/** The lens is only drawn while its view is shown. */
+const lensVisible = () => tabs.active() === "voicings";
+function showLens() {
+  if (!lensVisible()) return;
+  if (player?.playing && beatNow >= 0 && $<HTMLInputElement>("followLens").checked) lens.follow(beatNow);
+  else lens.show();
+}
+
+function rulesChanged() {
+  const changed = RULES.filter((r) => weights[r.id] !== 1).length;
+  $<HTMLSpanElement>("rulesChanged").textContent = changed ? `${changed} changed` : "built-in";
+  try {
+    localStorage.setItem(RULES_KEY, JSON.stringify(weights));
+  } catch {
+    // Saving is optional.
+  }
+  scheduleRefresh();
+}
+const rulePanel = createRulePanel($<HTMLDivElement>("rulePanel"), weights, rulesChanged);
+$("resetRules").addEventListener("click", () => rulePanel.reset());
+compare.addEventListener("change", refresh);
 
 // --- chorus strip and style curves ------------------------------------------
 
@@ -108,6 +212,7 @@ function renderChoruses() {
   $<HTMLSelectElement>("drumFeel").value = choruses[selected].drums;
   $<HTMLButtonElement>("removeChorus").disabled = choruses.length === 1 || !!player?.playing;
   $<HTMLButtonElement>("addChorus").disabled = choruses.length >= 12 || !!player?.playing;
+  levels.sync();
 }
 
 for (const [id, part] of [["bassFeel", "bass"], ["drumFeel", "drums"]] as const) {
@@ -120,18 +225,26 @@ for (const [id, part] of [["bassFeel", "bass"], ["drumFeel", "drums"]] as const)
 $("addChorus").addEventListener("click", () => {
   spliceChorus(curves, selected, scheme.form.length, "copy");
   choruses.splice(selected + 1, 0, structuredClone(choruses[selected]));
+  hits = spliceHits(hits, selected, "copy");
+  spliceWritten(selected, "copy");
   selected++;
   refresh();
   renderChoruses();
   lanes.draw();
+  renderHitScope();
+  renderGrid();
 });
 $("removeChorus").addEventListener("click", () => {
   spliceChorus(curves, selected, scheme.form.length, "remove");
   choruses.splice(selected, 1);
+  hits = spliceHits(hits, selected, "remove");
+  spliceWritten(selected, "remove");
   selected = Math.min(selected, choruses.length - 1);
   refresh();
   renderChoruses();
   lanes.draw();
+  renderHitScope();
+  renderGrid();
 });
 function applyPreset() {
   curves = presetCurves(preset(), choruses.length, scheme.form.length, shape);
@@ -145,31 +258,560 @@ $("newShape").addEventListener("click", () => {
   applyPreset();
 });
 
-// Lead-sheet grid: one cell per bar of the form.
+// --- level sliders ----------------------------------------------------------
+
+const scopeSelect = $<HTMLSelectElement>("scope");
+const levels = createLevels($<HTMLDivElement>("levels"), {
+  curves: () => curves,
+  range: () => {
+    const total = choruses.length * scheme.form.length;
+    if (scopeSelect.value === "chorus") return [selected * scheme.form.length, (selected + 1) * scheme.form.length];
+    if (scopeSelect.value === "ahead") return [Math.min(total - 1, Math.max(0, barNow)), total];
+    return [0, total];
+  },
+  onEdit: () => {
+    lanes.draw();
+    scheduleRefresh();
+  },
+});
+scopeSelect.addEventListener("change", () => levels.sync());
+
+// --- mixer ------------------------------------------------------------------
+
+const MIX_KEY = "jazz-band-mixer";
+let stored: unknown;
+try {
+  stored = JSON.parse(localStorage.getItem(MIX_KEY) ?? "null");
+} catch {
+  // Unreadable settings: the built-in mix applies.
+}
+const mix = readMix(stored);
+const mixer = createMixer($<HTMLDivElement>("mixer"), mix, () => {
+  player?.setMix(mix);
+  try {
+    localStorage.setItem(MIX_KEY, JSON.stringify(mix));
+  } catch {
+    // Saving is optional.
+  }
+});
+$("resetMix").addEventListener("click", () => mixer.reset());
+
+/** Level meters move only while the mixer is shown. */
+function drawMeters() {
+  if (tabs.active() !== "mixer") return;
+  if (player) mixer.showLevels((id) => player!.level(id));
+  requestAnimationFrame(drawMeters);
+}
+
+// --- score: melody, chords and bass as notes --------------------------------
+
+/** The melody and corrections follow a chorus that is copied or removed. */
+function spliceWritten(index: number, action: "copy" | "remove") {
+  const at = index + 1;
+  const moved = (c: number) => (action === "copy" ? (c < at ? [c] : c === at ? [c, c + 1] : [c + 1]) : c === at ? [] : [c > at ? c - 1 : c]);
+  melody.choruses = melody.choruses.flatMap(moved);
+  for (const part of ["piano", "bass"] as const) {
+    edits[part] = Object.fromEntries(
+      Object.entries(edits[part]).flatMap(([name, entries]) => {
+        if (name === "end") return [[name, entries]];
+        const [c, bar] = name.split(":").map(Number);
+        return moved(c).map((next) => [barKey(next, bar), structuredClone(entries)]);
+      }),
+    );
+  }
+}
+
+const scoreStatus = $<HTMLParagraphElement>("scoreStatus");
+/** The bar of the whole song for a bar of a chorus; form.length + 1 is the closing bar. */
+const songBar = (chorus: number, formBar: number) =>
+  formBar > scheme.form.length ? choruses.length * scheme.form.length : (chorus - 1) * scheme.form.length + formBar - 1;
+const editName = (chorus: number, formBar: number) => barKey(chorus, formBar > scheme.form.length ? 0 : formBar);
+
+function sheetEntries(part: Part, chorus: number, formBar: number): BarEntry[] {
+  if (part === "melody") return formBar > scheme.form.length ? [] : (melody.bars[formBar] ?? []);
+  if (formBar === 0) return [];
+  const written = edits[part][editName(chorus, formBar)];
+  if (written) return written;
+  const start = perf.songStart + songBar(chorus, formBar) * BEATS_PER_BAR;
+  return toEntries(perf.events.filter((e) => e.instrument === part), start);
+}
+
+function writeEntries(part: Part, chorus: number, formBar: number, entries: BarEntry[]) {
+  if (part === "melody") {
+    if (formBar > scheme.form.length) return;
+    if (melody.choruses.length === 0) melody.choruses = [1, choruses.length];
+    if (entries.length > 0) melody.bars[formBar] = entries;
+    else delete melody.bars[formBar];
+  } else if (formBar > 0) edits[part][editName(chorus, formBar)] = entries;
+  else return;
+  unsaved = true;
+  scoreStatus.textContent = "Not saved yet.";
+  refreshBand();
+  void prepareSoloist();
+}
+
+const sheet = createSheet($<HTMLDivElement>("score"), $<HTMLDivElement>("noteTools"), {
+  form: () => scheme.form,
+  ending: () => scheme.ending,
+  choruses: () => choruses.length,
+  hasPickup: () => $<HTMLInputElement>("pickupBar").checked,
+  entries: (part, chorus, formBar) => sheetEntries(part, chorus, formBar),
+  isEdited: (part, chorus, formBar) => part !== "melody" && !!edits[part][editName(chorus, formBar)],
+  write: (part, chorus, formBar, entries) => writeEntries(part, chorus, formBar, entries),
+  restore: (part, chorus, formBar) => {
+    delete edits[part][editName(chorus, formBar)];
+    refreshBand();
+  },
+  snapshot: () => JSON.stringify({ melody, edits }),
+  load: (snapshot) => {
+    ({ melody, edits } = JSON.parse(snapshot) as { melody: Melody; edits: Edits });
+    refreshBand();
+  },
+  hear: (part, midis) => hear(part, midis),
+  look: () => scoreLook.value as "hand" | "print",
+  zoom: () => Number(zoomInput.value),
+});
+
+function hear(part: Part, midis: number[]) {
+  if (!player) scoreStatus.textContent = "Click “Load sounds” to hear the notes.";
+  else if (!player.playing) player.preview(part, midis);
+}
+
+const SCORE_KEY = "jazz-band-score";
+const scoreLook = $<HTMLSelectElement>("scoreLook");
+const zoomInput = $<HTMLInputElement>("zoom");
+try {
+  const kept = JSON.parse(localStorage.getItem(SCORE_KEY) ?? "{}") as { look?: string; zoom?: number };
+  if (kept.look === "print" || kept.look === "hand") scoreLook.value = kept.look;
+  if (typeof kept.zoom === "number") zoomInput.value = String(kept.zoom);
+} catch {
+  // The built-in look applies.
+}
+for (const el of [scoreLook, zoomInput]) {
+  el.addEventListener("change", () => {
+    try {
+      localStorage.setItem(SCORE_KEY, JSON.stringify({ look: scoreLook.value, zoom: Number(zoomInput.value) }));
+    } catch {
+      // Remembering is optional.
+    }
+    void sheet.render();
+  });
+}
+
+const roll = createRoll($<HTMLDivElement>("roll"), {
+  form: () => scheme.form,
+  chordsOf: (formBar) => sheet.chordsOf(formBar),
+  bars: () => sheet.bars(),
+  entries: (part, formBar) => sheetEntries(part, sheet.chorus(), formBar),
+  write: (part, bars) => {
+    sheet.remember();
+    for (const [formBar, entries] of bars) writeEntries(part, sheet.chorus(), formBar, entries);
+  },
+  hear,
+});
+let rollMode = false;
+/** Redraws whichever of the two score views is shown. */
+function drawScore() {
+  if (tabs.active() !== "score") return;
+  if (rollMode) roll.render();
+  else void sheet.render();
+}
+for (const [id, isRoll] of [["modeSheet", false], ["modeRoll", true]] as const) {
+  $(id).addEventListener("click", () => {
+    rollMode = isRoll;
+    $("modeSheet").setAttribute("aria-pressed", String(!isRoll));
+    $("modeRoll").setAttribute("aria-pressed", String(isRoll));
+    $("sheetMode").hidden = isRoll;
+    $("rollMode").hidden = !isRoll;
+    drawScore();
+  });
+}
+const partButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-roll]")];
+for (const button of partButtons) {
+  button.addEventListener("click", () => {
+    for (const b of partButtons) b.setAttribute("aria-pressed", String(b === button));
+    roll.setPart(button.dataset.roll as Part);
+  });
+}
+$<HTMLSelectElement>("rollGrid").addEventListener("change", (event) => roll.setGrid(Number((event.target as HTMLSelectElement).value)));
+$("rollUndo").addEventListener("click", () => {
+  sheet.undo();
+  roll.render();
+});
+
+/** Like `refresh`, without redrawing the score, which redraws itself after editing. */
+function refreshBand() {
+  perf = current();
+  player?.update(perf.events, timing());
+}
+
+function renderScoreChoruses() {
+  const make = (id: string, pressed: (c: number) => boolean, act: (c: number) => void) =>
+    $<HTMLDivElement>(id).replaceChildren(
+      ...choruses.map((_, i) => {
+        const button = document.createElement("button");
+        button.textContent = String(i + 1);
+        button.setAttribute("aria-pressed", String(pressed(i + 1)));
+        button.setAttribute("aria-label", `${id === "melodyChorus" ? "Melody in chorus" : "Show chorus"} ${i + 1}`);
+        button.addEventListener("click", () => {
+          act(i + 1);
+          renderScoreChoruses();
+          if (rollMode) roll.render();
+        });
+        return button;
+      }),
+    );
+  make("scoreChorus", (c) => c === Math.min(sheet.chorus(), choruses.length), (c) => sheet.showChorus(c));
+  make("melodyChorus", (c) => melody.choruses.includes(c), (c) => {
+    melody.choruses = melody.choruses.includes(c) ? melody.choruses.filter((x) => x !== c) : [...melody.choruses, c].sort((a, b) => a - b);
+    unsaved ||= Object.keys(melody.bars).length > 0;
+    refreshBand();
+  });
+}
+
+for (const box of document.querySelectorAll<HTMLInputElement>("[data-part]")) {
+  box.addEventListener("change", () => sheet.showPart(box.dataset.part as "melody" | "piano" | "bass", box.checked));
+}
+$("pickupBar").addEventListener("change", () => drawScore());
+
+const soloistSelect = $<HTMLSelectElement>("soloist");
+for (const [value, label] of Object.entries(SOLOISTS)) soloistSelect.add(new Option(label, value));
+
+/** The melody instrument is only loaded once there is a melody. */
+async function prepareSoloist() {
+  if (!player || Object.keys(melody.bars).length === 0) return;
+  try {
+    await player.useSoloist(soloistSelect.value as Soloist);
+  } catch (err) {
+    status.textContent = `Loading failed: ${String(err)}`;
+  }
+}
+soloistSelect.addEventListener("change", () => void prepareSoloist());
+
+$("saveScore").addEventListener("click", () => $("savePiece").click());
+$("clearMelody").addEventListener("click", () => {
+  if (Object.keys(melody.bars).length === 0 || !confirm("Delete the whole melody of this piece?")) return;
+  melody.bars = {};
+  unsaved = true;
+  refresh();
+});
+
+const scoreFile = $<HTMLInputElement>("scoreFile");
+for (const id of ["loadScore", "importPiece"]) $(id).addEventListener("click", () => scoreFile.click());
+scoreFile.addEventListener("change", async () => {
+  const file = scoreFile.files?.[0];
+  scoreFile.value = "";
+  if (!file) return;
+  try {
+    const score = await readScoreFile(new Uint8Array(await file.arrayBuffer()));
+    if (unsaved && !confirm("The written notes are not saved. Load the file anyway?")) return;
+    // Without chord symbols the melody goes over the chords that are on the stand.
+    const chart = (score.chart ?? scheme.form).map((bar) => bar.join(" "));
+    const total = score.chart ? 3 : choruses.length;
+    const next = checkPiece({
+      title: score.title,
+      chart: chart.join(" | "),
+      ending: score.chart ? score.chart[0][0] : scheme.ending,
+      hits: score.chart ? [] : hits,
+      feels: score.chart ? ["swing", "swing", "swing"] : choruses.map((c) => c.drums),
+      melody: { bars: score.bars, choruses: [...new Set([1, total])] },
+    });
+    openOwn(next);
+    unsaved = true;
+    tabs.show("score");
+    const notes = [...score.warnings];
+    if (!score.chart) notes.push("The file has no chord symbols; the chords of the previous piece were kept.");
+    if (score.length > chart.length) notes.push(`Only the first ${chart.length} bars of the melody fit.`);
+    scoreStatus.textContent = [`Loaded “${next.title}”, not saved yet.`, ...notes].join(" ");
+  } catch (err) {
+    const text = err instanceof Error ? err.message : String(err);
+    scoreStatus.textContent = messages.textContent = `Loading failed: ${text}`;
+  }
+});
+
+// --- repertoire -------------------------------------------------------------
+
+const repertoire = createRepertoire({
+  pieces: savedPieces,
+  setlists: savedSetlists,
+  store: (pieces, setlists) => {
+    try {
+      localStorage.setItem(PIECES_KEY, JSON.stringify(pieces));
+      localStorage.setItem(SETLISTS_KEY, JSON.stringify(setlists));
+    } catch {
+      return false;
+    }
+    listPieces(piece ? `my:${piece.title}` : scheme.id);
+    return true;
+  },
+  current: () => (piece && savedPieces().some((p) => p.title === piece!.title) ? piece : undefined),
+  open: (next) => {
+    if (unsaved && !confirm("The written notes are not saved. Leave this piece anyway?")) return;
+    openOwn(structuredClone(next));
+  },
+  onSetlist: () => ($<HTMLSpanElement>("setlistSteps").hidden = !$<HTMLSelectElement>("setlist").value),
+});
+$("previousPiece").addEventListener("click", () => repertoire.step(-1));
+$("nextPiece").addEventListener("click", () => repertoire.step(1));
+
+// Lead-sheet grid: one cell per bar of the form, with its chords and hits.
 const grid = $<HTMLDivElement>("grid");
 function renderGrid() {
-  const hitBars = new Set(defaultArrangement(scheme).hits.map((h) => h.bar));
+  $("songTitle").textContent = piece?.title ?? scheme.title;
+  $("songInfo").textContent = [piece?.composer, piece?.style, piece?.key].filter(Boolean).join(" · ");
   grid.replaceChildren(
     ...scheme.form.map((symbols, i) => {
+      const bar = i + 1;
       const cell = document.createElement("div");
-      cell.className = "cell" + (hitBars.has(i + 1) ? " hit" : "");
-      cell.dataset.bar = String(i + 1);
-      cell.innerHTML = `<span class="n">${i + 1}</span>${symbols.join(" &nbsp; ")}`;
+      cell.className = "cell";
+      cell.dataset.bar = String(bar);
+      const number = document.createElement("span");
+      number.className = "n";
+      number.textContent = String(bar);
+      const chords = document.createElement("div");
+      chords.textContent = symbols.map(prettyChord).join("\u2003");
+      cell.append(number, chords, barRhythm(bar, hits.filter((h) => h.bar === bar), hitChorus, (beat) => stepHit(bar, beat)));
       return cell;
     }),
   );
 }
 
-/** A new chord scheme brings its own feels; a new seed redraws the random chords. */
-function chooseScheme() {
+/** The chorus whose hits the lead sheet shows and edits; 0 means all together. */
+let hitChorus = 0;
+
+function renderHitScope() {
+  if (hitChorus > choruses.length) hitChorus = 0;
+  $<HTMLDivElement>("hitScope").replaceChildren(
+    ...["Every chorus", ...choruses.map((_, i) => String(i + 1))].map((label, chorus) => {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.setAttribute("aria-pressed", String(chorus === hitChorus));
+      if (chorus) button.setAttribute("aria-label", `Chorus ${chorus}`);
+      button.addEventListener("click", () => {
+        hitChorus = chorus;
+        renderHitScope();
+        renderGrid();
+        if (barNow >= 0) markBar(perf.timeline.barAt(barNow * 4).formBar);
+      });
+      return button;
+    }),
+  );
+}
+
+function stepHit(bar: number, beat: number) {
+  hits = cycleHit(hits, bar, beat, hitChorus, choruses.length);
+  refresh();
+  renderGrid();
+  if (barNow >= 0) markBar(perf.timeline.barAt(barNow * 4).formBar);
+}
+
+function markBar(formBar: number) {
+  document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
+  grid.querySelector(`[data-bar="${formBar}"]`)?.classList.add("now");
+}
+
+// --- pieces: built-in schemes, own pieces in this browser, pieces from a link ---
+
+const PIECES_KEY = "jazz-band-pieces";
+const SETLISTS_KEY = "jazz-band-setlists";
+/** The repertoire as last read; a large one is not checked again on every use. */
+let cached: { text: string; pieces: Piece[] } | undefined;
+function savedPieces(): Piece[] {
+  try {
+    const text = localStorage.getItem(PIECES_KEY) ?? "[]";
+    if (cached?.text !== text) {
+      const pieces = (JSON.parse(text) as unknown[]).flatMap((data) => {
+        try {
+          return [checkPiece(data)];
+        } catch {
+          return [];
+        }
+      });
+      cached = { text, pieces };
+    }
+    return cached.pieces;
+  } catch {
+    return [];
+  }
+}
+function savedSetlists(): Setlists {
+  try {
+    return checkSetlists(JSON.parse(localStorage.getItem(SETLISTS_KEY) ?? "{}"));
+  } catch {
+    return {};
+  }
+}
+
+/** The own piece being played, or undefined for a built-in scheme. */
+let piece: Piece | undefined;
+const messages = $<HTMLSpanElement>("pieceStatus");
+
+function listPieces(selectedValue: string) {
+  const own = [...savedPieces()].sort((a, b) => a.title.localeCompare(b.title));
+  const group = document.createElement("optgroup");
+  group.label = "My pieces";
+  group.append(...own.map((p) => new Option(p.title, `my:${p.title}`)));
+  schemeSelect.replaceChildren(...[...SCHEMES, randomScheme(0)].map((s) => new Option(s.title, s.id)), ...(own.length ? [group] : []));
+  if (piece && !savedPieces().some((p) => p.title === piece!.title)) {
+    schemeSelect.add(new Option(`Not saved: ${piece.title}`, `my:${piece.title}`));
+  }
+  schemeSelect.value = selectedValue;
+  $<HTMLButtonElement>("deletePiece").disabled = !savedPieces().some((p) => p.title === piece?.title);
+}
+
+/** Puts a scheme or an own piece on the stand. */
+function openPiece(next: Scheme, nextPiece?: Piece) {
   player?.stop();
-  const fresh = schemeSelect.value === "random" ? randomScheme(Number(seedInput.value) || 0) : SCHEMES.find((s) => s.id === schemeSelect.value)!;
-  scheme = fresh;
-  ({ choruses, curves } = defaultArrangement(scheme, preset(), shape));
+  scheme = next;
+  piece = nextPiece;
+  const arrangement = defaultArrangement(scheme, preset(), shape);
+  choruses = nextPiece ? nextPiece.feels.map((feel) => ({ bass: feel, drums: feel })) : arrangement.choruses;
+  curves = structuredClone(nextPiece?.curves ?? presetCurves(preset(), choruses.length, scheme.form.length, shape));
+  hits = nextPiece ? [...nextPiece.hits] : arrangement.hits;
   selected = 0;
+  hitChorus = 0;
+  melody = structuredClone(nextPiece?.melody ?? { bars: {}, choruses: [1, choruses.length] });
+  edits = structuredClone(nextPiece?.edits ?? emptyEdits());
+  unsaved = false;
+  sheet.reset();
+  $<HTMLInputElement>("pickupBar").checked = !!melody.bars[0];
+  renderHitScope();
   renderGrid();
   ended();
+  lanes.draw();
+  listPieces(nextPiece ? `my:${nextPiece.title}` : next.id);
+  if (nextPiece?.tempo) {
+    tempoInput.value = tempoSlider.value = String(Math.min(320, Math.max(60, nextPiece.tempo)));
+    updateSwingDisplay();
+    perf = current();
+  }
+  messages.textContent = "";
+  void prepareSound();
 }
+
+function openOwn(own: Piece) {
+  const feels = [own.feels[0], own.feels[1] ?? own.feels[0], own.feels[2] ?? own.feels[0]] as Scheme["feels"];
+  openPiece({ id: `my:${own.title}`, title: own.title, form: parseChart(own.chart), ending: own.ending, feels }, own);
+}
+
+/** A new chord scheme brings its own feels; a new seed redraws the random chords. */
+function chooseScheme() {
+  if (unsaved && !confirm("The written notes are not saved. Leave this piece anyway?")) {
+    schemeSelect.value = piece ? `my:${piece.title}` : scheme.id;
+    return;
+  }
+  const value = schemeSelect.value;
+  const own = savedPieces().find((p) => `my:${p.title}` === value);
+  if (own) return openOwn(own);
+  if (value === "random") return openPiece(randomScheme(Number(seedInput.value) || 0));
+  const builtIn = SCHEMES.find((s) => s.id === value);
+  if (builtIn) openPiece(builtIn);
+}
+
+/** What is on the stand now, as a piece that can be saved or passed on. */
+function currentPiece(title: string): Piece {
+  const { composer, style, key, tags } = piece ?? {};
+  return {
+    composer,
+    style,
+    key,
+    tags,
+    tempo: piece ? timing().tempo : undefined,
+    title,
+    chart: scheme.form.map((bar) => bar.join(" ")).join(" | "),
+    ending: scheme.ending,
+    hits,
+    feels: choruses.map((c) => c.drums),
+    curves,
+    melody,
+    edits,
+  };
+}
+
+const editor = $<HTMLDivElement>("editor");
+const titleInput = $<HTMLInputElement>("pieceTitle");
+const chartInput = $<HTMLTextAreaElement>("chart");
+const endingInput = $<HTMLInputElement>("ending");
+
+function showEditor(title: string, chart: string, ending: string) {
+  titleInput.value = title;
+  chartInput.value = chart;
+  endingInput.value = ending;
+  $<HTMLParagraphElement>("editorError").textContent = "";
+  editor.hidden = false;
+  chartInput.focus();
+}
+
+$("editPiece").addEventListener("click", () => {
+  const chart = scheme.form.map((bar) => bar.join(" "));
+  const lines = chart.flatMap((_, i) => (i % 4 === 0 ? [chart.slice(i, i + 4).join(" | ")] : []));
+  showEditor(piece?.title ?? `${scheme.title} (copy)`, lines.join("\n"), scheme.ending);
+});
+$("newPiece").addEventListener("click", () => showEditor("New piece", "Cm7 | F7 | Bbmaj7 | Bbmaj7", "Bbmaj7"));
+$("cancelPiece").addEventListener("click", () => (editor.hidden = true));
+$("applyPiece").addEventListener("click", () => {
+  try {
+    const form = parseChart(chartInput.value);
+    // Hits and curves stay when only chords change; curves need the same length.
+    const sameLength = form.length === scheme.form.length;
+    const next = checkPiece({
+      ...currentPiece(titleInput.value),
+      chart: form.map((bar) => bar.join(" ")).join(" | "),
+      ending: endingInput.value,
+      curves: sameLength ? curves : undefined,
+    });
+    editor.hidden = true;
+    openOwn(next);
+    tabs.show("play");
+    messages.textContent = "Not saved yet.";
+  } catch (err) {
+    $<HTMLParagraphElement>("editorError").textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+$("savePiece").addEventListener("click", () => {
+  const title = piece?.title ?? `${scheme.title} (copy)`;
+  const own = checkPiece(currentPiece(title));
+  try {
+    localStorage.setItem(PIECES_KEY, JSON.stringify([...savedPieces().filter((p) => p.title !== own.title), own]));
+  } catch {
+    messages.textContent = "This browser does not allow saving.";
+    return;
+  }
+  piece = own;
+  unsaved = false;
+  $<HTMLParagraphElement>("scoreStatus").textContent = `Saved in this browser as “${own.title}”.`;
+  listPieces(`my:${own.title}`);
+  messages.textContent = `Saved in this browser as “${own.title}”.`;
+});
+$("deletePiece").addEventListener("click", () => {
+  if (!piece || !confirm(`Delete “${piece.title}” from this browser?`)) return;
+  localStorage.setItem(PIECES_KEY, JSON.stringify(savedPieces().filter((p) => p.title !== piece!.title)));
+  openPiece(SCHEMES[0]);
+});
+$("copyLink").addEventListener("click", async () => {
+  const link = `${location.origin}${location.pathname}#p=${encodePiece(currentPiece(piece?.title ?? scheme.title))}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    messages.textContent = "Link copied.";
+  } catch {
+    history.replaceState(null, "", link);
+    messages.textContent = "Copy the address from the address bar.";
+  }
+});
+
+/** Opens the piece a link carries after "#p=". */
+function openFromAddress() {
+  if (!location.hash.startsWith("#p=")) return;
+  try {
+    openOwn(decodePiece(location.hash.slice(3)));
+    messages.textContent = "Opened from a link; not saved.";
+  } catch {
+    messages.textContent = "The link does not contain a readable piece.";
+  }
+  history.replaceState(null, "", location.pathname);
+}
+window.addEventListener("hashchange", openFromAddress);
 
 /** Loads the sound that the chosen instrument and feel need. */
 async function prepareSound() {
@@ -178,16 +820,14 @@ async function prepareSound() {
   status.textContent = "Loading sound …";
   try {
     await player.useSound(sound);
+    await prepareSoloist();
     status.textContent = "Ready.";
   } catch (err) {
     status.textContent = `Loading failed: ${String(err)}`;
   }
 }
 
-schemeSelect.addEventListener("change", () => {
-  chooseScheme();
-  void prepareSound();
-});
+schemeSelect.addEventListener("change", chooseScheme);
 compSelect.addEventListener("change", async () => {
   player?.stop();
   ended();
@@ -205,9 +845,7 @@ $("load").addEventListener("click", async () => {
     status.textContent = `Loading failed: ${String(err)}`;
     return;
   }
-  document.querySelectorAll<HTMLInputElement>(".vol").forEach((input) => {
-    player!.setVolume(input.dataset.inst as Instrument, Number(input.value));
-  });
+  player.setMix(mix);
   await prepareSound();
   $<HTMLButtonElement>("play").disabled = false;
   $<HTMLButtonElement>("stop").disabled = false;
@@ -246,6 +884,7 @@ function rate(verdict: Rating["verdict"], instrument?: Instrument) {
     formBar: bar.formBar,
     beat: 1 + (at % 4),
     expression: bar.expression,
+    rules: changedRules(),
     events,
   });
   showRatings();
@@ -256,8 +895,30 @@ for (const button of markButtons) {
   );
 }
 document.addEventListener("keydown", (event) => {
-  const typing = event.target instanceof HTMLInputElement && event.target.type === "number";
+  const typing =
+    event.target instanceof HTMLTextAreaElement ||
+    (event.target instanceof HTMLInputElement && (event.target.type === "number" || event.target.type === "text"));
+  // In the score, the keys write notes.
+  if (!typing && tabs.active() === "score" && !(event.target instanceof HTMLSelectElement)) {
+    let used = false;
+    if (!rollMode) used = sheet.key(event, !!player?.playing);
+    else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+      sheet.undo();
+      roll.render();
+      used = true;
+    } else if (!event.metaKey && !event.ctrlKey && !event.altKey) used = roll.key(event);
+    if (used) return event.preventDefault();
+  }
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || typing) return;
+  if (/^[1-9]$/.test(event.key)) return void tabs.showAt(Number(event.key) - 1);
+  // Space starts and stops, unless a focused control uses it itself.
+  const onControl = event.target instanceof Element && event.target.closest("button:not([role=tab]), input, select, a");
+  if (event.key === " " && !onControl) {
+    event.preventDefault();
+    const button = $<HTMLButtonElement>(player?.playing ? "stop" : "play");
+    button.click();
+    return;
+  }
   markButtons.find((b) => b.dataset.key === event.key.toLowerCase())?.click();
 });
 $("undoRating").addEventListener("click", () => showRatings(removeLastRating()));
@@ -276,10 +937,32 @@ function ended() {
   beatNow = -1;
   barNow = -1;
   lanes.setPlayhead(-1);
+  sheet.setSounding(-1);
+  roll.setSounding(-1);
+  rhythmbook.setPlaying("");
   document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
   position.textContent = "";
   perf = current();
   renderChoruses();
+  showNow(0);
+}
+
+/** Turns to the sounding chorus and marks its bar. */
+let followed = -1;
+function followScore(songBeat: number) {
+  if (!$<HTMLInputElement>("followScore").checked) return;
+  const bar = perf.timeline.barAt(songBeat);
+  const chorus = Math.min(bar.chorus + 1, choruses.length);
+  if (chorus !== sheet.chorus()) {
+    sheet.showChorus(chorus);
+    renderScoreChoruses();
+    if (rollMode) roll.render();
+  }
+  const formBar = bar.isEnding ? scheme.form.length + 1 : bar.formBar;
+  if (rollMode) roll.setSounding(formBar);
+  const mark = sheet.setSounding(formBar);
+  if (formBar !== followed) mark?.scrollIntoView({ block: "nearest" });
+  followed = formBar;
 }
 
 $("play").addEventListener("click", () => {
@@ -289,7 +972,10 @@ $("play").addEventListener("click", () => {
   player.onBeat = (beat) => {
     const songBeat = beat - perf.songStart;
     beatNow = songBeat;
+    if (lensVisible() && songBeat >= 0 && $<HTMLInputElement>("followLens").checked) lens.follow(songBeat);
     if (songBeat >= 0) lanes.setPlayhead(songBeat / 4);
+    if (songBeat >= 0 && tabs.active() === "score") followScore(songBeat);
+    if (songBeat >= 0 && (tabs.active() === "play" || tabs.active() === "rhythm")) showNow(songBeat);
     if (songBeat < 0) {
       position.textContent = `Count-in: ${Math.floor(beat) + 1}`;
       return;
@@ -297,17 +983,18 @@ $("play").addEventListener("click", () => {
     const bar = perf.timeline.barAt(songBeat);
     if (bar.index === barNow) return;
     barNow = bar.index;
-    document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
     strip.querySelectorAll("button").forEach((b, i) => b.classList.toggle("playing", i === bar.chorus));
     if (bar.isEnding) {
+      markBar(0);
       position.textContent = "Ending";
       return;
     }
     const feel = FEEL_NAMES[bar.plan.drums];
     position.textContent = `Chorus ${bar.chorus + 1} of ${choruses.length} · bar ${bar.formBar} · ${feel}`;
-    grid.querySelector(`[data-bar="${bar.formBar}"]`)?.classList.add("now");
+    markBar(bar.formBar);
   };
   player.onEnd = ended;
+  void prepareSoloist();
   markButtons.forEach((b) => (b.disabled = false));
   player.play(perf.events, timing());
   renderChoruses();
@@ -320,7 +1007,8 @@ $("stop").addEventListener("click", () => {
 
 $("newSeed").addEventListener("click", () => {
   seedInput.value = String(Math.floor(Math.random() * 100000));
-  if (scheme.id === "random") chooseScheme();
+  if (scheme.id === "random") openPiece(randomScheme(Number(seedInput.value) || 0));
+  else refresh();
 });
 
 $("midi").addEventListener("click", () => {
@@ -333,11 +1021,91 @@ $("midi").addEventListener("click", () => {
   URL.revokeObjectURL(url);
 });
 
-document.querySelectorAll<HTMLInputElement>(".vol").forEach((input) =>
-  input.addEventListener("input", () => player?.setVolume(input.dataset.inst as Instrument, Number(input.value))),
-);
-for (const el of [tempoInput, swingInput, swingAuto]) el.addEventListener("input", updateSwingDisplay);
+// Tempo and swing also change while playing.
+function timeChanged() {
+  updateSwingDisplay();
+  player?.update(perf.events, timing());
+}
+tempoSlider.addEventListener("input", () => {
+  tempoInput.value = tempoSlider.value;
+  timeChanged();
+});
+tempoInput.addEventListener("change", () => {
+  tempoInput.value = String(timing().tempo);
+  tempoSlider.value = tempoInput.value;
+  timeChanged();
+});
+for (const el of [swingInput, swingAuto]) el.addEventListener("input", timeChanged);
+seedInput.addEventListener("change", () => {
+  if (scheme.id === "random") openPiece(randomScheme(Number(seedInput.value) || 0));
+  else refresh();
+});
+
+// --- the chord and the rhythm of the moment ---------------------------------
+
+const rhythmbook = createRhythmbook($<HTMLDivElement>("rhythmBook"), rhythm, () => {
+  try {
+    localStorage.setItem(RHYTHM_KEY, JSON.stringify(rhythm));
+  } catch {
+    // Saving is optional.
+  }
+  scheduleRefresh();
+});
+
+let shownRhythm = "";
+/** The sounding chord, the next one, and what the chord instrument plays in these two bars. */
+function showNow(songBeat: number) {
+  const beat = Math.max(0, Math.min(songBeat, perf.timeline.length - 1));
+  const bar = perf.timeline.barAt(beat);
+  const chord = perf.timeline.chordAt(beat).symbol;
+  const next = perf.timeline.chordAt(perf.timeline.nextChangeAfter(beat)).symbol;
+  $("nowChord").textContent = prettyChord(chord);
+  $("nextChord").textContent = next === chord ? "" : `then ${prettyChord(next)}`;
+
+  const phrase = perf.phrases.find((p) => bar.index >= p.startBar && bar.index < p.startBar + p.bars.length);
+  rhythmbook.setPlaying(player?.playing && phrase ? phrase.figure : "");
+  const from = (bar.index - (phrase ? (bar.index - phrase.startBar) % 2 : 0)) * BEATS_PER_BAR;
+  // The strokes as they are played, hits included, not the figure they came from.
+  const strokes = new Map<number, number>();
+  for (const e of perf.events) {
+    const at = e.beat - perf.songStart - from;
+    // A chord pushed in just before the window is shown as held into it.
+    if (e.instrument !== "piano" || at < -0.5 || at >= 8 - 0.25) continue;
+    const eighth = Math.round(at * 2);
+    strokes.set(eighth, Math.max(strokes.get(eighth) ?? 1, Math.max(1, Math.round(e.duration * 2))));
+  }
+  const stabs = [...strokes].sort((a, b) => a[0] - b[0]) as Stab[];
+  const at = player?.playing && songBeat >= 0 ? Math.floor((beat - from) * 2) : -1;
+  const key = `${from}|${JSON.stringify(stabs)}`;
+  if (key !== shownRhythm) {
+    shownRhythm = key;
+    $("nowRhythm").replaceChildren(figurePicture(stabs));
+  }
+  [...$("nowRhythm").firstElementChild!.children].forEach((cell, i) => cell.classList.toggle("cursor-cell", i === at));
+}
+
+// --- views, theme and keys --------------------------------------------------
+
+const tabs = createTabs($("tabs"), (view) => {
+  // Canvases and meters can only be drawn while their view is visible.
+  if (view === "library") repertoire.render();
+  if (view === "style") lanes.draw();
+  if (view === "score") {
+    renderScoreChoruses();
+    drawScore();
+  }
+  if (view === "rhythm") rhythmbook.render();
+  if (view === "voicings") showLens();
+  if (view === "mixer") drawMeters();
+});
+createTheme($<HTMLSelectElement>("theme"), () => lanes.draw());
+showNow(0);
 updateSwingDisplay();
 renderChoruses();
+renderHitScope();
 renderGrid();
 lanes.draw();
+listPieces(scheme.id);
+rulesChanged();
+tabs.restore();
+openFromAddress();

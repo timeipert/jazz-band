@@ -3,6 +3,11 @@
 import { generateBass } from "./bass";
 import { generateDrums } from "./drums";
 import { generateComping } from "./comping";
+import type { Voicing } from "./comping";
+import { DEFAULT_WEIGHTS } from "./rules";
+import type { RuleWeights } from "./rules";
+import type { RhythmSettings } from "./figures";
+import { applyEdits, emptyEdits, melodyNotes } from "./score";
 import { planPhrases } from "./plan";
 import type { Phrase } from "./plan";
 import { createRng, streamSeed } from "./rng";
@@ -20,29 +25,52 @@ export interface Performance {
   songStart: number;
   /** Total length in beats, count-in included. */
   totalBeats: number;
+  /** Every chord of the chord instrument with the reasons for its voicing, in order. */
+  voicings: Voicing[];
 }
 
 export interface PerformOptions {
   /** Which chord instrument comps; default is the acoustic piano. */
   comp?: CompInstrument;
+  /** Strength of each voicing rule (rules.ts); default: all at 1. */
+  rules?: RuleWeights;
+  /** The pianist's figures and articulation (figures.ts). */
+  rhythm?: RhythmSettings;
 }
 
 export function perform(song: Song, arrangement: Arrangement, seed: number, options: PerformOptions = {}): Performance {
   const timeline = buildTimeline(song, arrangement);
-  const phrases = planPhrases(timeline, createRng(streamSeed(seed, "plan")));
-  const bass = generateBass(timeline, createRng(streamSeed(seed, "bass")), phrases);
-  const piano = generateComping(timeline, createRng(streamSeed(seed, "piano")), phrases, options.comp);
+  const phrases = planPhrases(timeline, createRng(streamSeed(seed, "plan")), options.rhythm);
+  const edits = arrangement.edits ?? emptyEdits();
+  const bass = applyEdits(generateBass(timeline, createRng(streamSeed(seed, "bass")), phrases), edits.bass, "bass", timeline.bars);
+  const voicings: Voicing[] = [];
+  const comping = generateComping(timeline, createRng(streamSeed(seed, "piano")), phrases, options.comp, options.rules ?? DEFAULT_WEIGHTS, voicings, options.rhythm);
+  const piano = applyEdits(comping, edits.piano, "piano", timeline.bars);
   // The drummer listens to the pianist, so the drums are generated after the piano.
   const stabs = [...new Set(piano.filter((e) => e.tag === undefined).map((e) => e.beat))];
   const drums = generateDrums(timeline, createRng(streamSeed(seed, "drums")), arrangement.countInBars, stabs, phrases);
 
   const songStart = arrangement.countInBars * BEATS_PER_BAR;
-  const events = [...bass, ...drums, ...piano]
+  const tune: NoteEvent[] = !arrangement.melody
+    ? []
+    : melodyNotes(arrangement.melody, song.form.length, arrangement.choruses.length)
+        // A pickup may sound in the count-in, but not before it.
+        .filter((n) => n.beat >= -songStart)
+        .map((n) => ({
+          instrument: "melody",
+          beat: n.beat,
+          duration: n.duration * 0.95,
+          midi: n.midi,
+          velocity: 84,
+          jitterMs: 0,
+          bar: Math.floor(n.beat / BEATS_PER_BAR),
+        }));
+  const events = [...bass, ...drums, ...piano, ...tune]
     .map((e) => {
       const straight = e.beat >= 0 ? timeline.barAt(e.beat).straight : 0;
       return { ...e, beat: e.beat + songStart, ...(straight ? { straight } : {}) };
     })
     .sort((a, b) => a.beat - b.beat || a.instrument.localeCompare(b.instrument));
 
-  return { events, timeline, phrases, songStart, totalBeats: songStart + timeline.length };
+  return { events, timeline, phrases, songStart, totalBeats: songStart + timeline.length, voicings };
 }

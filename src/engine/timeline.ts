@@ -3,7 +3,7 @@
 
 import { parseChord } from "./chords";
 import { BEATS_PER_BAR } from "./types";
-import type { Arrangement, Bar, Chord, ChorusPlan, Expression, Feel, ResolvedHit, Song } from "./types";
+import type { Arrangement, Bar, Chord, ChorusPlan, Expression, Feel, HitStrength, ResolvedHit, Song } from "./types";
 
 export interface Timeline {
   bars: Bar[];
@@ -59,15 +59,23 @@ export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
   const length = bars.length * BEATS_PER_BAR;
   const endingStart = (bars.length - 1) * BEATS_PER_BAR;
 
-  const hits: ResolvedHit[] = [];
+  // A hit sounds at its place in the form in each chorus it is meant for.
+  const beats = new Map<number, HitStrength>();
   for (let chorus = 0; chorus < arrangement.choruses.length; chorus++) {
     for (const hit of arrangement.hits) {
-      const beat = (chorus * formBars.length + hit.bar - 1) * BEATS_PER_BAR + hit.beat;
-      // A hit within the last beat before the ending anticipates the final chord.
-      hits.push({ beat, final: beat >= endingStart - 1 && beat < endingStart });
+      if (hit.bar <= formBars.length && (hit.choruses?.includes(chorus + 1) ?? true)) beats.set((chorus * formBars.length + hit.bar - 1) * BEATS_PER_BAR + hit.beat, hit.strength ?? 2);
     }
   }
-  hits.sort((a, b) => a.beat - b.beat);
+  const hits: ResolvedHit[] = [...beats]
+    .sort(([a], [b]) => a - b)
+    .map(([beat, strength], i, all) => {
+      const next = all[i + 1]?.[0];
+      // The last hit within the final beat anticipates the closing chord.
+      const final = beat >= endingStart - 1 && beat < endingStart && next === undefined;
+      // A light accent does not stop the time.
+      const length = final ? BEATS_PER_BAR + 0.5 : Math.min(strength === 1 ? 0.5 : 1, (next ?? Infinity) - beat);
+      return { beat, final, length, strength };
+    });
 
   // Flat list of chord changes for fast lookup.
   const changes = bars.flatMap((bar) =>
@@ -109,9 +117,9 @@ export function inHitWindow(hits: ResolvedHit[], beat: number, before = 0, after
   return hits.some((hit) => beat >= hit.beat - before - 1e-9 && beat < hit.beat + after - 1e-9 && beat !== hit.beat);
 }
 
-/** How long the band holds a hit, in beats. A final hit rings through the ending bar. */
+/** How long the band holds a hit, in beats. */
 export function hitLength(hit: ResolvedHit): number {
-  return hit.final ? BEATS_PER_BAR + 0.5 : 1;
+  return hit.length;
 }
 
 function barExpression(arrangement: Arrangement, bar: number): Expression {

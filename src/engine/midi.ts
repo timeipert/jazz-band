@@ -20,8 +20,8 @@ export const GM_DRUMS: Record<DrumPiece, number> = {
   rideBell: 53,
 };
 
-const CHANNEL: Record<Instrument, number> = { piano: 0, bass: 1, drums: 9 };
-const PROGRAM: Record<Instrument, number> = { piano: 0, bass: 32, drums: 0 };
+const CHANNEL: Record<Instrument, number> = { piano: 0, bass: 1, drums: 9, melody: 2 };
+const PROGRAM: Record<Instrument, number> = { piano: 0, bass: 32, drums: 0, melody: 11 };
 
 function varLen(n: number): number[] {
   const bytes = [n & 0x7f];
@@ -61,7 +61,9 @@ export function toMidi(events: NoteEvent[], opts: TimingOptions): Uint8Array<Arr
     { tick: 0, bytes: [0xff, 0x58, 0x04, 4, 2, 24, 8] },
   ]);
 
-  const tracks = (["piano", "bass", "drums"] as Instrument[]).map((instrument) => {
+  const tracks = (["piano", "bass", "drums", "melody"] as Instrument[])
+    .filter((instrument) => instrument !== "melody" || events.some((e) => e.instrument === "melody"))
+    .map((instrument) => {
     const ch = CHANNEL[instrument];
     const messages: { tick: number; bytes: number[] }[] = [
       { tick: 0, bytes: nameEvent(instrument) },

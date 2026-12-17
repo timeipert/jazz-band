@@ -7,42 +7,186 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <main>
-      <h1>Jazz band <span class="sub">listening prototype</span></h1>
-      <div class="controls">
+    <header>
+      <div class="bar">
+        <h1>Jazz band <span class="sub">listening prototype</span></h1>
         <label>Chords <select id="scheme"></select></label>
-        <label>Comping <select id="comp">
+        <label>Instrument <select id="comp">
           <option value="piano">Piano</option>
           <option value="epiano">Electric piano</option>
           <option value="guitar">Guitar, comping</option>
           <option value="guitar-four">Guitar, four to the bar</option>
         </select></label>
+        <label>Theme <select id="theme">
+          <option value="auto">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select></label>
       </div>
-      <p class="plan">Hit on the “and” of 4 in the last bar of the form</p>
+      <nav id="tabs" role="tablist" aria-label="Views">
+        <button role="tab" data-view="play">Play <kbd>1</kbd></button>
+        <button role="tab" data-view="library">Library <kbd>2</kbd></button>
+        <button role="tab" data-view="song">Song <kbd>3</kbd></button>
+        <button role="tab" data-view="score">Score <kbd>4</kbd></button>
+        <button role="tab" data-view="rhythm">Rhythm <kbd>5</kbd></button>
+        <button role="tab" data-view="style">Style <kbd>6</kbd></button>
+        <button role="tab" data-view="mixer">Mixer <kbd>7</kbd></button>
+        <button role="tab" data-view="voicings">Voicings <kbd>8</kbd></button>
+      </nav>
+    </header>
 
-      <div class="transport">
-        <button id="play" disabled>Play</button>
-        <button id="stop" disabled>Stop</button>
-        <button id="midi">Export MIDI</button>
-        <span id="status">Click “Load sounds” to start.</span>
-        <button id="load">Load sounds</button>
-      </div>
+    <main>
+      <section id="view-play" class="view" role="tabpanel" aria-label="Play">
+        <div class="title"><h2 id="songTitle"></h2><span id="songInfo" class="hint"></span></div>
+        <div class="now-panel">
+          <div class="now-chord"><span id="nowChord">–</span><span id="nextChord" class="hint"></span></div>
+          <div class="now-rhythm"><span class="hint">What the chord instrument strikes in these two bars</span><div id="nowRhythm"></div></div>
+        </div>
+        <div class="controls"><span>Hits in chorus</span><div id="hitScope" class="strip"></div></div>
+        <div id="grid" class="grid"></div>
+        <p class="hint">Hits: click a position under a bar to step through light accent, hit, big hit with cymbal, off.
+          The whole band plays it. Choose a chorus above to set its hits alone; with “Every chorus” a small number
+          under a position names the choruses that have it.</p>
+        <h2>Listening marks</h2>
+        <p class="hint">Mark a single spot the moment it sounds. Only that spot is judged.</p>
+        <div class="controls marks">
+          <button data-verdict="good" data-key="g" disabled>Good here (G)</button>
+          <button data-verdict="odd" data-key="o" disabled>Odd here (O)</button>
+          <button data-verdict="odd" data-instrument="piano" data-key="p" disabled>Odd piano (P)</button>
+          <button data-verdict="odd" data-instrument="bass" data-key="b" disabled>Odd bass (B)</button>
+          <button data-verdict="odd" data-instrument="drums" data-key="d" disabled>Odd drums (D)</button>
+        </div>
+        <div class="controls">
+          <span id="ratingCount"></span>
+          <button id="undoRating">Undo last mark</button>
+          <button id="exportRatings">Export ratings</button>
+        </div>
+      </section>
 
-      <div class="controls">
-        <label>Tempo <input id="tempo" type="number" min="60" max="320" value="140" /> bpm</label>
-        <label>Seed <input id="seed" type="number" value="1" /> <button id="newSeed">New</button></label>
-        <label>Swing <input id="swing" type="range" min="50" max="75" value="66" /> <output id="swingOut"></output>
-          <input id="swingAuto" type="checkbox" checked /> auto</label>
-      </div>
+      <section id="view-library" class="view" role="tabpanel" aria-label="Library" hidden>
+        <div class="controls">
+          <label>Search <input id="search" type="text" placeholder="title, composer, style, tag" /></label>
+          <label>Tag <select id="tagFilter"></select></label>
+          <label>Setlist <select id="setlist"></select></label>
+          <button id="newList">New setlist</button>
+        </div>
+        <fieldset id="currentPiece" class="current">
+          <legend id="currentTitle"></legend>
+          <label>Tags <input id="pieceTags" type="text" placeholder="separated by commas" /></label>
+          <select id="addToList" aria-label="Add to setlist"><option value="">Add to setlist …</option></select>
+          <button id="moveUp">Move up</button>
+          <button id="moveDown">Move down</button>
+          <button id="removeFromList">Remove from setlist</button>
+          <button id="deleteList">Delete setlist</button>
+        </fieldset>
+        <p class="hint"><span id="pieceCount"></span></p>
+        <div id="pieceList" class="pieces"></div>
+        <h2>Import and backup</h2>
+        <p class="hint">Paste <code>irealb://</code> links (a song or a playlist), or load a file that iReal Pro exported.
+          Charts stay in this browser. They are reduced to 4/4 with at most two chords per bar.</p>
+        <textarea id="irealText" rows="3" spellcheck="false" aria-label="iReal links"></textarea>
+        <div class="controls">
+          <button id="importLinks">Import links</button>
+          <button id="importFile">Load file</button>
+          <input id="libraryFile" type="file" accept=".html,.htm,.txt,.json" hidden />
+          <button id="exportLibrary">Save a backup</button>
+          <button id="deleteShown">Delete the pieces shown</button>
+        </div>
+        <p id="libraryStatus" class="hint" role="status"></p>
+      </section>
 
-      <div class="controls">
-        <label>Chords <input class="vol" data-inst="piano" type="range" min="0" max="127" value="100" /></label>
-        <label>Bass <input class="vol" data-inst="bass" type="range" min="0" max="127" value="58" /></label>
-        <label>Drums <input class="vol" data-inst="drums" type="range" min="0" max="127" value="118" /></label>
-      </div>
+      <section id="view-song" class="view" role="tabpanel" aria-label="Song" hidden>
+        <h2>Own pieces</h2>
+        <div class="controls">
+          <button id="newPiece">New piece</button>
+          <button id="editPiece">Edit chords</button>
+          <button id="savePiece">Save</button>
+          <button id="copyLink">Copy link</button>
+          <button id="deletePiece" disabled>Delete</button>
+          <button id="midi">Export MIDI</button>
+          <button id="importPiece">Load MusicXML</button>
+          <span id="pieceStatus" role="status"></span>
+        </div>
+        <div id="editor" class="editor" hidden>
+          <label>Title <input id="pieceTitle" type="text" maxlength="80" /></label>
+          <label>Chords: bars separated by | or a new line, one or two chords per bar
+            <textarea id="chart" rows="8" spellcheck="false"></textarea></label>
+          <label>Final chord <input id="ending" type="text" maxlength="10" /></label>
+          <p class="hint">For example: F7 | Bb7 | Cm7 F7. Known: 7, 9, 13, 7b9, 7alt, m7, m9, maj7, 6, m7b5, dim7.</p>
+          <p id="editorError" class="error" role="alert"></p>
+          <div class="controls"><button id="applyPiece">Use these chords</button><button id="cancelPiece">Cancel</button></div>
+        </div>
+        <h2>Sounds</h2>
+        <p class="hint">Samples are loaded from their public hosts: Splendid Grand Piano (public domain), D. Smolken
+          double bass (CC0), Versilian Community Sample Library (CC0), and the MusyngKite soundfont from
+          <a href="https://github.com/gleitz/midi-js-soundfonts">midi-js-soundfonts</a>
+          (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>) for electric piano and guitar.</p>
+      </section>
 
-      <section class="shape">
-        <h2>Form and playing style</h2>
+      <section id="view-score" class="view" role="tabpanel" aria-label="Score" hidden>
+        <div class="controls">
+          <div class="segmented" role="group" aria-label="Kind of view">
+            <button id="modeSheet" aria-pressed="true">Lead sheet</button><button id="modeRoll" aria-pressed="false">Note editor</button>
+          </div>
+          <span>Chorus</span><div id="scoreChorus" class="strip"></div>
+          <label><input id="followScore" type="checkbox" checked /> Follow the music</label>
+        </div>
+
+        <div id="sheetMode">
+          <div class="controls">
+            <label><input type="checkbox" data-part="melody" checked /> Melody</label>
+            <label><input type="checkbox" data-part="piano" /> Chord part</label>
+            <label><input type="checkbox" data-part="bass" /> Bass</label>
+            <label>Look <select id="scoreLook"><option value="hand">hand-written</option><option value="print">engraved</option></select></label>
+            <label>Size <input id="zoom" type="range" min="0.8" max="1.8" step="0.1" value="1.2" /></label>
+          </div>
+          <div id="noteTools" class="tools" role="toolbar" aria-label="Note entry"></div>
+          <div id="score" class="score paper"></div>
+          <details class="hint">
+            <summary>Writing into the lead sheet with the keyboard</summary>
+            Click into a staff to write a note of the chosen length, or to select one. Then: letters a–g write that note
+            and move on, 1–5 set the length, “.” dot, “t” triplet, “r” rest, arrows move and change the pitch
+            (Shift: octave), Backspace deletes. In the chord staff a click or letter adds a note to the chord.
+          </details>
+        </div>
+
+        <div id="rollMode" hidden>
+          <div class="controls">
+            <div class="segmented" role="group" aria-label="Part to edit">
+              <button data-roll="melody" aria-pressed="true">Melody</button><button data-roll="piano" aria-pressed="false">Chord part</button><button data-roll="bass" aria-pressed="false">Bass</button>
+            </div>
+            <label>Grid <select id="rollGrid"><option value="6">eighths</option><option value="4">triplets</option><option value="3">sixteenths</option><option value="12">quarters</option></select></label>
+            <button id="rollUndo">Undo</button>
+          </div>
+          <p class="hint">Drag on an empty spot to draw a note. Drag a note to move it, its right end to change its length.
+            Double-click deletes; arrow keys move the selected note. A changed bar of chords or bass stays as written.</p>
+          <div id="roll" class="roll"></div>
+        </div>
+
+        <p id="scoreStatus" class="hint" role="status"></p>
+        <h2>Melody and files</h2>
+        <div class="controls">
+          <label>Played on <select id="soloist"></select></label>
+          <span>Melody in chorus</span><div id="melodyChorus" class="strip"></div>
+          <label><input id="pickupBar" type="checkbox" /> Pickup bar</label>
+        </div>
+        <div class="controls">
+          <button id="saveScore">Save piece</button>
+          <button id="loadScore">Load MusicXML</button>
+          <input id="scoreFile" type="file" accept=".musicxml,.xml,.mxl" hidden />
+          <button id="clearMelody">Delete melody</button>
+        </div>
+      </section>
+
+      <section id="view-rhythm" class="view" role="tabpanel" aria-label="Rhythm" hidden>
+        <p class="hint">The chord instrument plays two-bar figures. Each box is an eighth; numbers are beats; a filled box
+          is a stroke, the lighter boxes after it show how long it is held. The figure that is sounding is framed. Switch
+          off what does not suit, or listen to one figure alone.</p>
+        <div id="rhythmBook"></div>
+      </section>
+
+      <section id="view-style" class="view" role="tabpanel" aria-label="Style" hidden>
+        <h2>Choruses</h2>
         <div class="choruses">
           <div id="choruses" class="strip"></div>
           <button id="addChorus" title="Add a chorus">+</button>
@@ -52,34 +196,70 @@
           <label>Bass <select id="bassFeel"><option value="swing">swing</option><option value="halftime">half-time</option><option value="bossa">bossa nova</option></select></label>
           <label>Drums <select id="drumFeel"><option value="swing">swing</option><option value="halftime">half-time</option><option value="bossa">bossa nova</option></select></label>
         </div>
+
+        <h2>Time</h2>
+        <div class="controls">
+          <label>Swing <input id="swing" type="range" min="50" max="75" value="66" /> <output id="swingOut"></output></label>
+          <label><input id="swingAuto" type="checkbox" checked /> follow the tempo</label>
+          <label>Seed <input id="seed" type="number" value="1" /></label>
+          <button id="newSeed">New seed</button>
+        </div>
+
+        <h2>Playing style</h2>
         <div class="controls">
           <label>Shape of the piece <select id="preset"></select></label>
           <button id="newShape">New random shape</button>
+          <label>Sliders change <select id="scope">
+            <option value="all">the whole piece</option>
+            <option value="chorus">the selected chorus</option>
+            <option value="ahead">from the sounding bar on</option>
+          </select></label>
         </div>
-        <p class="hint">Draw into a line to change the style from that bar on, also while playing. Shift-drag draws a ramp.</p>
+        <div id="levels" class="levels"></div>
+        <p class="hint">A slider raises or lowers a line and keeps its shape. Draw into a line to change the style from
+          that bar on, also while playing. Shift-drag draws a ramp.</p>
         <div id="lanes" class="lanes"></div>
       </section>
 
-      <div id="grid" class="grid"></div>
-      <p id="position" class="position"></p>
-      <p class="hint">Mark a single spot the moment it sounds. Only that spot is judged.</p>
-      <div class="controls marks">
-        <button data-verdict="good" data-key="g" disabled>Good here (G)</button>
-        <button data-verdict="odd" data-key="o" disabled>Odd here (O)</button>
-        <button data-verdict="odd" data-instrument="piano" data-key="p" disabled>Odd piano (P)</button>
-        <button data-verdict="odd" data-instrument="bass" data-key="b" disabled>Odd bass (B)</button>
-        <button data-verdict="odd" data-instrument="drums" data-key="d" disabled>Odd drums (D)</button>
-      </div>
-      <div class="controls">
-        <span id="ratingCount"></span>
-        <button id="undoRating">Undo last mark</button>
-        <button id="exportRatings">Export ratings</button>
-      </div>
-      <p class="hint">Samples are loaded from their public hosts: Splendid Grand Piano (public domain), D. Smolken
-        double bass (CC0), Versilian Community Sample Library (CC0), and the MusyngKite soundfont from
-        <a href="https://github.com/gleitz/midi-js-soundfonts">midi-js-soundfonts</a>
-        (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>) for electric piano and guitar.</p>
+      <section id="view-mixer" class="view" role="tabpanel" aria-label="Mixer" hidden>
+        <div id="mixer" class="mixer"></div>
+        <div class="controls">
+          <button id="resetMix">Reset mixer</button>
+          <span class="hint">M mutes, S plays alone. A double click returns a control to its built-in value.</span>
+        </div>
+      </section>
+
+      <section id="view-voicings" class="view" role="tabpanel" aria-label="Voicings" hidden>
+        <p class="hint">How the chord instrument chooses its notes. Untick a rule to switch it off, or change its strength.
+          Changes apply at once, also while playing. <strong id="rulesChanged">built-in</strong></p>
+        <div class="controls">
+          <label><input id="compareRules" type="checkbox" /> Compare: play with the built-in rules</label>
+          <button id="resetRules">Reset all rules</button>
+        </div>
+        <div class="columns">
+          <div id="rulePanel"></div>
+          <div class="lens-column">
+            <h2>Chord lens</h2>
+            <label class="hint"><input id="followLens" type="checkbox" checked /> Follow the music while it plays</label>
+            <div id="lens"></div>
+          </div>
+        </div>
+      </section>
     </main>
+
+    <footer class="transport">
+      <div class="bar">
+        <button id="load">Load sounds</button>
+        <button id="play" disabled>Play</button>
+        <button id="stop" disabled>Stop</button>
+        <span id="setlistSteps" hidden><button id="previousPiece" aria-label="Previous piece of the setlist">⏮</button>
+          <button id="nextPiece" aria-label="Next piece of the setlist">⏭</button></span>
+        <label class="tempo">Tempo <input id="tempoSlider" type="range" min="60" max="320" value="140" aria-label="Tempo" />
+          <input id="tempo" type="number" min="60" max="320" value="140" /> bpm</label>
+        <span id="position" class="position"></span>
+        <span id="status" role="status">Click “Load sounds” to start.</span>
+      </div>
+    </footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

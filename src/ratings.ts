@@ -23,6 +23,8 @@ export interface Rating {
   beat: number;
   expression: Expression;
   /** Notes around the mark. Their beats are relative to the moment of the key press (negative = before). */
+  /** Voicing rules that differed from the built-in strength. */
+  rules?: Record<string, number>;
   events: NoteEvent[];
 }
 

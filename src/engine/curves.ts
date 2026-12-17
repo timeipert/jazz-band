@@ -143,3 +143,13 @@ function drift(rng: Rng, length: number, size: number): number[] {
   }
   return out;
 }
+
+/**
+ * Moves values between 0 and 1 so that their mean becomes `target`. Each value
+ * keeps its place: all move towards 0 or towards 1 by the same share of the way.
+ */
+export function shiftTo(values: number[], target: number): number[] {
+  const mean = values.reduce((sum, v) => sum + v, 0) / (values.length || 1);
+  if (target <= mean) return values.map((v) => (mean > 0 ? (v * target) / mean : target));
+  return values.map((v) => (mean < 1 ? 1 - ((1 - v) * (1 - target)) / (1 - mean) : target));
+}

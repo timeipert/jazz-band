@@ -85,6 +85,10 @@ export function createLanes(container: HTMLElement, options: LaneOptions) {
       const g = canvas.getContext("2d")!;
       g.setTransform(ratio, 0, 0, ratio, 0, 0);
       g.clearRect(0, 0, width, HEIGHT);
+      // The colours follow the theme of the page.
+      const style = getComputedStyle(canvas);
+      const ink = style.getPropertyValue("--fg");
+      const faint = style.getPropertyValue("--faint");
 
       const values = curves[key];
       const x = (bar: number) => (bar / values.length) * width;
@@ -93,7 +97,7 @@ export function createLanes(container: HTMLElement, options: LaneOptions) {
       // Chorus borders (solid) and every fourth bar (faint).
       const perChorus = values.length / options.choruses();
       for (let bar = 4; bar < values.length; bar += 4) {
-        g.fillStyle = bar % perChorus === 0 ? "#000" : "#ddd";
+        g.fillStyle = bar % perChorus === 0 ? ink : faint;
         g.fillRect(Math.round(x(bar)), 0, 1, HEIGHT);
       }
 
@@ -104,12 +108,12 @@ export function createLanes(container: HTMLElement, options: LaneOptions) {
         g.lineTo(px, y(value));
       });
       g.lineTo(width, y(values[values.length - 1]));
-      g.strokeStyle = "#000";
+      g.strokeStyle = ink;
       g.lineWidth = 1.5;
       g.stroke();
 
       if (playhead >= 0) {
-        g.fillStyle = "#000";
+        g.fillStyle = ink;
         g.fillRect(x(Math.min(playhead, values.length)) - 1, 0, 3, HEIGHT);
       }
     }

@@ -90,7 +90,7 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
     for (const hit of timeline.hits.filter((h) => h.beat >= start && h.beat < start + BEATS_PER_BAR)) {
       // The hit plays the root of the chord it lands on (anticipated if it falls on an offbeat).
       const chord = timeline.chordAt(hit.beat + 0.5);
-      add(hit.beat, nearest(chord.root, hit.final ? 33 : prev, BASS_LO, BASS_HI), hitLength(hit), 108, "hit");
+      add(hit.beat, nearest(chord.root, hit.final ? 33 : prev, BASS_LO, BASS_HI), hitLength(hit), [90, 100, 108][hit.strength - 1], "hit");
     }
   }
 

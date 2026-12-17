@@ -9,6 +9,9 @@ import type { Phrase } from "./plan";
 import { BEATS_PER_BAR } from "./types";
 import type { DrumPiece, NoteEvent } from "./types";
 
+/** Bass drum and snare loudness of a hit, by its strength. */
+const HIT_DRUMS = { 1: [62, 52], 2: [88, 74], 3: [106, 90] } as const;
+
 /**
  * `pianoBeats` are the song beats on which the pianist strikes a chord. With a
  * high "kicks" value the drummer answers or doubles some of them.
@@ -41,7 +44,7 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
     const start = bar.index * BEATS_PER_BAR;
     if (bar.isEnding) {
       if (!timeline.hits.some((h) => h.final)) {
-        add(start, "crash", 105, 4, "ending");
+        add(start, "crash", 72, 4, "ending");
         add(start, "kick", 95, 1, "ending");
       }
       continue;
@@ -134,12 +137,18 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
       if (!halftime && !bossa && beat % 1 === 0.5 && rng.chance(0.4)) add(beat, "snare", 55 + loud, 0.3, "bomb");
     }
 
-    // Set-up and hit: snare one eighth before, then kick, crash and snare together.
+    // Hits in three strengths: a light accent on snare and bass drum, a hit with
+    // a set-up one eighth before, or a big hit that adds the cymbal. In a run of
+    // hits there is no room for a set-up.
     for (const hit of hits) {
-      add(hit.beat - 0.5, "snare", 72 + rng.range(-5, 5), 0.3, "setup");
-      add(hit.beat, "kick", 108, 1, "hit");
-      add(hit.beat, "crash", 104, hitLength(hit), "hit");
-      add(hit.beat, "snare", 92, 0.3, "hit");
+      const [kick, snare] = HIT_DRUMS[hit.strength];
+      if (hit.strength > 1 && !timeline.hits.some((h) => h.beat < hit.beat && h.beat >= hit.beat - 0.5)) {
+        add(hit.beat - 0.5, "snare", snare - 22 + rng.range(-4, 4), 0.3, "setup");
+      }
+      add(hit.beat, "kick", kick, 1, "hit");
+      // The closing chord gets a soft cymbal even from a medium hit.
+      if (hit.strength === 3 || (hit.final && hit.strength === 2)) add(hit.beat, "crash", hit.strength === 3 ? 74 : 56, hitLength(hit), "hit");
+      add(hit.beat, "snare", snare, 0.3, "hit");
     }
 
     // The fill at the end of a phrase, when the plan gives it to the drummer.
@@ -150,7 +159,7 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
       notes.forEach((offset, i) => add(start + offset, "snare", 52 + loud + i * 12, 0.3, "fill"));
       const next = start + BEATS_PER_BAR;
       if (strong && !timeline.barAt(next).isEnding) {
-        add(next, "crash", 90 + loud, 2, "fill");
+        add(next, "crash", 62 + loud, 2, "fill");
         add(next, "kick", 90 + loud, 0.5, "fill");
       }
     }

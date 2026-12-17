@@ -17,6 +17,22 @@ const SUFFIX_QUALITY: Record<string, ChordQuality> = {
   m7b5: "min7b5",
   "ø7": "min7b5",
   "ø": "min7b5",
+  // Common spellings for the same families; the players choose the tensions.
+  "9": "dom7",
+  "13": "dom7",
+  "7b9": "dom7",
+  "7#9": "dom7",
+  "7#11": "dom7",
+  "7b13": "dom7",
+  "7alt": "dom7",
+  m: "min7",
+  "-": "min7",
+  m9: "min7",
+  m11: "min7",
+  maj9: "maj7",
+  "Δ": "maj7",
+  "Δ7": "maj7",
+  "69": "maj6",
 };
 
 /** Parses symbols such as "F7", "Bbm7", "Bdim7", "Ebmaj7", "Em7b5". */

@@ -5,7 +5,9 @@ import { Reverb, Smolken, Soundfont, SplendidGrandPiano, Versilian } from "smplr
 import type { Smplr } from "smplr";
 import { eventTime } from "../engine/timing";
 import type { TimingOptions } from "../engine/timing";
-import type { CompInstrument, DrumPiece, Instrument, NoteEvent } from "../engine/types";
+import type { CompInstrument, DrumPiece, NoteEvent } from "../engine/types";
+import { CHANNELS, channelGain, defaultMix, DRUM_CHANNELS, faderGain, isDrumPart } from "./mix";
+import type { ChannelId, DrumChannel, MixSettings } from "./mix";
 
 const VCSL = {
   cymbal: "Idiophones/Struck Idiophones/Suspended Cymbal 1",
@@ -15,20 +17,51 @@ const VCSL = {
 } as const;
 
 /**
- * Which sample plays which drum piece. The Versilian Community Sample Library (VCSL)
- * has no jazz ride cymbal; a stick hit on a suspended cymbal stands in for it.
+ * Which sample plays which drum piece, and on which mixer channel. The Versilian
+ * Community Sample Library (VCSL) has no jazz ride cymbal; a stick hit on a
+ * suspended cymbal stands in for it.
  */
-const DRUM_MAP: Record<DrumPiece, { kit: keyof typeof VCSL; note: number; gain: number }> = {
-  ride: { kit: "cymbal", note: 70, gain: 0.55 }, // stick hit
-  rideBell: { kit: "cymbal", note: 69, gain: 0.6 },
-  crash: { kit: "cymbal", note: 68, gain: 0.9 },
-  hihat: { kit: "hihat", note: 42, gain: 0.8 },
-  hihatFoot: { kit: "hihat", note: 44, gain: 0.8 },
-  snare: { kit: "snare", note: 61, gain: 0.8 },
-  snareGhost: { kit: "snare", note: 65, gain: 0.7 }, // light taps
-  crossStick: { kit: "snare", note: 64, gain: 0.8 },
-  kick: { kit: "kick", note: 60, gain: 0.8 },
+const DRUM_MAP: Record<DrumPiece, { channel: DrumChannel; note: number; gain: number }> = {
+  ride: { channel: "ride", note: 70, gain: 0.55 }, // stick hit
+  rideBell: { channel: "ride", note: 69, gain: 0.6 },
+  crash: { channel: "crash", note: 68, gain: 0.9 },
+  hihat: { channel: "hihat", note: 42, gain: 0.8 },
+  hihatFoot: { channel: "hihat", note: 44, gain: 0.8 },
+  snare: { channel: "snare", note: 61, gain: 0.8 },
+  snareGhost: { channel: "snare", note: 65, gain: 0.7 }, // light taps
+  crossStick: { channel: "snare", note: 64, gain: 0.8 },
+  kick: { channel: "kick", note: 60, gain: 0.8 },
 };
+
+const DRUM_SAMPLES: Record<DrumChannel, string> = {
+  ride: VCSL.cymbal,
+  crash: VCSL.cymbal,
+  hihat: VCSL.hihat,
+  snare: VCSL.snare,
+  kick: VCSL.kick,
+};
+
+/** Sample levels (MIDI volume) at which the mixer faders stand at 100 %. */
+const LEVEL = { chords: 100, bass: 58, drums: 118, melody: 100 };
+
+/** Soundfont instruments that can play the melody. */
+export const SOLOISTS = {
+  vibraphone: "Vibraphone",
+  flute: "Flute",
+  trumpet: "Trumpet",
+  tenor_sax: "Tenor saxophone",
+  clarinet: "Clarinet",
+} as const;
+export type Soloist = keyof typeof SOLOISTS;
+const MASTER_GAIN = 0.45;
+
+/** The audio nodes of one mixer channel: input → fader → pan → bus, with a reverb send and a meter. */
+interface Strip {
+  input: GainNode;
+  pan: StereoPannerNode;
+  send: GainNode;
+  meter: AnalyserNode;
+}
 
 interface QueueItem {
   e: NoteEvent;
@@ -58,14 +91,17 @@ export class Player {
   /** The loaded chord instruments; `piano` is the one in use. */
   private comps: Partial<Record<CompSound, Smplr>> = {};
   private piano?: Smplr;
-  private destination?: AudioNode;
-  private reverb?: InstanceType<typeof Reverb>;
-  private compVolume = 100;
+  private strips: Partial<Record<ChannelId, Strip>> = {};
+  private mix: MixSettings = defaultMix();
   private bass?: Smplr;
-  private kits: Partial<Record<keyof typeof VCSL, Smplr>> = {};
+  private soloists: Partial<Record<Soloist, Smplr>> = {};
+  private soloist?: Smplr;
+  private kits: Partial<Record<DrumChannel, Smplr>> = {};
   private timer?: number;
-  /** Sum of all instruments before the limiter; exposed for level meters. */
-  master?: GainNode;
+  /** Sum of all instruments before the limiter. */
+  private master?: GainNode;
+  private masterMeter?: AnalyserNode;
+  private samples = new Float32Array(1024);
   private startTime = 0;
   private queue: QueueItem[] = [];
   private nextIndex = 0;
@@ -78,58 +114,124 @@ export class Player {
   async load(onStatus: (text: string) => void): Promise<void> {
     // Master bus: a little headroom and a limiter, so loud passages do not clip.
     const master = this.context.createGain();
-    master.gain.value = 0.45;
     const limiter = this.context.createDynamicsCompressor();
     limiter.threshold.value = -6;
     limiter.ratio.value = 12;
     limiter.attack.value = 0.003;
     limiter.release.value = 0.15;
     master.connect(limiter).connect(this.context.destination);
-    const destination = master;
     this.master = master;
-    this.destination = master;
+    this.masterMeter = this.context.createAnalyser();
+    limiter.connect(this.masterMeter);
 
     const reverb = new Reverb(this.context);
-    this.reverb = reverb;
+    await reverb.ready();
+    reverb.connect(master);
+    for (const { id } of CHANNELS) this.strips[id] = this.createStrip(reverb.input);
+    // The parts of the drum kit feed the drum channel, the other channels the master.
+    for (const { id } of CHANNELS) this.strips[id]!.pan.connect(isDrumPart(id) ? this.strips.drums!.input : master);
+    this.setMix(this.mix);
+
     onStatus("Loading piano, bass and drum samples …");
-    this.piano = SplendidGrandPiano(this.context, { volume: 90, destination, decayTime: 0.25 });
-    this.bass = Smolken(this.context, { instrument: "Pizzicato", volume: 70, destination });
-    const drumNotes: Record<keyof typeof VCSL, number[]> = { cymbal: [], hihat: [], snare: [], kick: [] };
-    for (const { kit, note } of Object.values(DRUM_MAP)) drumNotes[kit].push(note);
-    for (const kit of Object.keys(VCSL) as (keyof typeof VCSL)[]) {
-      this.kits[kit] = Versilian(this.context, {
-        instrument: VCSL[kit],
-        volume: 100,
-        destination,
-        notesToLoad: { notes: drumNotes[kit] },
+    const to = (id: ChannelId) => this.strips[id]!.input;
+    this.piano = SplendidGrandPiano(this.context, { volume: LEVEL.chords, destination: to("chords"), decayTime: 0.25 });
+    this.bass = Smolken(this.context, { instrument: "Pizzicato", volume: LEVEL.bass, destination: to("bass") });
+    for (const channel of DRUM_CHANNELS) {
+      const notes = Object.values(DRUM_MAP).filter((d) => d.channel === channel).map((d) => d.note);
+      this.kits[channel] = Versilian(this.context, {
+        instrument: DRUM_SAMPLES[channel],
+        volume: LEVEL.drums,
+        destination: to(channel),
+        notesToLoad: { notes },
       });
     }
     await Promise.all([this.piano.ready, this.bass.ready, ...Object.values(this.kits).map((k) => k!.ready)]);
-    this.piano.output.addEffect("reverb", reverb, 0.12);
-    this.kits.cymbal!.output.addEffect("reverb", reverb, 0.08);
     this.comps.piano = this.piano;
     onStatus("Ready.");
+  }
+
+  private createStrip(reverb: AudioNode): Strip {
+    const input = this.context.createGain();
+    const pan = this.context.createStereoPanner();
+    const send = this.context.createGain();
+    const meter = this.context.createAnalyser();
+    input.connect(pan);
+    input.connect(send).connect(reverb);
+    pan.connect(meter);
+    return { input, pan, send, meter };
+  }
+
+  /** Applies the mixer settings; safe to call while playing. */
+  setMix(mix: MixSettings): void {
+    this.mix = mix;
+    if (!this.master) return;
+    const now = this.context.currentTime;
+    const ramp = (param: AudioParam, value: number) => param.setTargetAtTime(value, now, 0.01);
+    ramp(this.master.gain, MASTER_GAIN * faderGain(mix.master));
+    for (const { id } of CHANNELS) {
+      const strip = this.strips[id];
+      if (!strip) continue;
+      const { pan, reverb } = mix.channels[id];
+      const gain = channelGain(mix, id);
+      ramp(strip.input.gain, gain);
+      ramp(strip.pan.pan, pan / 100);
+      // A drum part's reverb also follows the drum channel it feeds.
+      ramp(strip.send.gain, (reverb / 200) * (isDrumPart(id) ? channelGain(mix, "drums") : 1));
+    }
+  }
+
+  /** Peak of a channel over the last moment, 0 to 1. */
+  level(id: ChannelId | "master"): number {
+    const meter = id === "master" ? this.masterMeter : this.strips[id]?.meter;
+    if (!meter) return 0;
+    const samples = this.samples.subarray(0, meter.fftSize);
+    meter.getFloatTimeDomainData(samples);
+    let peak = 0;
+    for (const x of samples) peak = Math.max(peak, Math.abs(x));
+    return peak;
   }
 
   /** Loads the chord instrument if needed and switches to it. */
   async useSound(sound: CompSound): Promise<void> {
     let instrument = this.comps[sound];
     if (!instrument && sound !== "piano") {
-      instrument = Soundfont(this.context, { instrument: SOUNDFONTS[sound], destination: this.destination });
+      instrument = Soundfont(this.context, { instrument: SOUNDFONTS[sound], destination: this.strips.chords!.input });
       this.comps[sound] = instrument;
       await instrument.ready;
-      instrument.output.addEffect("reverb", this.reverb!, 0.1);
+      instrument.output.volume = LEVEL.chords;
     }
     await instrument!.ready;
     this.piano?.stop();
     this.piano = instrument;
-    this.piano!.output.volume = this.compVolume;
   }
 
-  setVolume(instrument: Instrument, value: number): void {
-    if (instrument === "piano") this.compVolume = value;
-    const targets = instrument === "piano" ? [this.piano] : instrument === "bass" ? [this.bass] : Object.values(this.kits);
-    for (const t of targets) if (t) t.output.volume = value;
+  /** Loads the melody instrument if needed and switches to it. */
+  async useSoloist(name: Soloist): Promise<void> {
+    let instrument = this.soloists[name];
+    if (!instrument) {
+      instrument = Soundfont(this.context, { instrument: name, destination: this.strips.melody!.input });
+      this.soloists[name] = instrument;
+      await instrument.ready;
+      instrument.output.volume = LEVEL.melody;
+    }
+    await instrument.ready;
+    this.soloist?.stop();
+    this.soloist = instrument;
+  }
+
+  /** Plays single notes on the instrument of a part, to hear what was written. */
+  preview(part: "melody" | "piano" | "bass", notes: number[]): void {
+    void this.context.resume();
+    const time = this.context.currentTime + 0.02;
+    const target = part === "melody" ? this.soloist : part === "bass" ? this.bass : this.piano;
+    for (const note of notes) target?.start({ note, velocity: 76, time, duration: 0.6 });
+  }
+
+  /** Plays one chord on the chord instrument, to compare voicings. */
+  audition(notes: number[]): void {
+    void this.context.resume();
+    const time = this.context.currentTime + 0.05;
+    for (const note of notes) this.piano?.start({ note, velocity: 72, time, duration: 1.4 });
   }
 
   get playing(): boolean {
@@ -163,10 +265,18 @@ export class Player {
 
   /**
    * Replaces the notes that have not been scheduled yet, for live changes while
-   * playing. The tempo stays that of the running playback.
+   * playing. A new tempo starts at the sounding beat.
    */
   update(events: NoteEvent[], timing: TimingOptions): void {
-    if (this.playing) this.enqueue(events, { ...timing, tempo: this.tempo });
+    if (!this.playing) return;
+    if (timing.tempo !== this.tempo) {
+      const now = this.context.currentTime;
+      const factor = this.tempo / timing.tempo;
+      this.startTime = now - (now - this.startTime) * factor;
+      this.scheduledUntil *= factor;
+      this.tempo = timing.tempo;
+    }
+    this.enqueue(events, timing);
   }
 
   private enqueue(events: NoteEvent[], timing: TimingOptions): void {
@@ -180,6 +290,7 @@ export class Player {
     this.timer = undefined;
     this.piano?.stop();
     this.bass?.stop();
+    this.soloist?.stop();
     for (const kit of Object.values(this.kits)) kit?.stop();
   }
 
@@ -187,9 +298,9 @@ export class Player {
     if (e.instrument === "drums") {
       const map = DRUM_MAP[e.piece!];
       // Drum samples ring out on their own; no duration is passed.
-      this.kits[map.kit]?.start({ note: map.note, velocity: Math.round(e.velocity * map.gain), time });
+      this.kits[map.channel]?.start({ note: map.note, velocity: Math.round(e.velocity * map.gain), time });
     } else {
-      const target = e.instrument === "piano" ? this.piano : this.bass;
+      const target = e.instrument === "piano" ? this.piano : e.instrument === "bass" ? this.bass : this.soloist;
       target?.start({ note: e.midi!, velocity: e.velocity, time, duration });
     }
   }

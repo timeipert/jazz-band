@@ -21,6 +21,7 @@ export const PLACEMENT_MS: Record<Instrument, number> = {
   drums: 0,
   bass: -6,
   piano: 8,
+  melody: 0,
 };
 
 /**
