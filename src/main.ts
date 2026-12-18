@@ -8,6 +8,15 @@ import type { Preset } from "./engine/curves";
 import type { ChorusPlan, CompInstrument, Feel, Hit, HitStrength, Instrument } from "./engine/types";
 import { compSound, Player, SOLOISTS } from "./audio/player";
 import type { Loop, Soloist } from "./audio/player";
+import { isBluetooth, Listener } from "./audio/listener";
+import { noteName } from "./engine/heard";
+import { analyseTake } from "./engine/analysis";
+import type { TakeSummary } from "./engine/analysis";
+import { addTake, checkTakes, takesOf } from "./songs/takes";
+import type { SavedTake } from "./songs/takes";
+import { barMark, describeTake, historyLine } from "./ui/take";
+import { drawLane } from "./ui/lane";
+import type { LaneNote, LaneSpan } from "./ui/lane";
 import { addRating, AFTER, BEFORE, loadRatings, removeLastRating } from "./ratings";
 import type { Rating } from "./ratings";
 import { defaultArrangement, randomScheme, SCHEMES } from "./songs";
@@ -616,6 +625,7 @@ $("nextPiece").addEventListener("click", () => repertoire.step(1));
 const grid = $<HTMLDivElement>("grid");
 function renderGrid() {
   queueMicrotask(showLoop);
+  queueMicrotask(showTakes);
   $("songTitle").textContent = piece?.title ?? scheme.title;
   const key = piece?.key && transposeSymbol(piece.key, transposed + reading());
   $("songInfo").textContent = [piece?.composer, piece?.style, key].filter(Boolean).join(" · ");
@@ -1022,7 +1032,261 @@ $("load").addEventListener("click", async () => {
   $<HTMLButtonElement>("play").disabled = false;
   $<HTMLButtonElement>("stop").disabled = false;
   $("load").remove();
+  setupListener(player);
 });
+
+// --- your playing: the microphone, the latency and the lane --------------------
+
+const TAKES_KEY = "jazz-band-takes";
+
+/** The latency is stored for each output device: headphones and loudspeakers differ by 100 ms and more. */
+const LATENCY_KEY = "jazz-band-latency";
+let outputDevice = "";
+const latencyKey = () => `${LATENCY_KEY}:${outputDevice || "default"}`;
+const storedLatency = () => Number(localStorage.getItem(latencyKey()) ?? (outputDevice ? NaN : localStorage.getItem(LATENCY_KEY)));
+const lane = $<HTMLCanvasElement>("yourLane");
+const micToggle = $<HTMLButtonElement>("micToggle");
+const micTest = $<HTMLButtonElement>("micTest");
+const micCalibrate = $<HTMLButtonElement>("micCalibrate");
+const micAlong = $<HTMLButtonElement>("micAlong");
+const micLatency = $<HTMLInputElement>("micLatency");
+const micInfo = $("micInfo");
+const micInfoText = micInfo.textContent ?? "";
+let listener: Listener | undefined;
+/** Notes of the running take, in beats from the start of the song (count-in excluded). */
+let take: LaneNote[] = [];
+/** The same notes in seconds on the audio clock, for the time when the band is silent. */
+let recent: LaneNote[] = [];
+/** The two bars that the Play view shows, in beats from the start of the song. */
+let laneWindow: LaneSpan | undefined;
+let levelNow = -60;
+let noteNow = "";
+let laneFrame = 0;
+
+function drawNow() {
+  if (!listener || !player) return;
+  const time = player.context.currentTime - listener.latency;
+  const sounding = listener.sounding;
+  const live = (at: number) => player!.beatAt(at - listener!.latency);
+  if (player.playing && laneWindow) {
+    const beat = live(player.context.currentTime);
+    const ongoing: LaneNote[] = sounding && beat !== undefined && live(sounding.time) !== undefined
+      ? [{ from: live(sounding.time)! - perf.songStart, to: beat - perf.songStart, midi: sounding.midi, velocity: 80 }]
+      : [];
+    drawLane(lane, [...take, ...ongoing], laneWindow, beat === undefined ? undefined : beat - perf.songStart);
+  } else {
+    const ongoing: LaneNote[] = sounding ? [{ from: sounding.time - listener.latency, to: time, midi: sounding.midi, velocity: 80 }] : [];
+    const from = time - 8;
+    recent = recent.filter((n) => n.to > from - 1);
+    drawLane(lane, [...recent, ...ongoing], { from, to: time, marks: [] }, time);
+  }
+  $<HTMLMeterElement>("micLevel").value = levelNow;
+  $("micNote").textContent = noteNow;
+}
+
+function loopLane() {
+  drawNow();
+  laneFrame = listener?.running ? requestAnimationFrame(loopLane) : 0;
+}
+
+function setupListener(p: Player) {
+  const stored = storedLatency();
+  const ear = new Listener(p.context);
+  listener = ear;
+  if (stored > 0) ear.latency = stored / 1000;
+  micLatency.value = String(Math.round(ear.latency * 1000));
+  [micToggle, micTest, micCalibrate, micAlong].forEach((b) => (b.disabled = false));
+  // Development only: the notes of the lane are reachable from the browser console for inspection.
+  if (import.meta.env.DEV) Object.defineProperty(window, "lane", { configurable: true, get: () => ({ take, recent }) });
+  ear.onLevel = (db) => (levelNow = db);
+  ear.onFrame = (f) => (noteNow = f.midi === undefined ? "" : noteName(f.midi, true));
+  ear.onNote = (note) => {
+    const mapped = (t: number) => p.beatAt(t - ear.latency);
+    const [a, b] = [mapped(note.time), mapped(note.end)];
+    if (a !== undefined && b !== undefined) take.push({ from: a - perf.songStart, to: b - perf.songStart, midi: note.midi, velocity: note.velocity });
+    recent.push({ from: note.time - ear.latency, to: note.end - ear.latency, midi: note.midi, velocity: note.velocity });
+  };
+}
+
+// --- the analysis of a take: result, history and the marks under the chart -------
+
+const pieceName = () => piece?.title ?? scheme.title;
+const showAnalysis = $<HTMLInputElement>("showAnalysis");
+/** The analysis of the last take of the piece on the stand; cleared when another piece opens. */
+let lastSummary: { piece: string; summary: TakeSummary } | undefined;
+
+function savedTakes(): SavedTake[] {
+  try {
+    return checkTakes(JSON.parse(localStorage.getItem(TAKES_KEY) ?? "[]"));
+  } catch {
+    return [];
+  }
+}
+
+function showTakes() {
+  const mine = takesOf(savedTakes(), pieceName());
+  const shown = lastSummary?.piece === pieceName() ? lastSummary.summary : undefined;
+  $("takeResult").hidden = !shown && mine.length === 0;
+  $("takeSummary").replaceChildren(
+    ...(shown ? describeTake(shown, timing().swing) : ["No take of this piece was played with the microphone on yet."]).map((line) =>
+      Object.assign(document.createElement("li"), { textContent: line }),
+    ),
+  );
+  $("takeHistory").replaceChildren(...mine.map((t) => Object.assign(document.createElement("li"), { textContent: historyLine(t.date, t.summary) })));
+  showMarks();
+}
+
+/** The marks under the chords of each bar of the chart: timing, notes over the chord. */
+function showMarks() {
+  grid.querySelectorAll(".stat").forEach((n) => n.remove());
+  const shown = lastSummary?.piece === pieceName() && showAnalysis.checked ? lastSummary.summary : undefined;
+  if (!shown) return;
+  for (const stat of shown.bars) {
+    const mark = barMark(stat);
+    const cell = grid.querySelector(`.cell[data-bar="${stat.formBar}"]`);
+    if (!mark || !cell) continue;
+    const box = document.createElement("div");
+    box.className = "stat";
+    box.append(Object.assign(document.createElement("div"), { textContent: mark.text }));
+    const bar = document.createElement("span");
+    bar.className = "stat-bar";
+    bar.title = `${Math.round(mark.share * 100)} % of the notes were chord tones or tensions`;
+    const fill = document.createElement("i");
+    fill.style.width = `${Math.round(mark.share * 100)}%`;
+    bar.append(fill);
+    box.append(bar);
+    cell.append(box);
+  }
+}
+
+/** Analyses the notes played during the take that has just ended, and keeps the numbers. */
+function finishTake() {
+  const played = take;
+  take = [];
+  if (played.filter((n) => n.midi !== undefined).length < 4) return;
+  const { tempo, swing } = timing();
+  const summary = analyseTake(played, perf.timeline, tempo, swing);
+  lastSummary = { piece: pieceName(), summary };
+  const now = new Date();
+  const date = `${now.toISOString().slice(0, 10)} ${now.toTimeString().slice(0, 5)}`;
+  try {
+    localStorage.setItem(TAKES_KEY, JSON.stringify(addTake(savedTakes(), { piece: pieceName(), date, seed: Number(seedInput.value) || 0, tempo, summary })));
+  } catch {
+    // The history is optional.
+  }
+  showTakes();
+}
+
+showAnalysis.addEventListener("change", showMarks);
+$("clearTakes").addEventListener("click", () => {
+  if (!confirm(`Forget all takes of “${pieceName()}”? This cannot be undone.`)) return;
+  try {
+    localStorage.setItem(TAKES_KEY, JSON.stringify(savedTakes().filter((t) => t.piece !== pieceName())));
+  } catch {
+    // Nothing to forget.
+  }
+  lastSummary = undefined;
+  showTakes();
+});
+
+async function guarded(work: () => Promise<void>) {
+  try {
+    await work();
+  } catch (err) {
+    const denied = err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "NotFoundError");
+    micInfo.textContent = denied ? "The microphone is not available: allow it in the browser, or connect one." : err instanceof Error ? err.message : String(err);
+  }
+}
+
+micToggle.addEventListener("click", () =>
+  guarded(async () => {
+    if (!listener) return;
+    if (listener.running) {
+      listener.stop();
+      micToggle.textContent = "Microphone on";
+      levelNow = -60;
+      noteNow = "";
+      micInfo.textContent = micInfoText;
+      return;
+    }
+    await listener.start();
+    // The names of devices are known once the microphone is allowed.
+    const name = await listener.outputName();
+    outputDevice = name ?? "";
+    const stored = storedLatency();
+    listener.latency = stored > 0 ? stored / 1000 : listener.guessLatency(name);
+    micLatency.value = String(Math.round(listener.latency * 1000));
+    $("micDevice").textContent = isBluetooth(name)
+      ? `Output: ${name}. Bluetooth adds 150 to 300 ms that the browser rarely reports: ${stored > 0 ? "the latency stored for this device is used" : "200 ms were assumed"}. Press “Calibrate along” and play or clap with the clicks to set it exactly. A Bluetooth microphone is worse still: use the built-in one.`
+      : name
+        ? `Output: ${name}. The latency is stored for this device.`
+        : "";
+    micToggle.textContent = "Microphone off";
+    ($("listenFold") as HTMLDetailsElement).open = true;
+    micInfo.textContent = micInfoText;
+    if (!laneFrame) loopLane();
+  }),
+);
+
+micLatency.addEventListener("change", () => {
+  const ms = Math.min(400, Math.max(0, Number(micLatency.value) || 0));
+  micLatency.value = String(ms);
+  if (listener) listener.latency = ms / 1000;
+  localStorage.setItem(latencyKey(), String(ms));
+});
+
+micCalibrate.addEventListener("click", () =>
+  guarded(async () => {
+    if (!listener) return;
+    micInfo.textContent = "Listening for clicks: hold the microphone near the loudspeakers, not headphones.";
+    const found = await listener.calibrate();
+    micInfo.textContent = found === undefined ? "No clicks were heard. With headphones, use “Calibrate along” or set the latency by hand." : `Latency measured: ${Math.round(found * 1000)} ms.`;
+    if (found === undefined) return;
+    listener.latency = found;
+    micLatency.value = String(Math.round(found * 1000));
+    localStorage.setItem(latencyKey(), micLatency.value);
+  }),
+);
+
+micAlong.addEventListener("click", () =>
+  guarded(async () => {
+    if (!listener) return;
+    micAlong.disabled = true;
+    try {
+      micInfo.textContent = "Clicks are played in the headphones: play a note or clap exactly with each click, as you hear it (about ten seconds).";
+      const found = await listener.calibrateAlong();
+      micInfo.textContent =
+        found === undefined
+          ? "Too few clicks were answered. Play or clap clearly with every click, or set the latency by hand."
+          : `Latency set to ${Math.round(found * 1000)} ms. It is stored for this output device.`;
+      if (found === undefined) return;
+      listener.latency = Math.max(0, found);
+      micLatency.value = String(Math.round(listener.latency * 1000));
+      localStorage.setItem(latencyKey(), micLatency.value);
+    } finally {
+      micAlong.disabled = false;
+    }
+  }),
+);
+
+micTest.addEventListener("click", () =>
+  guarded(async () => {
+    if (!listener) return;
+    micInfo.textContent = "Self-test: a scale of eight notes is played into the analysis (about five seconds).";
+    ($("listenFold") as HTMLDetailsElement).open = true;
+    if (!laneFrame) laneFrame = requestAnimationFrame(function again() {
+      drawNow();
+      laneFrame = micTest.disabled || listener?.running ? requestAnimationFrame(again) : 0;
+    });
+    micTest.disabled = true;
+    try {
+      const r = await listener.selfTest();
+      micInfo.textContent = `Self-test: ${r.heard} of ${r.expected} notes heard, mean timing error ${Math.round(r.error * 1000)} ms.`;
+    } finally {
+      micTest.disabled = false;
+    }
+  }),
+);
 
 // --- ratings while listening ------------------------------------------------
 
@@ -1114,6 +1378,7 @@ function ended() {
   roll.setSounding(-1);
   rhythmbook.setPlaying("");
   form.mark(-1);
+  finishTake();
   document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
   position.textContent = "";
   perf = current();
@@ -1143,6 +1408,7 @@ $("play").addEventListener("click", () => {
   if (!player) return;
   barNow = -1;
   if (seedEachPlay.checked) useSeed(randomSeed());
+  take = [];
   perf = current();
   player.onBeat = (beat) => {
     const songBeat = beat - perf.songStart;
@@ -1319,6 +1585,7 @@ function showNow(songBeat: number) {
     $("nowRhythm").replaceChildren(nowStrip.root);
   }
   nowStrip?.at(at);
+  laneWindow = { from, to: from + 2 * bar.beats, marks: Array.from({ length: Math.round(2 * bar.beats) + 1 }, (_, i) => from + i) };
 }
 
 // --- stage view -------------------------------------------------------------

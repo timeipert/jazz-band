@@ -256,6 +256,14 @@ export class Player {
     return this.timer !== undefined;
   }
 
+  /** The beat (from the start of the count-in) that sounds at a time on the clock of the context; undefined when not playing. */
+  beatAt(time: number): number | undefined {
+    if (!this.playing) return undefined;
+    const played = time - this.startTime;
+    const position = played - this.looped;
+    return ((played < this.jumpAt ? position + this.jumpShift : position) * this.tempo) / 60;
+  }
+
   play(events: NoteEvent[], timing: TimingOptions, loop?: Loop): void {
     this.stop();
     void this.context.resume();

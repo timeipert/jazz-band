@@ -50,6 +50,31 @@ playing). Number keys switch the views, the space bar starts and stops.
 number plays the same again. "New" draws one at random, "Earlier takes" lists the last 20 (stored in
 the browser), "new each play" draws a fresh one at every start.
 
+**Your playing** (Play view, fold below the chart; sounds must be loaded first): "Microphone on"
+listens to one melodic line (voice, wind instrument, single-note guitar) and draws the notes you play
+as small bars at their pitch over the two sounding bars; when the band is silent, over the last eight
+seconds. Wear headphones, so the band does not reach the microphone. Nothing is recorded or sent.
+"Latency" (ms) is the delay between playing and capture; "Calibrate" measures it with clicks through
+the loudspeakers (microphone near them), and the browser's own figures give a first guess.
+Headphones add delay, Bluetooth ones 150 to 300 ms, which browsers rarely report: when the output
+device is Bluetooth (recognised by its name), 200 ms are assumed, and "Calibrate along" measures the
+delay of the whole chain while you play or clap with clicks you hear. The latency is stored for each
+output device. A Bluetooth microphone adds more and sounds worse; use the built-in one.
+"Self-test" plays a scale into the analysis without a microphone and reports how many of the eight
+notes were found and the mean timing error. Code: `src/engine/heard.ts` (pitch by the YIN method,
+onsets, notes; tested with synthetic audio in `test/heard.test.ts`), `src/audio/listener.ts`,
+`src/ui/lane.ts`. Plan and next steps: `docs/listening-band-plan.md`.
+
+**Analysis of a take:** when playing stops after at least four notes, the take is analysed against
+the band's grid and chords: mean and spread of the timing (behind or ahead of the beat, by beat
+position), the swing you play against the band's, the share of chord tones, tensions, other scale
+tones, avoid notes and notes outside the scale (also on strong beats), phrases, rests and range.
+The result is listed under "Your playing" and marked in each bar of the chart (timing, and a bar for
+the share of chord tones and tensions; the checkbox "Show on the chart" hides it). The numbers of up
+to 15 takes per piece are kept in the browser (not the notes, never the sound) and listed per piece;
+they are not part of the backup file. Code: `src/engine/analysis.ts`, `src/songs/takes.ts`,
+`src/ui/take.ts`.
+
 **Loop** (Play view): switch on "Loop", click the first and the last bar in the chart and choose
 the chorus. After the count-in the band starts at the loop and repeats it until stopped.
 

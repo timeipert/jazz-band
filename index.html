@@ -62,6 +62,31 @@
           <span id="loopInfo" class="hint"></span>
         </div>
         <div class="controls"><span>Hits in chorus</span><div id="hitScope" class="strip"></div></div>
+        <details id="listenFold" class="fold">
+          <summary>Your playing</summary>
+          <div class="controls">
+            <button id="micToggle" disabled>Microphone on</button>
+            <button id="micTest" disabled>Self-test</button>
+            <label>Latency <input id="micLatency" type="number" min="0" max="400" step="5" value="40" /> ms</label>
+            <button id="micCalibrate" disabled title="Measures the delay with clicks through the loudspeakers; the microphone must hear them">Calibrate</button>
+            <button id="micAlong" disabled title="For headphones, Bluetooth above all: play or clap along with clicks you hear">Calibrate along</button>
+            <meter id="micLevel" min="-60" max="0" value="-60" aria-label="Input level"></meter>
+            <span id="micNote" class="hint"></span>
+          </div>
+          <p id="micDevice" class="hint"></p>
+          <canvas id="yourLane" aria-label="The notes you played"></canvas>
+          <div id="takeResult" hidden>
+            <h3>Last take</h3>
+            <ul id="takeSummary" class="plain"></ul>
+            <div class="controls">
+              <label class="check"><input id="showAnalysis" type="checkbox" checked /> Show on the chart</label>
+              <button id="clearTakes">Forget the takes of this piece</button>
+            </div>
+            <h3>Takes of this piece</h3>
+            <ol id="takeHistory" class="plain"></ol>
+          </div>
+          <p id="micInfo" class="hint">Wear headphones, so that the band does not reach the microphone. The sound stays in the browser; nothing is recorded or sent. One note at a time is heard: voice, wind instruments, single-note lines.</p>
+        </details>
         <details id="rhythmFold" class="fold">
           <summary>Chord rhythm</summary>
           <div class="now-rhythm"><span class="hint">What is struck in the two sounding bars</span><div id="nowRhythm"></div></div>

@@ -282,3 +282,12 @@ input[type="text"], input[type="search"] { padding: 0.15rem 0.3rem; }
 .transport .seed { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .transport #seed { width: 5.5rem; }
 .stage .transport .seed { display: none; }
+#yourLane { display: block; width: 100%; height: 110px; border: 1px solid var(--fg); margin-top: 0.5rem; color: var(--fg); }
+#micLevel { width: 6rem; }
+.stage #listenFold { display: none; }
+ul.plain, ol.plain { padding-left: 1.2rem; margin: 0.4rem 0; }
+#takeResult h3 { margin: 0.8rem 0 0.2rem; font-size: 1rem; }
+.cell .stat { margin-top: 0.2rem; font-size: 0.72rem; line-height: 1.2; }
+.cell .stat-bar { display: block; height: 4px; background: color-mix(in srgb, var(--fg) 20%, transparent); }
+.cell .stat-bar i { display: block; height: 100%; background: var(--fg); }
+.stage .cell .stat { display: none; }

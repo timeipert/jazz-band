@@ -23,6 +23,9 @@ Nothing below has been judged by ear; all of it is checked only by tests on the 
 
 ## 3. Practising
 
+Plans: `docs/listening-band-plan.md` (microphone: the band listens, analysis of a take, practice plan)
+and `docs/comping-rhythm-plan.md` (steps 3 to 5 of the comping model).
+
 Done 2026-12-17: loop a stretch of bars in one chorus (Play view).
 
 1. Raise the tempo after each chorus.
