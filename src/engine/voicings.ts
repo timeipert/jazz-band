@@ -3,6 +3,7 @@
 // 3rd, 7th and colour tones (9th, 13th). Form A starts on the 3rd, form B on the 7th.
 
 import { CHORD_TONES, colored } from "./chords";
+import { guitarCandidates as playableGuitarDrops, guitarRichCandidates, guitarShellCandidates } from "./guitar";
 import { DEFAULT_WEIGHTS, total } from "./rules";
 import type { Penalties, RuleId, RuleWeights } from "./rules";
 import type { Chord, ChordQuality } from "./types";
@@ -272,6 +273,8 @@ export interface VoiceRequest {
   leap?: boolean;
   /** Where the top voice of the phrase should be at this moment (MIDI note). */
   target: number;
+  /** Sounding melody MIDI notes at this stroke, if a melody is present. */
+  melody?: number[];
 }
 
 export type Family = "shell" | "rootless" | "rich" | "spread";
@@ -295,10 +298,14 @@ export function candidatesFor(request: VoiceRequest, weights: RuleWeights = DEFA
   const family = (name: Family, list: number[][], style: number) =>
     weights[name] > 0 ? list.map((notes) => ({ notes, family: name, style: style + (1 - weights[name]) * 5 + unwritten(chord, notes) })) : [];
   const rootless = voicingCandidates(chord, next);
+  const alteredDom = chord.quality === "dom7" && !!next && resolvesToMinor(chord, next);
+  const guitarDrops = request.guitar ? playableGuitarDrops(chord, alteredDom) : [];
+  const guitarShells = request.guitar ? guitarShellCandidates(chord, alteredDom) : [];
   const all = request.guitar
     ? [
-        ...family("shell", place(chord, shellShapes(chord, next).slice(0, 2)), color * 6 + intensity * 2),
-        ...family("rootless", guitarCandidates(chord, next), Math.abs(color - 0.6) * 3),
+        ...family("shell", guitarShells, color * 6 + intensity * 2.5),
+        ...family("rootless", guitarDrops, Math.abs(color - 0.5) * 3),
+        ...(color > 0.35 ? family("rich", guitarRichCandidates(chord, alteredDom), (1 - color) * 4) : []),
       ]
     : [
         ...family("shell", place(chord, shellShapes(chord, next)), color * 9 + intensity * 4),
@@ -311,7 +318,7 @@ export function candidatesFor(request: VoiceRequest, weights: RuleWeights = DEFA
   const faithful = wanted.length ? all.filter((c) => c.notes.some((n) => wanted.includes((n - chord.root + 120) % 12))) : all;
   if (faithful.length > 0) return faithful;
   if (all.length > 0) return all;
-  return (request.guitar ? guitarCandidates(chord, next) : rootless).map((notes) => ({ notes, family: "rootless", style: 0 }));
+  return (request.guitar ? guitarDrops : rootless).map((notes) => ({ notes, family: "rootless", style: 0 }));
 }
 
 /**
@@ -383,12 +390,23 @@ export function placeTerms(candidate: Candidate, request: VoiceRequest, weights:
   const { notes } = candidate;
   const top = notes[notes.length - 1];
   const tooThinHigh = notes.length === 2 && request.target > 67 ? 2 : 0;
+  let melodyPenalty = 0;
+  if (request.melody?.length) {
+    for (const m of request.melody) {
+      if (top >= m) melodyPenalty += (top - m + 1) * 2.5;
+      for (const n of notes) {
+        const diff = Math.abs(m - n);
+        if (diff === 1 || diff === 13) melodyPenalty += 4.5;
+      }
+    }
+  }
   return {
     ...weighted(
       {
         register: Math.abs(top - request.target) * 0.7 + tooThinHigh,
         muddy: muddyIntervals(notes) * 6,
         semitoneTop: top - notes[notes.length - 2] === 1 ? 3 : 0, // harsh under the melody
+        melody: melodyPenalty,
         ...shapeTerms(notes),
       },
       weights,
@@ -400,10 +418,30 @@ export function placeTerms(candidate: Candidate, request: VoiceRequest, weights:
 
 // The terms of a step from one voicing to the next. The search evaluates many
 // millions of steps, so the numbers are written into one reused array.
-const STEP_RULES = ["stepTop", "bottom", "inner", "noRepeat", "thickness", "jumps"] as const;
+const STEP_RULES = ["stepTop", "bottom", "inner", "noRepeat", "thickness", "jumps", "guideLine"] as const;
 const terms = new Float64Array(STEP_RULES.length);
 
-function measureStep(from: number[], to: number[], leap: boolean, sameChord: boolean, weights: RuleWeights): void {
+/**
+ * The cost of not connecting the guide tones of two chords: the 7th of the old chord should
+ * move by a step (or stay) to the 3rd of the new one, or the 3rd to the 7th (ii-V: the same note).
+ * Looks only at the notes of the two voicings; 0 when either chord is unknown.
+ */
+function guideLineCost(from: number[], to: number[], chords?: [Chord, Chord]): number {
+  if (!chords || chords[0].symbol === chords[1].symbol) return 0;
+  const [oldThird, oldSeventh] = guideTones(chords[0]);
+  const [newThird, newSeventh] = guideTones(chords[1]);
+  const pick = (notes: number[], root: number, interval: number) => notes.filter((n) => (n - root - interval + 120) % 12 === 0);
+  let best = 12;
+  for (const [a, b] of [
+    [pick(from, chords[0].root, oldSeventh), pick(to, chords[1].root, newThird)],
+    [pick(from, chords[0].root, oldThird), pick(to, chords[1].root, newSeventh)],
+  ]) {
+    for (const x of a) for (const y of b) best = Math.min(best, Math.abs(x - y));
+  }
+  return best <= 2 ? 0 : Math.min(4, (best - 2) * 0.8);
+}
+
+function measureStep(from: number[], to: number[], leap: boolean, sameChord: boolean, weights: RuleWeights, chords?: [Chord, Chord]): void {
   const top = Math.abs(to[to.length - 1] - from[from.length - 1]);
   // Each new note is compared with the closest old one: held notes cost nothing.
   let inner = 0;
@@ -428,17 +466,18 @@ function measureStep(from: number[], to: number[], leap: boolean, sameChord: boo
   terms[3] = noRepeat * weights.noRepeat;
   terms[4] = thickness * weights.thickness;
   terms[5] = jump && top < 3 ? 2 * weights.jumps : 0;
+  terms[6] = weights.guideLine > 0 ? guideLineCost(from, to, chords) * weights.guideLine : 0;
 }
 
 /** Penalty points for going from one voicing to the next, as one sum. */
-export function transitionCost(from: number[], to: number[], leap = false, sameChord = false, weights: RuleWeights = DEFAULT_WEIGHTS): number {
-  measureStep(from, to, leap, sameChord, weights);
-  return terms[0] + terms[1] + terms[2] + terms[3] + terms[4] + terms[5];
+export function transitionCost(from: number[], to: number[], leap = false, sameChord = false, weights: RuleWeights = DEFAULT_WEIGHTS, chords?: [Chord, Chord]): number {
+  measureStep(from, to, leap, sameChord, weights, chords);
+  return terms[0] + terms[1] + terms[2] + terms[3] + terms[4] + terms[5] + terms[6];
 }
 
 /** The same points listed per rule. */
-export function transitionTerms(from: number[], to: number[], leap = false, sameChord = false, weights: RuleWeights = DEFAULT_WEIGHTS): Penalties {
-  measureStep(from, to, leap, sameChord, weights);
+export function transitionTerms(from: number[], to: number[], leap = false, sameChord = false, weights: RuleWeights = DEFAULT_WEIGHTS, chords?: [Chord, Chord]): Penalties {
+  measureStep(from, to, leap, sameChord, weights, chords);
   const out: Penalties = {};
   STEP_RULES.forEach((id, i) => {
     if (terms[i] > 0) out[id] = terms[i];
@@ -470,9 +509,9 @@ export function voicePhrase(
   const own = options.map((list, i) => list.map((c) => total(placeTerms(c, requests[i], weights)) + rng.next() * 2.2 * weights.chance));
   const sameAsBefore = (i: number) => i > 0 && requests[i - 1].chord.symbol === requests[i].chord.symbol;
   const step = (i: number, old: number[], notes: number[]) =>
-    transitionTerms(old, notes, requests[i].leap, sameAsBefore(i), weights);
+    transitionTerms(old, notes, requests[i].leap, sameAsBefore(i), weights, i > 0 ? [requests[i - 1].chord, requests[i].chord] : undefined);
   const stepSum = (i: number, old: number[], notes: number[]) =>
-    transitionCost(old, notes, requests[i].leap, sameAsBefore(i), weights);
+    transitionCost(old, notes, requests[i].leap, sameAsBefore(i), weights, i > 0 ? [requests[i - 1].chord, requests[i].chord] : undefined);
 
   let best = options[0].map((c, j) => own[0][j] + (previous ? stepSum(0, previous, c.notes) : 0));
   const from: number[][] = [];
@@ -524,31 +563,7 @@ export function voicePhrase(
 }
 
 // ---------------------------------------------------------------------------
-// Guitar: three notes, the guide tones plus one colour tone, in the middle
-// register, as on the middle strings of the instrument.
-
+// Guitar: physically playable 3-note shells, Drop-2 and Drop-3 voicings (guitar.ts).
 export function guitarCandidates(chord: Chord, next?: Chord): number[][] {
-  const [third, seventh] = guideTones(chord);
-  const altered = chord.quality === "dom7" && !!next && resolvesToMinor(chord, next);
-  const fifth = CHORD_TONES[chord.quality][2];
-  const ninth = chord.quality === "min7b5" ? 17 : altered ? 13 : 14;
-  const thirteenth = chord.quality === "dom7" ? (altered ? 20 : 21) : fifth + 12;
-  const shapes = [
-    [third, seventh, ninth],
-    [third, seventh, thirteenth],
-    [seventh, third + 12, thirteenth],
-    [seventh, third + 12, fifth + 12],
-    [third, fifth, seventh],
-    [seventh, ninth, third + 12],
-    ...tensionShapes(chord),
-  ];
-  const out: number[][] = [];
-  for (const shape of shapes) {
-    const notes = colored(chord, shape).sort((a, b) => a - b);
-    for (let octave = 2; octave <= 5; octave++) {
-      const placed = notes.map((i) => octave * 12 + chord.root + i);
-      if (placed[0] >= 46 && placed[0] <= 60) out.push(placed);
-    }
-  }
-  return out;
+  return playableGuitarDrops(chord, chord.quality === "dom7" && !!next && resolvesToMinor(chord, next));
 }

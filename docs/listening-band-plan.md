@@ -120,18 +120,21 @@ the chart); a region selected in the picture could also start a loop of the band
 ### Fast runs: analysis of the finished recording (state 2026-12-18)
 
 The live tracker needs a window of 43 ms to hear a pitch and two estimates in a row to accept a
-new note, which puts the limit of a run at 90 to 110 ms per note, and its attack rule (energy
-rises to 2.5 times the quietest of the last six hops) misses soft notes inside a run.
-`src/engine/offline.ts` analyses the stored recording without that limit (centred windows,
-adaptive window length, gate from the whole recording, attack from the first difference of the
-signal, segmentation by pitch move or attack). Measured on synthetic runs (random loudness, hiss,
-3 seconds, 44.1 kHz): plucked 20 notes per second, live 42 of 60 notes in time and 20 with the
-right pitch, offline 59 and 58; steady 20 notes per second, live 42 and 22, offline 60 and 58;
-mean error of the start 2 to 4 ms against 11 to 23 ms. Cost: about 0.2 to 0.6 s for 4.5 s of audio
-in Node, run in slices of 12 ms so the page stays responsive. Not solved: notes that ring under
-the next ones (offline finds the times, about 80 % at 16 per second, but the pitch is the
-louder old note); candidates are Basic Pitch (polyphonic model) or a Viterbi smoothing of the
-pitch track (pYIN). Next: tune on real recordings (`test-audio/README.md`).
+new note, which puts the limit of a run at 90 to 110 ms per note. `src/engine/offline.ts` analyses
+the stored recording without that limit: centred frames, pitch candidates from YIN dips at three
+window lengths, a Viterbi path with extra cost for harmonic jumps (octave, twelfth), repair of
+short runs a harmonic above their neighbours, and per-note sureness and timing spread. Synthetic
+runs (random loudness, hiss): 98 to 100 % of the notes at 16 to 20 per second (live 70 to 90 %).
+On a real recording of a low-register instrument (169 s, 2026-12-18) 534 to 543 notes, octave
+jumps fell from 46 to 15 and 19-semitone jumps from 18 to 4 against the first offline version;
+about 21 % of the notes are below the sureness limit 0.5 and are drawn blurred and not counted.
+There is no ground truth for real instruments yet; the sureness limit is a guess.
+
+Time shift: `estimateOffset` finds the shift of the whole take against the band (output delay) from
+the notes on the grid; limited to about ±120 ms at 120 bpm by aliasing. Export: WAV plus
+`*.take.json`, read by `npm run analyse`. Not solved: notes that ring under the next ones (pitch is
+the louder old note); candidates are Basic Pitch (polyphonic model). Next: tune on real recordings
+(`test-audio/README.md`), listening-band steps 3 to 7.
 
 ### Quiet microphones (state 2026-12-18)
 

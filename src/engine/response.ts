@@ -26,6 +26,14 @@ export const RESPONSE = {
   strokesTwoFeel: (density: number) => logScale(density, 0.8, 5),
   /** In a bossa nova: 2 to 6.5. */
   strokesBossa: (density: number) => logScale(density, 2, 6.5),
+  /** In a jazz samba: 2.5 to 8.5. */
+  strokesSamba: (density: number) => logScale(density, 2.5, 8.5),
+  /** In a ballad: 0.7 to 3.5. */
+  strokesBallad: (density: number) => logScale(density, 0.7, 3.5),
+  /** In Afro-Cuban montuno comping: 2.5 to 8. */
+  strokesAfro: (density: number) => logScale(density, 2.5, 8),
+  /** In jazz-funk: 2 to 7.5. */
+  strokesFunk: (density: number) => logScale(density, 2, 7.5),
   /** Chance per opportunity of a chromatic approach chord; at most one per phrase. */
   approach: (color: number) => gated(color, 0.4, 0.1, 0.9),
   /** Chance per opportunity of a scale-step passing chord; at most one per phrase. */
@@ -35,9 +43,9 @@ export const RESPONSE = {
   /** Chance of a drum answer in a gap of the figure. */
   kickAnswer: (kicks: number) => gated(kicks, 0.05, 0.03, 0.75),
   /** Chance that a phrase-end fill goes to the bass (triplet drop). */
-  bassFill: (ornaments: number) => gated(ornaments, 0.05, 0.25, 0.95),
+  bassFill: (ornaments: number) => gated(ornaments, 0.05, 0.2, 0.88),
   /** Chance of a skip note within a walking bar. */
-  bassSkip: (ornaments: number) => gated(ornaments, 0.15, 0.005, 0.08),
+  bassSkip: (ornaments: number) => gated(ornaments, 0.22, 0.003, 0.065),
   /** Chance of a snare ghost note on a planned spot. */
   ghost: (density: number) => logScale(density, 0.15, 1),
 };

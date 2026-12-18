@@ -86,4 +86,21 @@ describe("analyseOffline", () => {
     expect(notes).toHaveLength(4);
     expect(notes.every((n) => n.midi !== undefined && Math.abs(n.midi - 64) < 0.3)).toBe(true);
   });
+
+  it("moves a stretch that jumped to the third harmonic back down", async () => {
+    // A note whose fundamental is weak for 90 ms in the middle: the pitch method hears a twelfth up there.
+    const hz = hzOf(50);
+    const x = new Float32Array(Math.round(RATE * 1.2));
+    let phase = 0;
+    for (let i = 0; i < x.length; i++) {
+      phase += (2 * Math.PI * hz) / RATE;
+      const t = i / RATE;
+      const weak = t > 0.55 && t < 0.64;
+      const env = Math.min(1, i / 400, (x.length - i) / 400) * 0.3;
+      x[i] = env * ((weak ? 0.12 : 1) * Math.sin(phase) + (weak ? 0.2 : 0.4) * Math.sin(2 * phase) * (weak ? 0 : 1) + (weak ? 1 : 0.5) * Math.sin(3 * phase));
+    }
+    const notes = await analyseOffline(x, RATE);
+    expect(notes.every((n) => n.midi !== undefined && Math.abs(n.midi - 50) < 0.5)).toBe(true);
+    expect(notes.length).toBeLessThanOrEqual(2);
+  });
 });

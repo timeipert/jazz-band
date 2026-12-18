@@ -2,6 +2,7 @@
 // "which chord sounds at this beat?" for all musicians.
 
 import { parseChord } from "./chords";
+import { DEFAULT_EXPRESSION } from "./curves";
 import { chordBeats, MAX_CHORDS, meterOf } from "./meter";
 import type { Meter } from "./meter";
 import type { Arrangement, Bar, Chord, ChorusPlan, Expression, Feel, HitStrength, ResolvedHit, Song } from "./types";
@@ -39,8 +40,7 @@ export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
   arrangement.choruses.forEach((chorusPlan, chorus) => {
     const next = arrangement.choruses[chorus + 1];
     formBars.forEach((slots, i) => {
-      const toEnd = formBars.length - 1 - i; // 0 in the last bar of the chorus
-      const change = transition(chorusPlan, next, toEnd);
+      const change = transition(chorusPlan);
       bars.push({
         index: bars.length,
         chorus,
@@ -63,7 +63,7 @@ export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
     formBar: 0,
     slots: [{ chord: parseChord(song.ending), beat: 0 }],
     ...place(lastMeter),
-    ...transition(lastPlan, undefined, 0),
+    ...transition(lastPlan),
     expression: barExpression(arrangement, bars.length),
     isEnding: true,
   });
@@ -80,6 +80,22 @@ export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
       if (hit.beat < bar.beats) beats.set(bar.start + hit.beat, hit.strength ?? 2);
     }
   }
+  // A change of feel is announced by a break: the band plays one chord on beat 3 of the last bar and
+  // stops, the drummer fills alone, and the new feel starts on the downbeat (strong crash). Skipped
+  // where the player placed a hit of their own in the last two beats, and in bars shorter than four beats.
+  const breaks = new Map<number, number>();
+  if (arrangement.breaks !== false) {
+    arrangement.choruses.forEach((plan, chorus) => {
+      const next = arrangement.choruses[chorus + 1];
+      if (!next || (next.bass === plan.bass && next.drums === plan.drums)) return;
+      const last = bars[(chorus + 1) * formBars.length - 1];
+      if (last.beats < 4 || last.meter.compound || last.slots.length > 2) return;
+      const at = last.start + last.beats / 2;
+      if ([...beats.keys()].some((b) => b >= at - 1 && b < last.start + last.beats)) return;
+      beats.set(at, 2);
+      breaks.set(at, last.beats / 2);
+    });
+  }
   const hits: ResolvedHit[] = [...beats]
     .sort(([a], [b]) => a - b)
     .map(([beat, strength], i, all) => {
@@ -87,8 +103,8 @@ export function buildTimeline(song: Song, arrangement: Arrangement): Timeline {
       // The last hit within the final beat anticipates the closing chord.
       const final = beat >= endingStart - 1 && beat < endingStart && next === undefined;
       // A light accent does not stop the time.
-      const length = final ? lastMeter.beats + 0.5 : Math.min(strength === 1 ? 0.5 : 1, (next ?? Infinity) - beat);
-      return { beat, final, length, strength };
+      const length = final ? lastMeter.beats + 0.5 : breaks.get(beat) ?? Math.min(strength === 1 ? 0.5 : 1, (next ?? Infinity) - beat);
+      return { beat, final, length, strength, ...(breaks.has(beat) ? { isBreak: true } : {}) };
     });
 
   // Flat list of chord changes for fast lookup.
@@ -147,24 +163,21 @@ export function hitLength(hit: ResolvedHit): number {
 }
 
 function barExpression(arrangement: Arrangement, bar: number): Expression {
-  const out = {} as Expression;
+  const out = { ...DEFAULT_EXPRESSION };
   for (const [key, values] of Object.entries(arrangement.curves) as [keyof Expression, number[]][]) {
-    out[key] = values[Math.min(bar, values.length - 1)];
+    if (values && values.length > 0) out[key] = values[Math.min(bar, values.length - 1)];
   }
   return out;
 }
 
 /**
- * Prepares a change of feel so that it does not arrive all at once: the bass
- * starts to walk (or stops walking) two bars early, the drums mix in the coming
- * pattern over four bars, and the eighths straighten or swing over two bars.
+ * A change of feel arrives cleanly: the old feel plays to the end of the last bar and the new one
+ * starts together on the next downbeat, as a band does after a break or a fill. (A gradual mix of
+ * the two feels over several bars sounded unnatural.) The straightness of the eighths follows the
+ * drums of the bar.
  */
-function transition(plan: ChorusPlan, next: ChorusPlan | undefined, toEnd: number) {
-  const even = (feel: Feel) => (feel === "bossa" ? 1 : 0);
-  let bass = plan.bass;
-  if (next && toEnd < 2 && plan.bass !== "bossa" && next.bass !== "bossa") bass = next.bass;
-  let straight = even(plan.drums);
-  if (next && toEnd < 2) straight += (even(next.drums) - straight) * (toEnd === 1 ? 1 / 3 : 2 / 3);
-  const leadIn = next && next.drums !== plan.drums && toEnd < 4 ? { drums: next.drums, amount: (4 - toEnd) / 5 } : undefined;
-  return { plan: { bass, drums: plan.drums }, straight, ...(leadIn ? { leadIn } : {}) };
+const STRAIGHT_FEELS = new Set<Feel>(["bossa", "samba", "afro", "funk"]);
+
+function transition(plan: ChorusPlan) {
+  return { plan: { bass: plan.bass, drums: plan.drums }, straight: STRAIGHT_FEELS.has(plan.drums) ? 1 : 0 };
 }

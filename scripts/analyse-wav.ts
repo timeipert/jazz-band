@@ -6,13 +6,21 @@
 // - `--live`: also list the notes of the live tracker next to the offline ones.
 // - `--frames`: print every frame (level, pitch, attack), for tuning.
 // - `--json`: write the notes (and frames) to a file.
+// A file `take.take.json` next to the WAV file (the page writes both with "Save sound and analysis")
+// holds the chart, tempo and the song beat of every block of the recording: the script then also
+// judges the notes against the chords and the beats, as the page does, lists the verdict of every
+// note with its sureness, and looks for the shift of the whole take against the band.
 // A file `take.truth.txt` next to the WAV file, one line per note as `seconds midi`, is compared
 // with the result (the notes that were meant, written by hand or by a script).
 
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { decodeWav } from "../src/audio/wav";
+import { Recorder } from "../src/audio/recorder";
 import { analyse, noteName } from "../src/engine/heard";
 import { analyseOfflineDetailed } from "../src/engine/offline";
+import { analyseTake, estimateOffset, judgeNotes, moreFeedback, snapshotTimeline } from "../src/engine/analysis";
+import type { TakeNote } from "../src/engine/analysis";
+import { describeTake } from "../src/ui/take";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
@@ -71,3 +79,33 @@ if (existsSync(truthFile)) {
 
 const json = value("--json");
 if (json) writeFileSync(json, JSON.stringify({ file, rate, gateDb: result.gateDb, notes: result.notes, live, frames: flag("--frames") ? result.frames : undefined }, null, 1));
+
+// With the analysis file of the page: judge against the chart.
+const sidecar = file.replace(/\.wav$/, ".take.json");
+if (existsSync(sidecar)) {
+  const meta = JSON.parse(readFileSync(sidecar, "utf8"));
+  const rec = Recorder.fromStored({ rate, samples: Int16Array.from(all, (x) => Math.round(Math.max(-1, Math.min(1, x)) * 32767)), anchors: Float64Array.from(meta.anchors) });
+  const full = await analyseOfflineDetailed(all, rate);
+  const notes: TakeNote[] = full.notes.flatMap((n) => {
+    const from = rec.beatOf(Math.round(n.time * rate));
+    const to = rec.beatOf(Math.min(rec.length - 1, Math.round(n.end * rate)));
+    return from === undefined || to === undefined ? [] : [{ from, to, midi: n.midi, velocity: n.velocity, sure: n.sure, timeSd: n.timeSd }];
+  });
+  const timeline = snapshotTimeline(meta.bars);
+  const guess = estimateOffset(notes, timeline, meta.tempo, meta.swing);
+  const shift = Number(value("--shift") ?? guess?.ms ?? 0);
+  const moved = notes.map((n) => ({ ...n, from: n.from - (shift * meta.tempo) / 60000, to: n.to - (shift * meta.tempo) / 60000 }));
+  const judged = judgeNotes(moved, timeline, meta.tempo, meta.swing);
+  console.log(`\nJudged against ${meta.piece}, ${meta.tempo} bpm, swing ${meta.swing}: ${judged.length} notes, ${judged.filter((n) => n.uncertain).length} uncertain, ${judged.filter((n) => n.problem).length} marked.`);
+  console.log(`Latency taken off while recording: ${meta.latencyMs ?? "?"} ms; shift stored with the take: ${meta.shiftMs ?? 0} ms; shift found now: ${guess ? `${guess.ms} ms (strength ${guess.strength.toFixed(2)}, ${guess.notes} notes)` : "none"}; shift used: ${shift} ms (change with --shift).`);
+  for (const line of describeTake(analyseTake(moved, timeline, meta.tempo, meta.swing), meta.swing)) console.log(`  - ${line}`);
+  for (const line of moreFeedback(judged, meta.bars, meta.tempo)) console.log(`  - ${line}`);
+  console.log("\n  beat   bar chord    note     sure  timing    kind     flags");
+  for (const n of judged) {
+    const bar = meta.bars.find((b: { start: number; beats: number }) => n.from >= b.start && n.from < b.start + b.beats);
+    const flags = [n.uncertain ? "UNSURE" : "", n.timing ?? "", n.problem ? "MARKED" : ""].filter(Boolean).join(" ");
+    console.log(
+      `${n.from.toFixed(2).padStart(7)} ${String(bar?.formBar ?? "-").padStart(4)} ${(n.chord ?? "").padEnd(8)} ${name(n.midi).padEnd(8)} ${(n.sure ?? 1).toFixed(2)} ${(n.ms !== undefined ? `${n.ms > 0 ? "+" : ""}${Math.round(n.ms)} ms` : "-").padStart(8)}  ${(n.kind ?? "-").padEnd(8)} ${flags}`,
+    );
+  }
+}

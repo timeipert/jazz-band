@@ -5,6 +5,8 @@ import type { Timeline } from "./timeline";
 import type { NoteEvent } from "./types";
 
 const GAP = 0.08;
+/** Before a change of harmony the chord ends a little earlier: the piano sample still rings for its release time. */
+const GAP_BEFORE_CHANGE = 0.16;
 
 /** `events` use song beats (count-in excluded). Hits and the ending keep their length. */
 export function releaseChords(events: NoteEvent[], timeline: Timeline): NoteEvent[] {
@@ -17,7 +19,7 @@ export function releaseChords(events: NoteEvent[], timeline: Timeline): NoteEven
     let change = timeline.nextChangeAfter(chordBeat);
     while (change < timeline.length && timeline.chordAt(change).symbol === symbol) change = timeline.nextChangeAfter(change);
     const onset = onsets.find((b) => b > e.beat + 1e-9) ?? timeline.length;
-    const latest = Math.min(onset, change) - e.beat - GAP;
+    const latest = Math.min(onset - GAP, change - GAP_BEFORE_CHANGE) - e.beat;
     return e.duration > latest ? { ...e, duration: Math.max(0.2, latest) } : e;
   });
 }

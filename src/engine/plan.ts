@@ -12,13 +12,14 @@
 
 import { defaultRhythm, library as figuresOf } from "./figures";
 import type { Figure, RhythmSettings, Stab } from "./figures";
-import { drawCell, situationOf } from "./cells";
+import { drawCell, drawHalfCell, halfPrior, prior, situationOf } from "./cells";
+import type { Cell } from "./cells";
 import { RESPONSE } from "./response";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
 import type { Rng } from "./rng";
 import { isBusy } from "./types";
-import type { Bar } from "./types";
+import type { Bar, Feel } from "./types";
 
 export const PHRASE_BARS = 4;
 
@@ -29,6 +30,20 @@ export const PHRASE_BARS = 4;
  * where the soloist rests; the values are a starting point to be tuned by ear.
  */
 export const ARC = [0.7, 1, 0.85, 1.35];
+
+/** Phrases without any triplet colour that must follow a phrase with one: three triplet phrases in a row sound like a habit. */
+export const TRIPLET_COOLDOWN = 2;
+
+/** Ghost-note positions (beats within two bars) with triplet partials, and straight ones without. */
+const GHOSTS_TRIPLET = [[1 + 2 / 3, 6.5], [2.5, 5 + 2 / 3], [0.5, 3 + 2 / 3], [3 + 2 / 3, 7 + 2 / 3], [1 + 1 / 3, 5.5]];
+const GHOSTS_STRAIGHT = [[1.5, 6.5], [2.5, 5.5], [0.5, 3.5], [3.5, 7.5], [1.5, 5.5]];
+
+/** Chance that the second four bars of an eight-bar period answer with the rhythm of the first four (bar for bar). */
+export const ANSWER_CHANCE = 0.7;
+/** Chance that a first phrase of a later period recalls the rhythm of the period before (the A of an AAB form). */
+export const RECALL_CHANCE = 0.45;
+/** An echoed cell must still be at least this plausible in its new situation (prior; 1.5 is neutral). */
+const ECHO_MIN_PRIOR = 0.4;
 
 /** Share of the strokes of one figure that the other has on the same eighths, 0 to 1. */
 function related(a: Stab[] | undefined, b: Stab[]): number {
@@ -46,6 +61,8 @@ export interface Phrase {
   startBar: number;
   bars: Bar[];
   role: Role;
+  /** Primary feel of this phrase. */
+  feel: Feel;
   /** True when the band plays a two-feel (half-time) in this phrase. */
   twoFeel: boolean;
   /** True when the band plays a bossa nova in this phrase. */
@@ -62,6 +79,10 @@ export interface Phrase {
   answer: number[];
   /** Soft snare notes, as beat positions within a two-bar group (triplet partials). */
   ghosts: number[];
+  /** True when the drum fill of this phrase has to be built from straight eighths (no triplets). */
+  straightFill: boolean;
+  /** True when this phrase carries a triplet colour: a bass drop, a triplet drum fill or triplet ghost notes. */
+  triplets: boolean;
   /** Who fills at the end of the phrase. At most one musician does. */
   fill: "none" | "drums" | "bass";
   /** What the bass plays on beat 3 of a two-feel bar, the same for the whole phrase. */
@@ -104,8 +125,8 @@ export function unheard(stabs: Stab[], bars: Bar[]): number {
 }
 
 /** True when the swing figures were changed in the Rhythm view: then they are played, not the cell model. */
-function ownSwing(rhythm: RhythmSettings): boolean {
-  return rhythm.own.some((f) => f.style === "swing") || Object.entries(rhythm.weights).some(([id, w]) => id.startsWith("swing: ") && w !== 1);
+function ownSwing(rhythm: RhythmSettings, style = "swing"): boolean {
+  return rhythm.own.some((f) => f.style === style) || Object.entries(rhythm.weights).some(([id, w]) => id.startsWith(`${style}: `) && w !== 1);
 }
 
 export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings = defaultRhythm()): Phrase[] {
@@ -117,7 +138,11 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
   let lastBassFill = -2;
   let motifRun = 0;
   const cellHistory: string[] = [];
+  /** The cell of every bar of the song so far, by chorus and bar of the form: the memory of longer phrases. */
+  const cellAt = new Map<string, Cell>();
   let lastPush = false;
+  /** Phrases since the last one with a triplet colour. */
+  let sinceTriplet = TRIPLET_COOLDOWN;
 
   for (let at = 0; at < songBars.length; ) {
     const first = songBars[at];
@@ -133,29 +158,38 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
     const chorusBars = songBars.filter((b) => b.chorus === first.chorus).length;
     const last = first.formBar + bars.length - 1 >= chorusBars;
     const role: Role = last ? "build" : first.formBar === 1 ? "statement" : "repeat";
-    const twoFeel = first.plan.bass === "halftime";
-    const bossa = first.plan.bass === "bossa";
+    const feel = first.plan.bass;
+    const twoFeel = feel === "halftime";
+    const bossa = feel === "bossa";
+    const straightFeel = bossa || feel === "samba" || feel === "afro" || feel === "funk";
     const mean = (key: "density" | "ornaments" | "kicks") => bars.reduce((s, b) => s + b.expression[key], 0) / bars.length;
     const [density, ornaments, kicks] = [mean("density"), mean("ornaments"), mean("kicks")];
 
-    // The pianist plays two-bar figures. Their density follows an arc over the
-    // eight-bar period (ARC): little at its start, where a soloist begins a line,
-    // more towards its end, where the soloist breathes, then calm again. The same
-    // figure is played at most twice in a row; a new one is preferably related
-    // to the one before (shared strokes), so the comping develops instead of jumping.
     const choice = !common
       ? figuresOf(rhythm, sig)
-      : bossa
-      ? figuresOf(rhythm, "bossa")
+      : feel === "bossa" || feel === "samba" || feel === "ballad" || feel === "afro" || feel === "funk"
+      ? figuresOf(rhythm, feel)
       : twoFeel
         ? [...figuresOf(rhythm, "twoFeel"), ...(density > 0.6 ? figuresOf(rhythm, "swing") : [])]
         : figuresOf(rhythm, "swing");
     const wanted = !common
       ? (RESPONSE.strokesSwing(density) * first.beats) / 4
-      : bossa ? RESPONSE.strokesBossa(density) : twoFeel ? RESPONSE.strokesTwoFeel(density) : RESPONSE.strokesSwing(density);
+      : feel === "bossa"
+        ? RESPONSE.strokesBossa(density)
+        : feel === "samba"
+          ? RESPONSE.strokesSamba(density)
+          : feel === "ballad"
+            ? RESPONSE.strokesBallad(density)
+            : feel === "afro"
+              ? RESPONSE.strokesAfro(density)
+              : feel === "funk"
+                ? RESPONSE.strokesFunk(density)
+                : twoFeel
+                  ? RESPONSE.strokesTwoFeel(density)
+                  : RESPONSE.strokesSwing(density);
     let stabs: Stab[] = [];
     const figureIds: string[] = [];
-    if (common && !twoFeel && !bossa && !ownSwing(rhythm)) {
+    if (common && (feel === "swing" || feel === "halftime") && (twoFeel ? !ownSwing(rhythm, "twoFeel") : !ownSwing(rhythm))) {
       // Swing: one rhythm cell per bar, drawn from the cell model (cells.ts).
       bars.forEach((bar, k) => {
         const before = songBars[bar.index - 1];
@@ -163,7 +197,20 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
         const situation = situationOf(bar, before, songBars[bar.index + 1], pushedIn);
         // The eight-bar arc, softened: it shapes the density, the rules set the places.
         const arc = 1 + (ARC[Math.floor(((bar.formBar - 1) % 8) / 2)] - 1) * 0.6;
-        const cell = drawCell(situation, { density: (wanted / 2) * (rhythm.vary ? arc : 1), history: cellHistory, counts: rhythm.cells, split: bar.meter.split }, rng);
+        const draw = twoFeel ? drawHalfCell : drawCell;
+        const choice = { density: (wanted / 2) * (twoFeel ? 1.3 : 1) * (rhythm.vary ? arc : 1), history: cellHistory, counts: rhythm.cells, split: bar.meter.split };
+        // Longer phrases: bars five to eight answer bars one to four with the same rhythm (the
+        // last bar of the period is free: it closes or pushes on), and the first phrase of a
+        // later period recalls the period before. The echo needs a plausible cell in the new
+        // situation, and a chorus does not echo into its very last bar.
+        const place = (bar.formBar - 1) % 8;
+        const lastOfChorus = bar.formBar >= chorusBars;
+        const source = place >= 4 && place < 7 ? bar.formBar - 4 : place < 4 && bar.formBar > 8 ? bar.formBar - 8 : undefined;
+        const echoed = source !== undefined && !lastOfChorus && rhythm.vary ? cellAt.get(`${bar.chorus}:${source}`) : undefined;
+        const plausible = echoed && (twoFeel ? halfPrior : prior)(echoed, situation, bar.meter.split) >= ECHO_MIN_PRIOR;
+        const echo = plausible && rng.chance(place >= 4 ? ANSWER_CHANCE : RECALL_CHANCE) ? echoed : undefined;
+        const cell = echo ?? draw(situation, { ...choice, density: choice.density * (place === 7 ? 1.25 : 1) }, rng);
+        cellAt.set(`${bar.chorus}:${bar.formBar}`, cell);
         cellHistory.push(cell.id);
         lastPush = cell.stabs.some(([q]) => q === 7);
         stabs.push(...cell.stabs.map(([q, l]) => [q + k * eighths, l] as Stab));
@@ -206,7 +253,7 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
         if (keep && rhythm.vary) half = thin(half, rng);
         // The end of a period, and always the end of a chorus, pushes into the next bar.
         const lastHalf = (h + 1) * 2 >= bars.length;
-        if (rhythm.vary && common && !twoFeel && !bossa && lastHalf && (role === "build" || (slot === 3 && rng.chance(0.5)))) half = push(half, eighths);
+        if (rhythm.vary && common && !twoFeel && !straightFeel && feel !== "ballad" && lastHalf && (role === "build" || (slot === 3 && rng.chance(0.5)))) half = push(half, eighths);
         halves.push(half);
         figureIds.push(motif!.id);
       }
@@ -224,9 +271,16 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
     const after = songBars[first.index + bars.length];
     const feelChanges = !!after && after.plan.drums !== bars[bars.length - 1].plan.drums;
     if (!hasHit && (rng.chance(any) || feelChanges)) {
-      // A bass triplet drop is a special colour: never in two neighbouring phrases.
-      fill = !feelChanges && phrases.length - lastBassFill > 1 && rng.chance(RESPONSE.bassFill(ornaments)) ? "bass" : "drums";
+      // A bass triplet drop belongs to swing / half-time: never in two neighbouring phrases.
+      const canDrop = (feel === "swing" || feel === "halftime") && !feelChanges && phrases.length - lastBassFill > 1 && sinceTriplet >= TRIPLET_COOLDOWN;
+      fill = canDrop && rng.chance(RESPONSE.bassFill(ornaments)) ? "bass" : "drums";
     }
+    // Triplets (bass drop, drum fill, ghost notes) never carry three phrases in a row.
+    const straightFill = straightFeel || sinceTriplet < TRIPLET_COOLDOWN;
+    const ghosts = rng.pick(straightFill ? GHOSTS_STRAIGHT : GHOSTS_TRIPLET);
+    const swingFill = common && !twoFeel && !straightFeel && feel !== "ballad";
+    const triplets = fill === "bass" || (fill === "drums" && swingFill && !straightFill) || ghosts.some((g) => Math.abs(g * 3 - Math.round(g * 3)) < 1e-9 && Math.abs(g * 2 - Math.round(g * 2)) > 1e-9);
+    sinceTriplet = triplets ? 0 : sinceTriplet + 1;
     if (fill === "bass") lastBassFill = phrases.length;
 
     // The pianist leaves the last beats free for the fill.
@@ -234,7 +288,8 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
 
     // Drums: double the offbeats of the figure, answer in its gaps (bars 2 and 4).
     const offbeats = stabs.filter(([p]) => p % 2 === 1).map(([p]) => p);
-    const doubles = offbeats.filter((_, i) => i % 2 === 0);
+    // The drummer doubles every other offbeat of the pianist, and always the push into the next bar.
+    const doubles = offbeats.filter((p, i) => i % 2 === 0 || p % eighths === eighths - 1);
     const figure = rng.pick([[5], [3, 6], [7], [5, 7], [1]]);
     const answer = [eighths, 3 * eighths]
       .flatMap((bar) => figure.filter((p) => p < eighths).map((p) => bar + p))
@@ -244,6 +299,7 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
       startBar: first.index,
       bars,
       role,
+      feel,
       twoFeel,
       bossa,
       figure: figureIds[0],
@@ -251,7 +307,9 @@ export function planPhrases(timeline: Timeline, rng: Rng, rhythm: RhythmSettings
       stabs,
       doubles: kicks > 0 ? doubles : [],
       answer: kicks > 0 ? answer : [],
-      ghosts: rng.pick([[1 + 2 / 3, 6.5], [2.5, 5 + 2 / 3], [0.5, 3 + 2 / 3], [3 + 2 / 3, 7 + 2 / 3], [1 + 1 / 3, 5.5]]),
+      ghosts,
+      straightFill,
+      triplets,
       fill,
       bassPattern: rng.chance(0.75) ? "fifth" : "third",
     });

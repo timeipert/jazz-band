@@ -7,7 +7,11 @@ import type { Figure, FigureStyle, RhythmSettings, Stab } from "../engine/figure
 const STYLES: { id: FigureStyle; name: string }[] = [
   { id: "swing", name: "Swing" },
   { id: "twoFeel", name: "Two-feel" },
+  { id: "ballad", name: "Ballad" },
   { id: "bossa", name: "Bossa nova" },
+  { id: "samba", name: "Samba" },
+  { id: "afro", name: "Afro-Cuban" },
+  { id: "funk", name: "Jazz-Funk" },
   ...["3/4", "5/4", "6/8", "6/4", "7/4", "2/4", "12/8", "2/2", "3/2"].map((id) => ({ id, name: id })),
 ];
 

@@ -11,11 +11,23 @@
       <div class="bar">
         <h1>Jazz band <span class="sub">play-along</span></h1>
         <label>Chords <select id="scheme"></select></label>
-        <label>Instrument <select id="comp">
-          <option value="piano">Piano</option>
-          <option value="epiano">Electric piano</option>
-          <option value="guitar">Guitar, comping</option>
-          <option value="guitar-four">Guitar, four to the bar</option>
+        <label>Chords <select id="comp">
+          <option value="piano">Grand Piano</option>
+          <option value="epiano">Wurlitzer EP200</option>
+          <option value="cp80">Yamaha CP80</option>
+          <option value="organ">Hammond Organ</option>
+          <option value="vibraphone">Vibraphone (VCSL)</option>
+          <option value="guitar">Jazz Guitar</option>
+          <option value="guitar-four">Jazz Guitar (Four)</option>
+          <option value="acoustic-guitar">Acoustic Steel Guitar</option>
+        </select></label>
+        <label>Bass <select id="bassSound">
+          <option value="auto">Auto (by style)</option>
+          <option value="upright">Upright (Pizzicato)</option>
+          <option value="arco">Upright (Arco)</option>
+          <option value="electric">Electric (Finger)</option>
+          <option value="fretless">Fretless Bass</option>
+          <option value="acoustic">Acoustic Bass</option>
         </select></label>
         <label>Theme <select id="theme">
           <option value="auto">System</option>
@@ -197,10 +209,11 @@
           <div class="controls"><button id="applyPiece">Use these chords</button><button id="cancelPiece">Cancel</button></div>
         </div>
         <h2>Sounds</h2>
-        <p class="hint">Samples are loaded from their public hosts: Splendid Grand Piano (public domain), D. Smolken
-          double bass (CC0), Versilian Community Sample Library (CC0), and the MusyngKite soundfont from
+        <p class="hint">Samples are loaded from their public hosts and cached locally in the browser: Splendid Grand Piano
+          (public domain), D. Smolken double bass Pizzicato &amp; Arco (CC0), Versilian Community Sample Library drums
+          &amp; Vibraphone (CC0), Wurlitzer EP200 &amp; CP80 electric pianos, and the MusyngKite soundfont from
           <a href="https://github.com/gleitz/midi-js-soundfonts">midi-js-soundfonts</a>
-          (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>) for electric piano and guitar.</p>
+          (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> / MIT / CC BY 3.0 for FatBoy &amp; FluidR3_GM) for organ, guitars, basses, and horns.</p>
       </section>
 
       <section id="view-score" class="view" role="tabpanel" aria-label="Score" hidden>
@@ -266,30 +279,30 @@
       </section>
 
       <section id="view-style" class="view" role="tabpanel" aria-label="Style" hidden>
-        <h2>Chorus for the sliders</h2>
-        <div id="choruses" class="strip"></div>
-        <p class="hint">Which choruses there are, theme or solo, and the feel of each is set in the Form view.</p>
-
-        <h2>Time</h2>
-        <div class="controls">
-          <label>Swing <input id="swing" type="range" min="50" max="75" value="66" /> <output id="swingOut"></output></label>
-          <label><input id="swingAuto" type="checkbox" checked /> follow the tempo</label>
+        <div class="style-toolbar card">
+          <div class="style-bar-group">
+            <span class="style-bar-label">Chorus</span>
+            <div id="choruses" class="strip"></div>
+            <label class="style-inline">Scope
+              <select id="scope">
+                <option value="all">whole piece</option>
+                <option value="chorus">selected chorus</option>
+                <option value="ahead">from sounding bar</option>
+              </select>
+            </label>
+          </div>
+          <div class="style-bar-group">
+            <label class="style-inline">Shape <select id="preset"></select></label>
+            <button id="newShape">New shape</button>
+            <label class="style-inline">Swing <input id="swing" type="range" min="50" max="75" value="66" /> <output id="swingOut"></output></label>
+            <label class="check"><input id="swingAuto" type="checkbox" checked /> Auto</label>
+          </div>
         </div>
-
-        <h2>Playing style</h2>
-        <div class="controls">
-          <label>Shape of the piece <select id="preset"></select></label>
-          <button id="newShape">New random shape</button>
-          <label>Sliders change <select id="scope">
-            <option value="all">the whole piece</option>
-            <option value="chorus">the selected chorus</option>
-            <option value="ahead">from the sounding bar on</option>
-          </select></label>
-        </div>
-        <div id="levels" class="levels"></div>
-        <p class="hint">A slider raises or lowers a line and keeps its shape. Draw into a line to change the style from
-          that bar on, also while playing. Shift-drag draws a ramp.</p>
+        <div id="levels" class="trend-deck"></div>
         <div id="lanes" class="lanes"></div>
+        <p class="hint">Use Level, Climax (shifts the peak earlier or later while keeping a soft ending), Contrast, or a
+          contour chip per group; enable Link to move a group's lane sliders together. Drag in any lane to draw freely,
+          Shift-drag for a ramp, or double-click to flatten to 50%.</p>
       </section>
 
       <section id="view-mixer" class="view" role="tabpanel" aria-label="Mixer" hidden>
@@ -298,48 +311,83 @@
           <button id="resetMix">Reset mixer</button>
           <span class="hint">M mutes, S plays alone. A double click returns a control to its built-in value.</span>
         </div>
+        <div id="guitarAmp"></div>
       </section>
 
-      <section id="view-solo" class="view" role="tabpanel" aria-label="Solo" hidden>
-        <p class="hint">The takes played with the microphone on. Choose one to see the whole solo under the chords of the chart:
-          bars where the rhythm did not sit are tinted blue, bars where the tones did not fit the chord orange. The notes and
-          the analysis are kept in this browser (up to 15 takes per piece); the sound and the band of the 8 newest takes too,
-          so that the solo can be played again together with the band. Nothing leaves the browser.</p>
-        <div class="controls">
-          <label>Show <select id="soloScope"><option value="piece">this piece</option><option value="all">all pieces</option></select></label>
-          <span id="soloStore" class="hint"></span>
+      <section id="view-solo" class="view solo" role="tabpanel" aria-label="Solo" hidden>
+        <div class="solo-head">
+          <div>
+            <h2>Solo</h2>
+            <p class="hint">The takes played with the microphone on, kept in this browser (up to 15 per piece; the sound and the band
+              of the 8 newest). Choose one, click the picture to put the cursor where playing starts, drag to select bars. Nothing leaves the browser.</p>
+          </div>
+          <div class="solo-scope">
+            <label>Show <select id="soloScope"><option value="piece">this piece</option><option value="all">all pieces</option></select></label>
+            <span id="soloStore" class="hint"></span>
+          </div>
         </div>
         <ol id="soloList" class="solo-list"></ol>
         <p id="soloEmpty" class="hint">No take yet. Turn the microphone on in the Play view under “Your playing”, play along and stop.</p>
         <div id="soloTake" hidden>
-          <h2 id="soloTitle"></h2>
-          <div class="controls">
-            <label>Bars per row <select id="soloPerRow"><option value="4">4</option><option value="6" selected>6</option><option value="8">8</option><option value="12">12</option><option value="16">16</option></select></label>
-            <label>Height <select id="soloHeight"><option value="140">Low</option><option value="200" selected>Medium</option><option value="280">High</option><option value="380">Very high</option></select></label>
-            <label class="check"><input id="soloColours" type="checkbox" checked /> Tint the bars that were off</label>
+          <div class="solo-bar">
+            <h3 id="soloTitle"></h3>
+            <div class="solo-options">
+              <label>Bars per row <select id="soloPerRow"><option value="4">4</option><option value="6" selected>6</option><option value="8">8</option><option value="12">12</option><option value="16">16</option></select></label>
+              <label>Height <select id="soloHeight"><option value="140">Low</option><option value="200" selected>Medium</option><option value="280">High</option><option value="380">Very high</option></select></label>
+              <label class="check"><input id="soloColours" type="checkbox" checked /> Show smears and tints</label>
+            </div>
           </div>
-          <div class="review-wrap">
-            <canvas id="review" role="img" aria-label="The notes of the take under the chords of the chart; blue marks rhythm that did not sit, orange tones against the chord"></canvas>
-            <div id="reviewTip" class="tip" hidden></div>
-          </div>
-          <p class="legend"><span class="swatch rhythm"></span> rhythm: early or late &nbsp; <span class="swatch tones"></span> tones: avoid note or outside the scale &nbsp; Framed notes carry the reason above them; point at a note for details.
-            <span id="reviewLegend"></span></p>
-          <div class="controls">
-            <button id="hearTake">Hear the solo</button>
-            <button id="hearBand">Play with the band</button>
-            <button id="hearStop" disabled>Stop</button>
-            <label class="check"><input id="hearClick" type="checkbox" checked /> Click on the beats (solo alone)</label>
-            <button id="soloMixer">Open the mixer</button>
+          <div class="card solo-transport">
+            <button id="hearBand" class="primary" title="Space">▶ Play with the band</button>
+            <button id="hearTake" title="S">Solo only</button>
+            <button id="hearStop" disabled>■ Stop</button>
+            <span class="sep"></span>
+            <button id="soloPrev" title="P">◀ Spot</button>
+            <button id="soloNext" title="N">Spot ▶</button>
+            <span class="sep"></span>
+            <label class="check"><input id="soloRepeat" type="checkbox" /> Repeat</label>
+            <label class="check"><input id="hearClick" type="checkbox" checked /> Click (solo only)</label>
+            <button id="soloMixer" title="The solo has its own channel “Your solo”">Mixer</button>
             <span id="hearInfo" class="hint"></span>
           </div>
-          <p class="hint">Click a bar of the picture to play only that bar, click another to extend the selection. “Play with the band”
-            plays the band as it was in this take with the recorded solo; the mixer has it as the channel “Your solo”, so the balance
-            can be changed. The sounds of the band are the ones chosen now.</p>
-          <ul id="soloSummary" class="plain"></ul>
+          <div class="review-wrap card">
+            <canvas id="review" tabindex="0" role="img" aria-label="The notes of the take under the chords of the chart. Blurred notes were not clear; a blue smear shows an early or late note, an orange glow a note against the chord."></canvas>
+            <div id="reviewTip" class="tip" hidden></div>
+          </div>
+          <p class="legend">
+            <span class="key sharp">clear note</span>
+            <span class="key blur">blurred: not sure, not counted</span>
+            <span class="key smear">smear: early or late</span>
+            <span class="key glow">glow: against the chord</span>
+            <span class="keys">Click: cursor · drag: select bars · shift-click: extend · Space play · S solo · ←/→ bar · N/P next/previous spot · Esc clear</span>
+          </p>
+          <div class="solo-columns">
+            <div class="card">
+              <h3>What stands out</h3>
+              <p id="reviewLegend" class="hint"></p>
+              <ul id="soloSummary" class="plain"></ul>
+              <ul id="soloMore" class="plain"></ul>
+            </div>
+            <div class="card">
+              <h3>Spots worth a look</h3>
+              <ol id="soloSpots" class="spots"></ol>
+            </div>
+          </div>
+          <div class="card solo-timing">
+            <h3>Timing against the band</h3>
+            <p id="soloShiftInfo" class="hint"></p>
+            <div class="controls">
+              <button id="soloShiftLess" title="5 ms earlier">−</button>
+              <label>Shift <input id="soloShift" type="number" step="5" value="0" /> ms</label>
+              <button id="soloShiftMore" title="5 ms later">+</button>
+              <button id="soloAutoShift" title="Finds the shift that puts most notes on the beats and the swung offbeats">Find it from the notes</button>
+              <button id="soloUseLatency" title="Adds the shift to the latency stored for the output device, so the next take starts right">Use for this output device</button>
+            </div>
+          </div>
           <p id="soloAnalysis" class="hint"></p>
           <div class="controls">
-            <button id="soloReanalyse" title="Looks over the whole recording again, ahead and behind. It finds fast runs better than the live tracker. It runs by itself when a take ends.">Analyse the recording again</button>
-            <button id="soloWav" title="Saves the recorded sound as a WAV file, for example to test the analysis with it.">Save the sound as WAV file</button>
+            <button id="soloReanalyse" title="Looks over the whole recording again, ahead and behind. It runs by itself when a take ends.">Analyse the recording again</button>
+            <button id="soloWav" title="Saves the sound as a WAV file and the analysis next to it as a JSON file, for example to tune the analysis with them.">Save sound and analysis</button>
             <button id="soloDropSound">Delete the sound of this take</button>
             <button id="soloDelete">Delete this take</button>
           </div>
@@ -366,8 +414,8 @@
 
     <footer class="transport">
       <div class="bar">
-        <button id="load">Load sounds</button>
-        <button id="play" disabled>Play</button>
+        <button id="load" class="primary">Load sounds</button>
+        <button id="play" class="primary" disabled>Play</button>
         <button id="stop" disabled>Stop</button>
         <span id="setlistSteps" hidden><button id="previousPiece" aria-label="Previous piece of the setlist">⏮</button>
           <button id="nextPiece" aria-label="Next piece of the setlist">⏭</button></span>

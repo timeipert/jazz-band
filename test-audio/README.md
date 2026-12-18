@@ -10,7 +10,7 @@ voice, a room or a private performance and the repository is public. Only this f
 
 1. Play with the microphone on in the Play view (the box "Keep the sound for listening back" is
    on), stop, open the **Solo** view.
-2. Press **Save the sound as WAV file**. The browser saves a mono 16-bit WAV.
+2. Press **Save sound and analysis**. The browser saves a mono 16-bit WAV and, next to it, `name.take.json` (keep both in `test-audio/`).
 3. Put the file here. Fast passages are the most useful: say in a line what was played, for
    example `take-1.wav: alto sax, bars 5-8 are eighth-note runs at 160 bpm`.
 

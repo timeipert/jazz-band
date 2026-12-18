@@ -44,6 +44,10 @@ export interface TakeMeta {
   bars: SnapshotBar[];
   /** Which analysis made `notes`: the live tracker, or the precise pass over the recording. */
   analysis?: "live" | "precise";
+  /** Milliseconds the notes (and the recorded sound on replay) were moved earlier, because the take sat late against the band (output delay). */
+  shiftMs?: number;
+  /** The latency in ms that was taken off while recording. */
+  latencyMs?: number;
   /** Whether the body with the band and the sound is stored. */
   hasSound: boolean;
 }

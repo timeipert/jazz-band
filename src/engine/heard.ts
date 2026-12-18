@@ -18,6 +18,10 @@ export interface PlayedNote {
   midi?: number;
   /** 1 to 127, from the peak level. */
   velocity: number;
+  /** How sure the analysis is about the note, 0 to 1 (offline analysis only; absent means sure). */
+  sure?: number;
+  /** How far the start time may be off, in milliseconds (offline analysis only). */
+  timeSd?: number;
 }
 
 /** One pitch estimate, for live displays. */
@@ -88,8 +92,23 @@ export function rms(samples: Float32Array, from = 0, to = samples.length): numbe
  * dip is the period. Returns null where there is no clear period (noise, silence).
  * `clarity` is 1 for a perfectly periodic signal.
  */
-export function yin(x: Float32Array, sampleRate: number, threshold = 0.15): { hz: number; clarity: number } | null {
-  const tauMax = Math.min(Math.floor(sampleRate / MIN_HZ), (x.length >> 1) - 1);
+export function yin(x: Float32Array, sampleRate: number, threshold = 0.15, minHz = MIN_HZ): { hz: number; clarity: number } | null {
+  const { d, tauMin, tauMax } = yinCurve(x, sampleRate, minHz);
+  let tau = -1;
+  for (let t = tauMin; t < tauMax; t++) {
+    if (d[t] < threshold) {
+      while (t + 1 < tauMax && d[t + 1] < d[t]) t++;
+      tau = t;
+      break;
+    }
+  }
+  if (tau < 0) return null;
+  return { hz: sampleRate / refine(d, tau), clarity: 1 - d[tau] };
+}
+
+/** The cumulative mean normalised difference of YIN: a dip at a lag means the signal repeats after it. */
+function yinCurve(x: Float32Array, sampleRate: number, minHz: number) {
+  const tauMax = Math.min(Math.floor(sampleRate / minHz), (x.length >> 1) - 1);
   const tauMin = Math.max(2, Math.floor(sampleRate / MAX_HZ));
   const span = x.length - tauMax;
   const d = new Float32Array(tauMax + 1);
@@ -101,26 +120,40 @@ export function yin(x: Float32Array, sampleRate: number, threshold = 0.15): { hz
     }
     d[tau] = sum;
   }
-  // Cumulative mean normalised difference.
   let running = 0;
   for (let tau = 1; tau <= tauMax; tau++) {
     running += d[tau];
     d[tau] = running > 0 ? (d[tau] * tau) / running : 1;
   }
-  let tau = -1;
-  for (let t = tauMin; t < tauMax; t++) {
-    if (d[t] < threshold) {
-      while (t + 1 < tauMax && d[t + 1] < d[t]) t++;
-      tau = t;
-      break;
-    }
-  }
-  if (tau < 0) return null;
-  // A parabola through the dip gives a period between whole samples.
+  return { d, tauMin, tauMax };
+}
+
+/** A parabola through the dip gives a period between whole samples. */
+function refine(d: Float32Array, tau: number): number {
   const [a, b, c] = [d[tau - 1], d[tau], d[tau + 1]];
   const bend = a - 2 * b + c;
-  const refined = bend > 1e-12 ? tau + (a - c) / (2 * bend) : tau;
-  return { hz: sampleRate / refined, clarity: 1 - b };
+  return bend > 1e-12 ? tau + (a - c) / (2 * bend) : tau;
+}
+
+/** Clearest first; of two about equally clear dips the higher pitch (the shorter period) first. */
+export const byClarity = (a: { hz: number; clarity: number }, b: { hz: number; clarity: number }) => (Math.abs(a.clarity - b.clarity) < 0.02 ? b.hz - a.hz : b.clarity - a.clarity);
+
+/**
+ * All the pitches a window might have, best first: every dip of the YIN curve under
+ * `threshold`, up to `limit` of them. A note with a strong third harmonic has a dip at the
+ * harmonic and at the fundamental; choosing between them is left to the caller, which can
+ * look at the neighbouring windows.
+ */
+export function yinCandidates(x: Float32Array, sampleRate: number, minHz = MIN_HZ, threshold = 0.4, limit = 6): { hz: number; clarity: number }[] {
+  const { d, tauMin, tauMax } = yinCurve(x, sampleRate, minHz);
+  const found: { tau: number; value: number }[] = [];
+  for (let t = Math.max(tauMin, 2); t < tauMax; t++) {
+    if (d[t] < threshold && d[t] <= d[t - 1] && d[t] < d[t + 1]) found.push({ tau: t, value: d[t] });
+  }
+  return found
+    .map(({ tau, value }) => ({ hz: sampleRate / refine(d, tau), clarity: 1 - value }))
+    .sort(byClarity)
+    .slice(0, limit);
 }
 
 /**

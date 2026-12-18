@@ -4,6 +4,7 @@
 
 import { chordStaff } from "./notation";
 import type { Voicing } from "../engine/comping";
+import { chordTabSummary, fretAssignment, GUITAR_TUNING } from "../engine/guitar";
 import { DEFAULT_WEIGHTS, RULE_GROUPS, RULES, ruleLabel, total } from "../engine/rules";
 import type { Penalties, RuleId, RuleWeights } from "../engine/rules";
 
@@ -83,6 +84,8 @@ export interface LensOptions {
   /** "Chorus 2, bar 5, beat 3" for a song beat. */
   place(beat: number): string;
   listen(notes: number[]): void;
+  /** True when the chord instrument is a guitar, so the lens shows fretboard + TAB. */
+  isGuitar?(): boolean;
 }
 
 export function createLens(container: HTMLElement, options: LensOptions) {
@@ -93,6 +96,7 @@ export function createLens(container: HTMLElement, options: LensOptions) {
     index = Math.min(all.length - 1, Math.max(0, next));
     const v = all[index];
     if (!v) return container.replaceChildren();
+    const guitar = options.isGuitar?.() ?? false;
 
     const head = element("div", "lens-head");
     const back = element("button", "", "◀");
@@ -110,15 +114,16 @@ export function createLens(container: HTMLElement, options: LensOptions) {
       ? element("p", "hint", `Played as an ${v.moved === "approach" ? "approach chord, a half step off" : "passing chord, a scale step up"}. The points below belong to the voicing it was made from.`)
       : element("p", "hint", "Fewer points are better. Points include the step from the chord before.");
 
-    container.replaceChildren(head, keyboard(v.notes), note, choice("Played", v.chord, v.notes, v.family, v.penalties));
+    const diagram = guitar ? fretboard(v.notes) : keyboard(v.notes);
+    container.replaceChildren(head, diagram, note, choice("Played", v.chord, v.notes, v.family, v.penalties, guitar));
     const others = v.alternatives();
     if (others.length > 0) {
       container.append(element("p", "lens-sub", "Next best for this spot"));
-      for (const a of others) container.append(choice("", v.chord, a.notes, a.family, a.penalties));
+      for (const a of others) container.append(choice("", v.chord, a.notes, a.family, a.penalties, guitar));
     }
   }
 
-  function choice(label: string, symbol: string, notes: number[], family: RuleId, penalties: Penalties) {
+  function choice(label: string, symbol: string, notes: number[], family: RuleId, penalties: Penalties, guitar: boolean) {
     const line = element("div", "choice");
     const listen = element("button", "", "Listen");
     listen.addEventListener("click", () => options.listen(notes));
@@ -127,12 +132,14 @@ export function createLens(container: HTMLElement, options: LensOptions) {
       .sort((a, b) => b[1] - a[1])
       .map(([id, x]) => `${id === family ? "fits colour and loudness less" : ruleLabel(id)} ${x.toFixed(1)}`)
       .join(" · ");
+    const pos = guitar ? fretAssignment(notes) : null;
+    const fretText = pos ? ` · tab [${chordTabSummary(pos)}]` : "";
     const text = element("div");
     text.append(
-      element("div", "choice-notes", `${label ? `${label}: ` : ""}${notes.map(noteName).join(" ")} (${ruleLabel(family).toLowerCase()}), ${total(penalties).toFixed(1)} points`),
+      element("div", "choice-notes", `${label ? `${label}: ` : ""}${notes.map(noteName).join(" ")}${fretText} (${ruleLabel(family).toLowerCase()}), ${total(penalties).toFixed(1)} points`),
       element("div", "rule-help", reasons || "nothing against it"),
     );
-    line.append(chordStaff(notes, symbol), text, listen);
+    line.append(chordStaff(notes, symbol, guitar), text, listen);
     return line;
   }
 
@@ -146,6 +153,72 @@ export function createLens(container: HTMLElement, options: LensOptions) {
       if (at !== index) show(at);
     },
   };
+}
+
+/** A horizontal 6-string fretboard (frets 0–15) showing the exact guitar voicing. */
+function fretboard(notes: number[]): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  const pos = fretAssignment(notes) ?? [];
+  const byStr = new Map(pos.map((p) => [p.str, p]));
+  svg.setAttribute("class", "fretboard");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", pos.length ? `Guitar frets ${chordTabSummary(pos)}` : `Notes ${notes.map(noteName).join(", ")}`);
+
+  const frets = 15;
+  const x0 = 32;
+  const fw = 27;
+  const y0 = 10;
+  const sg = 11;
+  svg.setAttribute("viewBox", `0 0 ${x0 + frets * fw + 14} ${y0 + 5 * sg + 20}`);
+  const add = (tag: string, attributes: Record<string, string | number>) => {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attributes)) node.setAttribute(k, String(v));
+    svg.append(node);
+    return node;
+  };
+
+  // Fret markers (single dot on 3, 5, 7, 9, 15; double dot on 12).
+  for (const f of [3, 5, 7, 9, 12, 15]) {
+    const cx = x0 + (f - 0.5) * fw;
+    if (f === 12) {
+      add("circle", { cx, cy: y0 + 1.5 * sg, r: 2.3, fill: "currentColor", opacity: 0.22 });
+      add("circle", { cx, cy: y0 + 3.5 * sg, r: 2.3, fill: "currentColor", opacity: 0.22 });
+    } else {
+      add("circle", { cx, cy: y0 + 2.5 * sg, r: 2.5, fill: "currentColor", opacity: 0.22 });
+    }
+  }
+
+  // Nut and fret wires + fret numbers below.
+  for (let f = 0; f <= frets; f++) {
+    const x = x0 + f * fw;
+    add("line", { x1: x, y1: y0, x2: x, y2: y0 + 5 * sg, stroke: "currentColor", "stroke-width": f === 0 ? 3.2 : 1, opacity: f === 0 ? 0.85 : 0.3 });
+    if ([0, 3, 5, 7, 9, 12, 15].includes(f)) {
+      add("text", { x: f === 0 ? x : x - fw / 2, y: y0 + 5 * sg + 15, "font-size": 8.5, "text-anchor": "middle", fill: "currentColor", opacity: 0.65 }).textContent = String(f);
+    }
+  }
+
+  // Strings (1 = high e at top, 6 = low E at bottom, matching TAB order).
+  for (const tune of GUITAR_TUNING) {
+    const row = tune.str - 1;
+    const y = y0 + row * sg;
+    add("line", { x1: x0, y1: y, x2: x0 + frets * fw, y2: y, stroke: "currentColor", "stroke-width": 0.8 + (tune.str - 1) * 0.18, opacity: 0.65 });
+    add("text", { x: 8, y: y + 3, "font-size": 8.5, fill: "currentColor", opacity: 0.75 }).textContent = tune.name;
+
+    const hit = byStr.get(tune.str);
+    if (!hit) {
+      add("text", { x: x0 - 11, y: y + 3.2, "font-size": 9, "text-anchor": "middle", fill: "currentColor", opacity: 0.45 }).textContent = "×";
+    } else if (hit.fret === 0) {
+      add("circle", { cx: x0 - 11, cy: y, r: 3.6, fill: "none", stroke: "var(--accent)", "stroke-width": 1.6 });
+    } else if (hit.fret <= frets) {
+      const cx = x0 + (hit.fret - 0.5) * fw;
+      add("circle", { cx, cy: y, r: 5.2, fill: "var(--accent)" });
+      add("text", { x: cx, y: y + 2.6, "font-size": 6.8, "font-weight": 700, "text-anchor": "middle", fill: "var(--accent-fg)" }).textContent = String(hit.fret);
+    } else {
+      add("text", { x: x0 + frets * fw + 7, y: y + 3, "font-size": 8, fill: "var(--accent)" }).textContent = String(hit.fret);
+    }
+  }
+  return svg;
 }
 
 /** A piano keyboard from E2 to C6 with the sounding keys marked. */

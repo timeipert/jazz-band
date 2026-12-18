@@ -2,6 +2,7 @@
 // loaded when the first staff is drawn, so the page starts without them.
 
 import { parseChord } from "../engine/chords";
+import { chordTabSummary, fretAssignment } from "../engine/guitar";
 import { chordBeats } from "../engine/meter";
 import { transposeSymbol } from "../engine/transpose";
 import { barSymbols, prettyChord } from "./symbols";
@@ -53,22 +54,59 @@ const textFont = (look: ScoreLook) => (look === "hand" ? "'Petaluma Script', cur
 
 const key = (note: SpelledNote) => `${note.letter.toLowerCase()}${ACCIDENTAL[note.alter] ?? ""}/${note.octave}`;
 
-/** A chord as whole notes on two staves, split at middle C. Fills in once the library has loaded. */
-export function chordStaff(notes: number[], symbol: string): HTMLElement {
+/**
+ * A chord as whole notes. For piano/keys it renders treble + bass CMN staves;
+ * for guitar it renders treble 8vb CMN together with a 6-string TAB stave.
+ */
+export function chordStaff(notes: number[], symbol: string, guitar = false): HTMLElement {
   const box = document.createElement("div");
-  box.className = "staff";
+  box.className = guitar ? "staff staff-tab" : "staff";
   box.setAttribute("role", "img");
-  const spelled = notes.map((midi) => ({ midi, ...spell(midi, parseChord(symbol)) }));
-  box.setAttribute("aria-label", `${symbol}: ${spelled.map((n) => `${n.letter}${ACCIDENTAL[n.alter] ?? ""}${n.octave}`).join(" ")}`);
+  const pos = guitar ? fretAssignment(notes) : null;
+  const cmnMidis = guitar ? notes.map((m) => m + 12) : notes;
+  const spelled = cmnMidis.map((midi) => ({ midi, ...spell(midi, parseChord(symbol)) }));
+  const tabDesc = pos ? ` · tab ${chordTabSummary(pos)}` : "";
+  box.setAttribute("aria-label", `${symbol}: ${spelled.map((n) => `${n.letter}${ACCIDENTAL[n.alter] ?? ""}${n.octave}`).join(" ")}${tabDesc}`);
 
-  void vexflow().then(({ Accidental, Formatter, Renderer, Stave, StaveConnector, StaveNote, Voice }) => {
-    const width = 130;
+  void vexflow().then(({ Accidental, Formatter, Renderer, Stave, StaveConnector, StaveNote, TabNote, TabStave, Voice }) => {
+    const width = guitar ? 150 : 130;
+    const height = guitar ? 205 : 170;
     const renderer = new Renderer(box as HTMLDivElement, Renderer.Backends.SVG);
-    renderer.resize(width, 170);
+    renderer.resize(width, height);
     const context = renderer.getContext();
-    // Ink follows the theme of the page.
+    // Ink follows the theme of the page; tab clearRect gaps use the page background.
     context.setFillStyle("currentColor");
     context.setStrokeStyle("currentColor");
+    context.setBackgroundFillStyle("var(--bg)");
+
+    if (guitar) {
+      const treble = new Stave(14, 4, width - 18).addClef("treble", undefined, "8vb");
+      const tab = new TabStave(14, 88, width - 18).addTabGlyph();
+      treble.setContext(context).draw();
+      tab.setContext(context).draw();
+      for (const type of ["singleLeft", "singleRight"] as const) {
+        new StaveConnector(treble, tab).setType(type).setContext(context).draw();
+      }
+      if (spelled.length > 0) {
+        const chord = new StaveNote({ clef: "treble", keys: spelled.map(key), duration: "w" });
+        spelled.forEach((n, i) => {
+          if (n.alter !== 0) chord.addModifier(new Accidental(ACCIDENTAL[n.alter]), i);
+        });
+        const cmnVoice = new Voice({ numBeats: 4, beatValue: 4 }).addTickables([chord]);
+        new Formatter().joinVoices([cmnVoice]).format([cmnVoice], 64);
+        cmnVoice.draw(context, treble);
+      }
+      if (pos && pos.length > 0) {
+        const tabNote = new TabNote({
+          positions: pos.map((p) => ({ str: p.str, fret: p.fret })),
+          duration: "w",
+        });
+        const tabVoice = new Voice({ numBeats: 4, beatValue: 4 }).addTickables([tabNote]);
+        new Formatter().joinVoices([tabVoice]).format([tabVoice], 64);
+        tabVoice.draw(context, tab);
+      }
+      return;
+    }
 
     const staves = (["treble", "bass"] as const).map((clef, i) => {
       const stave = new Stave(14, i * 62, width - 16).addClef(clef);

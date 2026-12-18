@@ -93,7 +93,18 @@ export function readIreal(text: string): IrealImport {
       try {
         const { form, meters, alts, notes } = readChart(unscramble(fields[at].slice(PREFIX.length)));
         const tempo = fields.slice(at + 1).map(Number).find((n) => n >= 40 && n <= 400);
-        const feel: Feel = /bossa|latin|samba/i.test(`${style} ${fields[at + 1] ?? ""}`) ? "bossa" : /ballad/i.test(style) ? "halftime" : "swing";
+        const styleText = `${style} ${fields[at + 1] ?? ""}`;
+        const feel: Feel = /samba/i.test(styleText)
+          ? "samba"
+          : /afro|cuban|mambo|salsa|son|guaguanco|latin/i.test(styleText)
+            ? "afro"
+            : /bossa/i.test(styleText)
+              ? "bossa"
+              : /funk|groove|soul|boogaloo|even/i.test(styleText)
+                ? "funk"
+                : /ballad/i.test(styleText)
+                  ? "ballad"
+                  : "swing";
         result.charts.push({ title: name, composer: composer.trim(), style: style.trim(), key: key.trim(), form, meters, alts, feel, ...(tempo ? { tempo } : {}), notes });
       } catch (err) {
         result.skipped.push({ title: name, reason: err instanceof Error ? err.message : String(err) });

@@ -11,7 +11,7 @@ export type Stab = [number, number];
 /** The three feels of 4/4, or a time signature such as "3/4" for every other metre. */
 export type FigureStyle = string;
 
-const FEELS_OF_4_4 = ["swing", "twoFeel", "bossa"];
+const FEELS_OF_4_4 = ["swing", "twoFeel", "bossa", "samba", "ballad", "afro", "funk"];
 export const isStyle = (style: unknown): style is FigureStyle =>
   typeof style === "string" && (FEELS_OF_4_4.includes(style) || (style !== "4/4" && Object.hasOwn(METERS, style)));
 
@@ -101,6 +101,31 @@ export const FIGURES: Figure[] = [
     ["Syncopated push", [[0, 2], [3, 3], [7, 2], [11, 2], [14, 1]], 2],
     ["Sparse", [[0, 4], [5, 2], [10, 4]], 1.5],
     ["Partido-like", [[1, 2], [3, 1], [6, 2], [9, 2], [12, 2], [14, 1]], 1],
+  ]),
+  ...list("samba", [
+    ["Partido alto", [[0, 1], [3, 1], [6, 1], [10, 1], [12, 2]], 3],
+    ["Telecoteco", [[0, 1], [3, 2], [7, 1], [10, 1], [13, 2]], 2.5],
+    ["Driving syncopation", [[1, 1], [3, 1], [5, 1], [8, 1], [11, 1], [14, 1]], 2],
+    ["Batucada push", [[0, 2], [5, 1], [7, 2], [11, 1], [14, 2]], 1.5],
+    ["Light samba", [[0, 2], [6, 2], [11, 2]], 1.2],
+  ]),
+  ...list("ballad", [
+    ["Held whole bars", [[0, 8], [8, 8]], 3],
+    ["Half-bar breath", [[0, 6], [8, 6]], 2.5],
+    ["Gentle swell", [[0, 4], [4, 4], [8, 6], [15, 2]], 1.8],
+    ["Delayed second bar", [[0, 7], [10, 6]], 1.4],
+  ]),
+  ...list("afro", [
+    ["Montuno 3-2", [[0, 2], [3, 2], [6, 2], [10, 2], [12, 2], [15, 2]], 3],
+    ["Anticipated clave", [[1, 2], [3, 2], [6, 2], [9, 2], [11, 2], [14, 2]], 2.2],
+    ["Tumbao lock", [[3, 2], [6, 2], [11, 2], [14, 2]], 2],
+    ["Open cascara", [[0, 3], [6, 2], [10, 3], [14, 2]], 1.5],
+  ]),
+  ...list("funk", [
+    ["Backbeat stabs", [[0, 1], [3, 1], [6, 1], [10, 1], [13, 1], [15, 1]], 3],
+    ["Chameleon pocket", [[0, 2], [3, 1], [8, 2], [11, 1], [14, 1]], 2.5],
+    ["And of 2 & 4", [[3, 1], [7, 1], [11, 1], [15, 1]], 2],
+    ["Syncopated punch", [[0, 1], [2, 1], [5, 1], [8, 1], [11, 2], [14, 1]], 1.5],
   ]),
 ];
 

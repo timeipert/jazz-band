@@ -80,6 +80,34 @@ export const SCHEMES: Scheme[] = [
     ending: "Am7",
     feels: STRAIGHT,
   },
+  {
+    id: "samba",
+    title: "Jazz samba in F",
+    form: bars("Fmaj7|Fmaj7|G7|G7|Gm7|C7|Fmaj7|D7|Gm7|C7|Am7|D7|Gm7|C7|Fmaj7|Gm7 C7"),
+    ending: "F6",
+    feels: ["samba", "samba", "samba"],
+  },
+  {
+    id: "ballad",
+    title: "Jazz ballad in Eb",
+    form: bars("Ebmaj7|Cm7|Fm7|Bb7|Ebmaj7|Fm7 Bb7|Ebmaj7|Bb7|Bbm7|Eb7|Abmaj7|Db7|Ebmaj7 Cm7|Fm7 Bb7|Ebmaj7|Fm7 Bb7"),
+    ending: "Ebmaj7",
+    feels: ["ballad", "ballad", "ballad"],
+  },
+  {
+    id: "afro",
+    title: "Afro-Cuban in C minor",
+    form: bars("Cm7|Cm7|Fm7|Fm7|Dm7b5|G7|Cm7|G7|Ab7|G7|Cm7|Cm7|Fm7|G7|Cm7|Dm7b5 G7"),
+    ending: "Cm7",
+    feels: ["afro", "afro", "afro"],
+  },
+  {
+    id: "funk",
+    title: "Jazz-funk in F7",
+    form: bars("F7|F7|Bb7|Bb7|F7|F7|C7|Bb7|F7|F7|Bb7|Bdim7|F7|C7|F7|Bb7 C7"),
+    ending: "F7",
+    feels: ["funk", "funk", "funk"],
+  },
 ];
 
 /**

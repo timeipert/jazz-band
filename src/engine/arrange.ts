@@ -6,6 +6,7 @@ import { generateComping } from "./comping";
 import type { Voicing } from "./comping";
 import { DEFAULT_WEIGHTS } from "./rules";
 import type { RuleWeights } from "./rules";
+import { applyEnsemblePocket } from "./timing";
 import type { RhythmSettings } from "./figures";
 import { applyEdits, emptyEdits, melodyNotes } from "./score";
 import { planPhrases } from "./plan";
@@ -42,13 +43,6 @@ export function perform(song: Song, arrangement: Arrangement, seed: number, opti
   const phrases = planPhrases(timeline, createRng(streamSeed(seed, "plan")), options.rhythm);
   const edits = arrangement.edits ?? emptyEdits();
   const bass = applyEdits(generateBass(timeline, createRng(streamSeed(seed, "bass")), phrases), edits.bass, "bass", timeline.bars);
-  const voicings: Voicing[] = [];
-  const comping = generateComping(timeline, createRng(streamSeed(seed, "piano")), phrases, options.comp, options.rules ?? DEFAULT_WEIGHTS, voicings, options.rhythm);
-  const piano = applyEdits(comping, edits.piano, "piano", timeline.bars);
-  // The drummer listens to the pianist, so the drums are generated after the piano.
-  const stabs = [...new Set(piano.filter((e) => e.tag === undefined).map((e) => e.beat))];
-  const drums = generateDrums(timeline, createRng(streamSeed(seed, "drums")), arrangement.countInBars, stabs, phrases);
-
   const songStart = arrangement.countInBars * timeline.bars[0].beats;
   const tune: NoteEvent[] = !arrangement.melody
     ? []
@@ -64,7 +58,20 @@ export function perform(song: Song, arrangement: Arrangement, seed: number, opti
           jitterMs: 0,
           bar: n.beat < 0 ? -1 : timeline.barAt(n.beat).index,
         }));
-  const events = [...bass, ...drums, ...piano, ...tune]
+
+  const voicings: Voicing[] = [];
+  const comping = generateComping(timeline, createRng(streamSeed(seed, "piano")), phrases, options.comp, options.rules ?? DEFAULT_WEIGHTS, voicings, options.rhythm, tune);
+  const piano = applyEdits(comping, edits.piano, "piano", timeline.bars);
+  // The drummer listens to the pianist, so the drums are generated after the piano.
+  const stabs = [...new Set(piano.filter((e) => e.tag === undefined).map((e) => e.beat))];
+  const drums = generateDrums(timeline, createRng(streamSeed(seed, "drums")), arrangement.countInBars, stabs, phrases);
+
+  const band = [...bass, ...drums, ...piano];
+  applyEnsemblePocket(band, createRng(streamSeed(seed, "plan") ^ 0x517cc1b7), timeline.length, (beat) =>
+    timeline.barAt(beat).expression.pocket,
+  );
+
+  const events = [...band, ...tune]
     .map((e) => {
       const straight = e.beat >= 0 ? timeline.barAt(e.beat).straight : 0;
       return { ...e, beat: e.beat + songStart, ...(straight ? { straight } : {}) };

@@ -293,19 +293,40 @@ A piano chord ends before the next one and at the latest when the harmony change
 The live tracker (`src/engine/heard.ts`) answers while the player plays, so it sees only the past
 and needs about 90 ms to confirm a note. In fast runs it loses notes. When a take ends with its
 sound kept, `src/engine/offline.ts` analyses the whole recording again, looking ahead and behind
-(state 2026-12-18): windows centred on every 4 ms frame (shorter for high notes, longer for low
-ones), a gate from the quietest stretch of the whole recording, a median filter on the pitch,
-attacks found in the high-passed signal, and notes cut where the pitch moves or an attack falls
-inside a note. The Solo view shows these notes; "Analyse the recording again" repeats it, and the
-line under the summary says which analysis made the picture. On synthetic runs with uneven
-loudness at 16 and 20 notes per second the offline analysis finds 98 to 100 % of the notes
-(live tracker: 70 to 90 %). Known limit: a note that rings under the next ones (guitar, piano)
-is a chord for a method that follows one line; pitch is then often wrong (needs a polyphonic
-model, see `docs/listening-band-plan.md`).
+(state 2026-12-18):
 
-**Tuning with real recordings.** "Save the sound as WAV file" in the Solo view writes the take;
-`npm run analyse -- file.wav --live` lists the notes of both analyses (details in
-`test-audio/README.md`).
+1. Frames every 4 ms with a level and an attack measure (high-passed first difference).
+2. A gate from the quietest stretch of the whole recording.
+3. Several pitch candidates per frame (YIN dips at three window lengths, the signal halved in
+   rate), and a Viterbi path over them: staying on a note is cheap, small steps are cheap, and
+   jumps by an octave, a twelfth or two octaves are expensive, because they are what a strong
+   harmonic does to a plain pitch tracker.
+4. Repair of short runs a harmonic above their neighbours, checked in the spectrum.
+5. Notes cut where the pitch moves or an attack falls inside a note.
+6. A **sureness** (0 to 1) and a timing spread per note, from clarity, length, level over the gate,
+   pitch spread and how contested the frames were. Notes below 0.5 are **blurred** in the Solo
+   view and are **not counted**: they are never marked as wrong notes or timing problems.
+
+The Solo view draws clear notes sharp and uncertain ones as soft patches; early or late notes get
+a soft blue smear from the grid position, notes against the chord an orange glow. Click puts a
+cursor (playing starts there, also while playing), drag selects bars, "Spots worth a look" lists
+the bars with something to hear, keys: Space, S, arrows, N/P, R, Esc.
+
+**Time shift.** Headphones (above all Bluetooth) delay the band, so the whole take sits late
+against it. `estimateOffset` (`src/engine/analysis.ts`) searches the shift that puts most notes on
+the beat or the swung offbeat; if it is clear (at least 20 ms), it is applied to the notes and to
+the replay, and shown in "Timing against the band". It can be changed by hand, and "Use for this
+output device" adds it to the latency stored for the device. Limit: the shift is only unique
+within about ±0.48 of the smallest grid gap (about ±120 ms at 120 bpm), so the device latency
+guess stays the starting point.
+
+**Export and tuning with real recordings.** "Save sound and analysis" writes `name.wav` and
+`name.take.json` (chart, tempo, band, beat anchors of the recording, judged notes).
+`npm run analyse -- name.wav` reads both, lists every note with chord, sureness, timing and
+verdict, and prints the shift (`--shift ms` to override); without the JSON it lists the notes only
+(`--live` adds the live tracker; details in `test-audio/README.md`). Known limit: a note that rings
+under the next ones (guitar, piano) is a chord for a method that follows one line (needs a
+polyphonic model, see `docs/listening-band-plan.md`).
 
 ## Listening feedback
 
@@ -347,9 +368,12 @@ per two-bar figure runs from 0.8 to 7. All mappings are listed in one table ther
 Measured over 100 seeds (2026-12-17): about 0.4 approach or passing chords and 1 triplet drop per run
 with the default slow build.
 
-**Changes of feel** between choruses are prepared (`transition` in `timeline.ts`): the bass starts or
-stops walking two bars early, the drums mix in the coming pattern over four bars and always play a
-fill, and the eighths straighten or swing over two bars.
+**Changes of feel** between choruses (state 2026-12-18) arrive cleanly, as after a break (`buildTimeline` in
+`timeline.ts`): the band plays one chord on beat 3 of the last bar and stops, the drummer fills alone for
+two beats, and the new feel (bass, drums, even or swung eighths) starts together on the downbeat with a
+crash and the bass drum. A gradual mix of both feels over several bars (earlier version) sounded
+unnatural. No break where the player placed a hit of their own in the last two beats, in bars shorter
+than four beats and in compound metres; `arrangement.breaks = false` switches it off.
 
 ## Bass
 

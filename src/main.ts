@@ -3,21 +3,21 @@
 import { perform } from "./engine/arrange";
 import { toMidi } from "./engine/midi";
 import { autoSwing } from "./engine/timing";
-import { PRESETS, presetCurves, spliceChorus } from "./engine/curves";
-import type { Preset } from "./engine/curves";
+import { PARAMETERS, PRESETS, presetCurves, spliceChorus } from "./engine/curves";
+import type { FormShapeInfo, Preset } from "./engine/curves";
 import type { ChorusPlan, CompInstrument, Feel, Hit, HitStrength, Instrument } from "./engine/types";
-import { compSound, Player, SOLOISTS } from "./audio/player";
-import type { Loop, Soloist } from "./audio/player";
+import { compSound, Player, resolveBassSound, SOLOISTS } from "./audio/player";
+import type { BassChoice, Loop, Soloist } from "./audio/player";
 import { isBluetooth, Listener } from "./audio/listener";
 import { noteName } from "./engine/heard";
-import { analyseTake, judgeNotes, snapshotTimeline } from "./engine/analysis";
+import { analyseTake, estimateOffset, judgeNotes, moreFeedback, snapshotTimeline } from "./engine/analysis";
 import type { JudgedNote, TakeNote, TakeSummary } from "./engine/analysis";
 import { analyseOffline } from "./engine/offline";
 import { encodeWav } from "./audio/wav";
 import type { Timeline } from "./engine/timeline";
 import { Recorder } from "./audio/recorder";
-import { describeProblems, Review } from "./ui/review";
-import type { ReviewOptions } from "./ui/review";
+import { describeProblems, Review, spotsOf } from "./ui/review";
+import type { ReviewOptions, Spot } from "./ui/review";
 import { snapshotBars, takesOf } from "./songs/takes";
 import type { TakeBody, TakeMeta } from "./songs/takes";
 import { openTakes } from "./audio/takedb";
@@ -39,7 +39,7 @@ import type { RuleWeights } from "./engine/rules";
 import { createLanes } from "./ui/lanes";
 import { createLevels } from "./ui/levels";
 import { strokeStrip } from "./ui/strip";
-import { createForm } from "./ui/form";
+import { createForm, MAX_CHORUSES } from "./ui/form";
 import { createSheet } from "./ui/sheet";
 import { createRoll } from "./ui/roll";
 import { createRhythmbook } from "./ui/rhythmbook";
@@ -56,7 +56,9 @@ import { checkSetlists } from "./songs/library";
 import type { Setlists } from "./songs/library";
 import { createRepertoire } from "./ui/repertoire";
 import { createMixer } from "./ui/mixer";
+import { createGuitarAmpPanel } from "./ui/guitarAmp";
 import { createTabs, createTheme } from "./ui/views";
+import { normalizeGuitarRig } from "./audio/guitarAmp";
 import { readMix } from "./audio/mix";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -86,18 +88,33 @@ function updateSwingDisplay() {
 
 const schemeSelect = $<HTMLSelectElement>("scheme");
 const compSelect = $<HTMLSelectElement>("comp");
+const bassSoundSelect = $<HTMLSelectElement>("bassSound");
 let scheme: Scheme = SCHEMES[0];
 /** The hits of the form, each for every chorus or for some. */
 let hits: Hit[] = defaultArrangement(scheme).hits;
 const comp = () => compSelect.value as CompInstrument;
-const FEEL_NAMES: Record<Feel, string> = { swing: "swing", halftime: "half-time", bossa: "bossa" };
+const bassChoice = () => bassSoundSelect.value as BassChoice;
+const FEEL_NAMES: Record<Feel, string> = {
+  swing: "swing",
+  halftime: "half-time",
+  bossa: "bossa",
+  samba: "samba",
+  ballad: "ballad",
+  afro: "afro-cuban",
+  funk: "funk",
+};
 
 // The plan of the session: the feel of each chorus and the style curves over all bars.
 let choruses: ChorusPlan[] = defaultArrangement(scheme).choruses;
+let soloistOf: (number | undefined)[] = choruses.map((_, i) => (i > 0 && i < choruses.length - 1 ? 0 : undefined));
 let curves = defaultArrangement(scheme, "random").curves;
 let selected = 0;
 // What was written by hand: the melody and corrected bars of chords and bass.
-let melody: Melody = { bars: {}, choruses: [] };
+let melody: Melody = { bars: {}, choruses: [1, choruses.length] };
+const formShapeInfo = (): FormShapeInfo => ({
+  themes: melody.choruses.map((c) => c - 1),
+  soloists: soloistOf,
+});
 let edits: Edits = emptyEdits();
 /** True while there is written music that is not saved. */
 let unsaved = false;
@@ -157,6 +174,7 @@ function refresh() {
   player?.update(perf.events, timing());
   player?.setLoop(loopSpan());
   levels.sync();
+  lanes.sync();
   showLens();
   drawScore();
   showNow(Math.max(0, beatNow));
@@ -175,6 +193,7 @@ const lens = createLens($<HTMLDivElement>("lens"), {
     if (player) player.audition(notes);
     else status.textContent = "Click “Load sounds” to listen.";
   },
+  isGuitar: () => comp() === "guitar" || comp() === "guitar-four" || comp() === "acoustic-guitar",
 });
 /** The lens is only drawn while its view is shown. */
 const lensVisible = () => tabs.active() === "voicings";
@@ -201,10 +220,22 @@ compare.addEventListener("change", refresh);
 // --- chorus strip and style curves ------------------------------------------
 
 const strip = $<HTMLDivElement>("choruses");
+const scopeSelect = $<HTMLSelectElement>("scope");
+const styleRange = (): [number, number] => {
+  const total = choruses.length * scheme.form.length;
+  if (scopeSelect.value === "chorus") return [selected * scheme.form.length, (selected + 1) * scheme.form.length];
+  if (scopeSelect.value === "ahead") return [Math.min(total - 1, Math.max(0, barNow)), total];
+  return [0, total];
+};
 const lanes = createLanes($<HTMLDivElement>("lanes"), {
   curves: () => curves,
   choruses: () => choruses.length,
-  onEdit: () => scheduleRefresh(),
+  range: styleRange,
+  isLinked: (group) => levels.isLinked(group),
+  onEdit: () => {
+    levels.sync();
+    scheduleRefresh();
+  },
 });
 
 // Drawing fires many events; the band is re-planned once per frame at most.
@@ -235,17 +266,43 @@ function renderChoruses() {
     }),
   );
   levels.sync();
+  lanes.sync();
+  lanes.draw();
   form.render();
 }
 
 /** Copies or removes a chorus, with its curves, hits, melody and corrections. */
 function changeChorus(index: number, action: "copy" | "remove") {
   spliceChorus(curves, index, scheme.form.length, action);
-  if (action === "copy") choruses.splice(index + 1, 0, structuredClone(choruses[index]));
-  else choruses.splice(index, 1);
+  if (action === "copy") {
+    choruses.splice(index + 1, 0, structuredClone(choruses[index]));
+    soloistOf.splice(index + 1, 0, soloistOf[index]);
+    const wasTheme = melody.choruses.includes(index + 1);
+    melody.choruses = melody.choruses.flatMap((c) => (c > index + 1 ? [c + 1] : c === index + 1 && wasTheme ? [c, c + 1] : [c]));
+  } else {
+    choruses.splice(index, 1);
+    soloistOf.splice(index, 1);
+    melody.choruses = melody.choruses.flatMap((c) => (c === index + 1 ? [] : c > index + 1 ? [c - 1] : [c]));
+  }
   hits = spliceHits(hits, index, action);
   spliceWritten(index, action);
   selected = Math.min(action === "copy" ? index + 1 : index, choruses.length - 1);
+}
+
+/** Reorders choruses, soloists, theme markers, hits, and curve slices by `order`. */
+function reorderChoruses(order: number[]) {
+  const barsPer = scheme.form.length;
+  choruses = order.map((i) => choruses[i]);
+  soloistOf = order.map((i) => soloistOf[i]);
+  const oldThemes = new Set(melody.choruses);
+  setMelodyChoruses(order.flatMap((oldIdx, newIdx) => (oldThemes.has(oldIdx + 1) ? [newIdx + 1] : [])));
+  const inv = new Map(order.map((oldIdx, newIdx) => [oldIdx + 1, newIdx + 1]));
+  for (const h of hits) if (h.choruses) h.choruses = h.choruses.map((c) => inv.get(c) ?? c);
+  for (const { key } of PARAMETERS) {
+    const src = curves[key];
+    curves[key] = order.flatMap((oldIdx) => src.slice(oldIdx * barsPer, (oldIdx + 1) * barsPer));
+  }
+  selected = 0;
 }
 
 function formChanged() {
@@ -264,6 +321,7 @@ const setMelodyChoruses = (list: number[]) => {
 const form = createForm($<HTMLDivElement>("form"), {
   choruses: () => choruses,
   isTheme: (c) => melody.choruses.includes(c),
+  soloist: (i) => soloistOf[i],
   bars: () => scheme.form.length,
   ending: () => prettyChord(scheme.ending),
   hasMelody: () => Object.keys(melody.bars).length > 0,
@@ -271,13 +329,20 @@ const form = createForm($<HTMLDivElement>("form"), {
   setTheme(c, theme) {
     const others = melody.choruses.filter((x) => x !== c);
     setMelodyChoruses(theme ? [...others, c].sort((a, b) => a - b) : others);
+    if (!theme && soloistOf[c - 1] === undefined) soloistOf[c - 1] = 0;
     refreshBand();
     form.render();
   },
+  setSoloist(index, soloist) {
+    soloistOf[index] = soloist;
+    form.render();
+  },
   setFeel(index, part, feel) {
-    choruses[index][part] = feel;
+    if (part === "both" || part === "bass") choruses[index].bass = feel;
+    if (part === "both" || part === "drums") choruses[index].drums = feel;
     refresh();
     renderChoruses();
+    if (index === 0 && part !== "drums" && !player?.playing) void prepareSound();
   },
   repeat(index) {
     changeChorus(index, "copy");
@@ -287,18 +352,101 @@ const form = createForm($<HTMLDivElement>("form"), {
     changeChorus(index, "remove");
     formChanged();
   },
-  standard(solos) {
-    const total = solos + 2;
+  standard(soloists, perSolo, noHead = false) {
+    const headCount = noHead ? 0 : 2;
+    const total = Math.min(MAX_CHORUSES, Math.max(noHead ? 1 : 2, soloists * perSolo + headCount));
     while (choruses.length < total) changeChorus(choruses.length - 1, "copy");
     while (choruses.length > total) changeChorus(choruses.length - 1, "remove");
-    setMelodyChoruses([1, total]);
+    setMelodyChoruses(noHead ? [] : [1, total]);
+    soloistOf = choruses.map((_, i) =>
+      !noHead && (i === 0 || i === total - 1) ? undefined : Math.floor((i - (noHead ? 0 : 1)) / Math.max(1, perSolo)),
+    );
+    // Keep a gentle half-time opener when building Head–Solos–Head if the first chorus was half-time, else swing solos.
+    for (let i = 0; i < choruses.length; i++) {
+      if (!noHead && i === 0) continue;
+      choruses[i] = { bass: "swing", drums: "swing" };
+    }
     selected = 0;
+    curves = presetCurves(preset(), choruses.length, scheme.form.length, shape, formShapeInfo());
     formChanged();
+  },
+  addSection({ theme, soloist, count, feel }) {
+    const add = Math.min(count, MAX_CHORUSES - choruses.length);
+    if (add <= 0) return;
+    const start = choruses.length;
+    for (let k = 0; k < add; k++) {
+      const idx = choruses.length - 1;
+      changeChorus(idx, "copy");
+      const at = start + k;
+      choruses[at] = { bass: feel, drums: feel };
+      soloistOf[at] = theme ? undefined : soloist;
+    }
+    const baseThemes = melody.choruses.filter((c) => c <= start);
+    const addedThemes = theme ? Array.from({ length: add }, (_, k) => start + k + 1) : [];
+    setMelodyChoruses([...baseThemes, ...addedThemes]);
+    curves = presetCurves(preset(), choruses.length, scheme.form.length, shape, formShapeInfo());
+    formChanged();
+  },
+  resizeSection(start, count, delta) {
+    if (delta === 1) {
+      if (choruses.length >= MAX_CHORUSES) return;
+      changeChorus(start + count - 1, "copy");
+    } else {
+      if (choruses.length <= 1) return;
+      changeChorus(start + count - 1, "remove");
+    }
+    formChanged();
+  },
+  moveSection(start, count, dir) {
+    const sameSec = (a: number, b: number) => {
+      const ta = melody.choruses.includes(a + 1);
+      const tb = melody.choruses.includes(b + 1);
+      return ta === tb && (ta || (soloistOf[a] ?? 0) === (soloistOf[b] ?? 0));
+    };
+    const order = Array.from({ length: choruses.length }, (_, i) => i);
+    if (dir === -1 && start > 0) {
+      let prevStart = start - 1;
+      while (prevStart > 0 && sameSec(prevStart - 1, start - 1)) prevStart--;
+      const moving = order.splice(start, count);
+      order.splice(prevStart, 0, ...moving);
+    } else if (dir === 1 && start + count < choruses.length) {
+      let nextEnd = start + count + 1;
+      while (nextEnd < choruses.length && sameSec(nextEnd, start + count)) nextEnd++;
+      const moving = order.splice(start, count);
+      order.splice(nextEnd - count, 0, ...moving);
+    } else {
+      return;
+    }
+    reorderChoruses(order);
+    formChanged();
+  },
+  removeSection(start, count) {
+    if (choruses.length <= count) return;
+    for (let k = 0; k < count; k++) changeChorus(start, "remove");
+    formChanged();
+  },
+  setSectionRole(start, count, theme, soloist) {
+    const inRange = (c: number) => c >= start + 1 && c <= start + count;
+    const kept = melody.choruses.filter((c) => !inRange(c));
+    const added = theme ? Array.from({ length: count }, (_, k) => start + k + 1) : [];
+    setMelodyChoruses([...kept, ...added].sort((a, b) => a - b));
+    for (let i = start; i < start + count; i++) soloistOf[i] = theme ? undefined : soloist;
+    form.render();
+    refresh();
+  },
+  setSectionFeel(start, count, part, feel) {
+    for (let i = start; i < start + count; i++) {
+      if (part === "both" || part === "bass") choruses[i].bass = feel;
+      if (part === "both" || part === "drums") choruses[i].drums = feel;
+    }
+    refresh();
+    renderChoruses();
+    if (start === 0 && part !== "drums" && !player?.playing) void prepareSound();
   },
 });
 
 function applyPreset() {
-  curves = presetCurves(preset(), choruses.length, scheme.form.length, shape);
+  curves = presetCurves(preset(), choruses.length, scheme.form.length, shape, formShapeInfo());
   refresh();
   lanes.draw();
 }
@@ -309,23 +457,22 @@ $("newShape").addEventListener("click", () => {
   applyPreset();
 });
 
-// --- level sliders ----------------------------------------------------------
+// --- global trend deck ------------------------------------------------------
 
-const scopeSelect = $<HTMLSelectElement>("scope");
 const levels = createLevels($<HTMLDivElement>("levels"), {
   curves: () => curves,
-  range: () => {
-    const total = choruses.length * scheme.form.length;
-    if (scopeSelect.value === "chorus") return [selected * scheme.form.length, (selected + 1) * scheme.form.length];
-    if (scopeSelect.value === "ahead") return [Math.min(total - 1, Math.max(0, barNow)), total];
-    return [0, total];
-  },
+  range: styleRange,
   onEdit: () => {
+    lanes.sync();
     lanes.draw();
     scheduleRefresh();
   },
 });
-scopeSelect.addEventListener("change", () => levels.sync());
+scopeSelect.addEventListener("change", () => {
+  levels.sync();
+  lanes.sync();
+  lanes.draw();
+});
 
 // --- mixer ------------------------------------------------------------------
 
@@ -346,6 +493,32 @@ const mixer = createMixer($<HTMLDivElement>("mixer"), mix, () => {
   }
 });
 $("resetMix").addEventListener("click", () => mixer.reset());
+
+const GUITAR_RIG_KEY = "jazz-band-guitar-rig";
+let storedRig: unknown;
+try {
+  storedRig = JSON.parse(localStorage.getItem(GUITAR_RIG_KEY) ?? "null");
+} catch {
+  // Invalid saved settings fall back to defaults.
+}
+const guitarRig = normalizeGuitarRig(storedRig);
+createGuitarAmpPanel(
+  $<HTMLDivElement>("guitarAmp"),
+  guitarRig,
+  () => {
+    player?.setGuitarRig(guitarRig);
+    try {
+      localStorage.setItem(GUITAR_RIG_KEY, JSON.stringify(guitarRig));
+    } catch {
+      // Saving is optional.
+    }
+  },
+  () => {
+    if (player && compSound(comp(), choruses[0].bass === "bossa" || choruses[0].bass === "samba") === "guitar") {
+      void prepareSound();
+    }
+  },
+);
 
 /** Level meters move only while the mixer is shown. */
 function drawMeters() {
@@ -842,7 +1015,9 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   piece = nextPiece;
   const arrangement = defaultArrangement(scheme, preset(), shape);
   choruses = nextPiece ? nextPiece.feels.map((feel) => ({ bass: feel, drums: feel })) : arrangement.choruses;
-  curves = structuredClone(nextPiece?.curves ?? presetCurves(preset(), choruses.length, scheme.form.length, shape));
+  melody = structuredClone(nextPiece?.melody ?? { bars: {}, choruses: [1, choruses.length] });
+  soloistOf = choruses.map((_, i) => (melody.choruses.includes(i + 1) ? undefined : 0));
+  curves = structuredClone(nextPiece?.curves ?? presetCurves(preset(), choruses.length, scheme.form.length, shape, formShapeInfo()));
   hits = nextPiece ? [...nextPiece.hits] : arrangement.hits;
   selected = 0;
   hitChorus = 0;
@@ -857,7 +1032,6 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   loopPicking = false;
   loopOn.checked = false;
   $<HTMLInputElement>("useAlt").checked = false;
-  melody = structuredClone(nextPiece?.melody ?? { bars: {}, choruses: [1, choruses.length] });
   edits = structuredClone(nextPiece?.edits ?? emptyEdits());
   unsaved = false;
   sheet.reset();
@@ -1003,14 +1177,15 @@ function openFromAddress() {
 }
 window.addEventListener("hashchange", openFromAddress);
 
-/** Loads the sound that the chosen instrument and feel need. */
+/** Loads the sounds that the chosen instruments and feel need. */
 async function prepareSound() {
   if (!player) return;
-  const sound = compSound(comp(), choruses[0].bass === "bossa");
+  const bassFeel = choruses[0].bass;
+  const sound = compSound(comp(), bassFeel === "bossa" || bassFeel === "samba");
+  const bass = resolveBassSound(bassChoice(), bassFeel);
   status.textContent = "Loading sound …";
   try {
-    await player.useSound(sound);
-    await prepareSoloist();
+    await Promise.all([player.useSound(sound), player.useBassSound(bass), prepareSoloist()]);
     status.textContent = "Ready.";
   } catch (err) {
     status.textContent = `Loading failed: ${String(err)}`;
@@ -1019,6 +1194,12 @@ async function prepareSound() {
 
 schemeSelect.addEventListener("change", chooseScheme);
 compSelect.addEventListener("change", async () => {
+  player?.stop();
+  ended();
+  refresh();
+  await prepareSound();
+});
+bassSoundSelect.addEventListener("change", async () => {
   player?.stop();
   ended();
   await prepareSound();
@@ -1036,6 +1217,7 @@ $("load").addEventListener("click", async () => {
     return;
   }
   player.setMix(mix);
+  player.setGuitarRig(guitarRig);
   await prepareSound();
   $<HTMLButtonElement>("play").disabled = false;
   $<HTMLButtonElement>("stop").disabled = false;
@@ -1190,6 +1372,7 @@ function finishTake() {
     notes: judgeNotes(played, timeline, tempo, swing),
     bars: snapshotBars(timeline),
     analysis: "live",
+    latencyMs: Math.round((listener?.latency ?? 0) * 1000),
     hasSound: false,
   };
   // The recording is made as loud as a take with the microphone turned up (never louder than full scale).
@@ -1230,6 +1413,8 @@ const hearTake = $<HTMLButtonElement>("hearTake");
 const hearBand = $<HTMLButtonElement>("hearBand");
 const hearStop = $<HTMLButtonElement>("hearStop");
 let hearing: { stop: () => void } | undefined;
+/** What is playing, so that a jump of the cursor can start it again at the new place. */
+let playingMode: "band" | "solo" | undefined;
 
 const li = (text: string) => Object.assign(document.createElement("li"), { textContent: text });
 const reviewOptions = (): ReviewOptions => ({
@@ -1237,6 +1422,7 @@ const reviewOptions = (): ReviewOptions => ({
   height: Number($<HTMLSelectElement>("soloHeight").value),
   colours: $<HTMLInputElement>("soloColours").checked,
 });
+const beatsOfMs = (ms: number, tempo: number) => (ms * tempo) / 60000;
 
 async function refreshSolo(select?: number) {
   const opened = await takeStore();
@@ -1246,6 +1432,8 @@ async function refreshSolo(select?: number) {
   else if (shown) shown = metas.find((m) => m.id === shown!.id);
   renderSoloList();
 }
+
+let spots: Spot[] = [];
 
 function renderSoloList() {
   const scope = $<HTMLSelectElement>("soloScope").value;
@@ -1263,6 +1451,7 @@ function renderSoloList() {
         stopHearing();
         shown = m;
         review.select(undefined);
+        review.setCursor(undefined);
         renderSoloList();
       });
       item.append(button);
@@ -1271,28 +1460,75 @@ function renderSoloList() {
   );
   $("soloTake").hidden = !shown || !list.some((m) => m.id === shown!.id);
   if ($("soloTake").hidden || !shown) return;
-  $("soloTitle").textContent = `${shown.piece}, ${shown.date}, ${shown.tempo} bpm`;
-  $("soloSummary").replaceChildren(...describeTake(shown.summary, shown.swing).map(li));
-  $("reviewLegend").textContent = describeProblems(shown.notes);
-  review.draw({ notes: shown.notes, bars: shown.bars, options: reviewOptions() });
-  hearTake.disabled = hearBand.disabled = !shown.hasSound;
-  ($("soloDropSound") as HTMLButtonElement).disabled = !shown.hasSound;
-  $("hearInfo").textContent = shown.hasSound ? "" : "The sound of this take was not kept.";
-  $("soloAnalysis").textContent = `${shown.analysis === "precise" ? "Notes from the closer analysis of the recording." : "Notes from the live tracker."} ${precise.get(shown.id) ?? ""}`;
-  ($("soloReanalyse") as HTMLButtonElement).disabled = ($("soloWav") as HTMLButtonElement).disabled = !shown.hasSound;
+  const take = shown;
+  $("soloTitle").textContent = `${take.piece} · ${take.date} · ${take.tempo} bpm`;
+  $("soloSummary").replaceChildren(...describeTake(take.summary, take.swing).map(li));
+  $("soloMore").replaceChildren(...moreFeedback(take.notes, take.bars, take.tempo).map(li));
+  $("reviewLegend").textContent = describeProblems(take.notes);
+  review.draw({ notes: take.notes, bars: take.bars, options: reviewOptions(), tempo: take.tempo, selection: review.selection, cursor: review.cursor });
+  spots = spotsOf(take.notes, take.bars);
+  $("soloSpots").replaceChildren(
+    ...(spots.length ? spots : []).slice(0, 60).map((spot) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      const strong = Object.assign(document.createElement("b"), { textContent: `Bar ${spot.bar}` });
+      const small = Object.assign(document.createElement("small"), { textContent: `${spot.chord} · ${spot.reasons.join(", ")}` });
+      button.append(strong, small);
+      button.addEventListener("click", () => jumpToSpot(spot));
+      item.append(button);
+      return item;
+    }),
+  );
+  if (!spots.length) $("soloSpots").replaceChildren(li("Nothing stands out."));
+  const sound = take.hasSound;
+  hearTake.disabled = hearBand.disabled = !sound;
+  ($("soloDropSound") as HTMLButtonElement).disabled = !sound;
+  $("hearInfo").textContent = sound ? "" : "The sound of this take was not kept.";
+  $("soloAnalysis").textContent = `${take.analysis === "precise" ? "Notes from the closer analysis of the recording." : "Notes from the live tracker."} ${precise.get(take.id) ?? ""}`;
+  for (const id of ["soloReanalyse", "soloWav"]) ($(id) as HTMLButtonElement).disabled = !sound;
+  const shift = take.shiftMs ?? 0;
+  $<HTMLInputElement>("soloShift").value = String(shift);
+  $("soloShiftInfo").textContent = shift
+    ? `The notes and the recorded sound were moved ${Math.abs(shift)} ms ${shift > 0 ? "earlier" : "later"}: the take sat ${Math.abs(shift)} ms ${shift > 0 ? "behind" : "ahead of"} the band, mostly the delay of the output (headphones, Bluetooth).${take.latencyMs !== undefined ? ` ${take.latencyMs} ms had already been taken off while recording.` : ""}`
+    : `No shift. If the picture shows many notes late or early in the same direction, the delay of the output is not taken off yet.${take.latencyMs !== undefined ? ` ${take.latencyMs} ms were taken off while recording.` : ""}`;
 }
 
 review.onSelect = (selection) => {
-  hearTake.textContent = selection ? "Hear the selection" : "Hear the solo";
-  hearBand.textContent = selection ? "Play the selection with the band" : "Play with the band";
+  hearTake.textContent = selection ? "Selection only" : "Solo only";
+  hearBand.textContent = selection ? "▶ Play the selection" : "▶ Play with the band";
 };
+
+/** Turns notes found in the recording into notes of the song: seconds into beats. */
+function toTakeNotes(found: { time: number; end: number; midi?: number; velocity: number; sure?: number; timeSd?: number }[], rec: Recorder): TakeNote[] {
+  return found.flatMap((n) => {
+    const from = rec.beatOf(Math.round(n.time * rec.rate));
+    const to = rec.beatOf(Math.min(rec.length - 1, Math.round(n.end * rec.rate)));
+    return from === undefined || to === undefined ? [] : [{ from, to, midi: n.midi, velocity: n.velocity, sure: n.sure, timeSd: n.timeSd }];
+  });
+}
+
+/** A take with new notes: judged again, summarised again, shift recorded. */
+function withNotes(meta: TakeMeta, notes: TakeNote[], shiftMs: number): TakeMeta {
+  const timeline = snapshotTimeline(meta.bars);
+  const moved = notes.map((n) => ({ ...n, from: n.from - beatsOfMs(shiftMs, meta.tempo), to: n.to - beatsOfMs(shiftMs, meta.tempo) }));
+  return { ...meta, notes: judgeNotes(moved, timeline, meta.tempo, meta.swing), summary: analyseTake(moved, timeline, meta.tempo, meta.swing), shiftMs };
+}
+
+async function saveMeta(meta: TakeMeta) {
+  try {
+    await (await takeStore()).save(meta);
+  } catch {
+    $("soloAnalysis").textContent = "The change could not be saved: the browser refused the storage.";
+  }
+}
 
 /**
  * The second analysis of a take with sound: it looks over the whole recording, ahead and behind, so
- * it finds the notes of fast runs better than the live tracker. Replaces the notes of the take
- * and saves it.
+ * it finds the notes of fast runs better than the live tracker and knows how sure it is of each.
+ * It also looks for the shift of the whole take against the band (the delay of the headphones)
+ * and, if one is clear, applies it. Replaces the notes of the take and saves it.
  */
-async function analysePrecisely(meta: TakeMeta, rec: Recorder) {
+async function analysePrecisely(meta: TakeMeta, rec: Recorder, keepShift = false) {
   const info = $("soloAnalysis");
   if (shown?.id === meta.id) info.textContent = "Analysing the recording more closely …";
   const found = await analyseOffline(rec.slice(0, rec.length), rec.rate, {
@@ -1300,29 +1536,58 @@ async function analysePrecisely(meta: TakeMeta, rec: Recorder) {
       if (shown?.id === meta.id) info.textContent = `Analysing the recording more closely … ${Math.round(done * 100)} %`;
     },
   });
-  const notes: TakeNote[] = found.flatMap((n) => {
-    const from = rec.beatOf(Math.round(n.time * rec.rate));
-    const to = rec.beatOf(Math.min(rec.length - 1, Math.round(n.end * rec.rate)));
-    return from === undefined || to === undefined ? [] : [{ from, to, midi: n.midi, velocity: n.velocity }];
-  });
-  const timeline = snapshotTimeline(meta.bars);
-  const updated: TakeMeta = {
-    ...meta,
-    notes: judgeNotes(notes, timeline, meta.tempo, meta.swing),
-    summary: analyseTake(notes, timeline, meta.tempo, meta.swing),
-    analysis: "precise",
-  };
-  try {
-    await (await takeStore()).save(updated);
-  } catch {
-    info.textContent = "The new analysis could not be saved: the browser refused the storage.";
+  const notes = toTakeNotes(found, rec);
+  let shift = keepShift ? (meta.shiftMs ?? 0) : 0;
+  let how = "";
+  if (!keepShift) {
+    const guess = estimateOffset(notes, snapshotTimeline(meta.bars), meta.tempo, meta.swing);
+    if (guess && guess.strength >= 0.12 && Math.abs(guess.ms) >= 20) {
+      shift = guess.ms;
+      how = ` The take sat ${Math.abs(shift)} ms ${shift > 0 ? "behind" : "ahead of"} the band; the notes were moved to fit.`;
+    }
   }
-  const count = (list: { midi?: number }[]) => list.filter((n) => n.midi !== undefined).length;
-  precise.set(meta.id, `The live tracker found ${count(meta.notes)} notes, the closer analysis of the recording ${count(updated.notes)}.`);
+  const updated: TakeMeta = { ...withNotes(meta, notes, shift), analysis: "precise" };
+  await saveMeta(updated);
+  const count = (list: { midi?: number; uncertain?: boolean }[]) => list.filter((n) => n.midi !== undefined && !n.uncertain).length;
+  const blurred = updated.notes.filter((n) => n.uncertain).length;
+  precise.set(meta.id, `The live tracker found ${count(meta.notes)} notes, the closer analysis ${count(updated.notes)} clear ones and ${blurred} blurred.${how}`);
+  rawNotes.set(meta.id, notes);
   await refreshSolo(meta.id);
 }
 /** What the closer analysis found compared with the live one, for takes analysed in this session. */
 const precise = new Map<number, string>();
+/** The notes before any shift, for takes analysed in this session. */
+const rawNotes = new Map<number, TakeNote[]>();
+
+/** Moves the whole take against the band by `shiftMs` and judges it again. */
+async function setShift(meta: TakeMeta, shiftMs: number) {
+  const before = meta.shiftMs ?? 0;
+  // The stored notes already carry the old shift; undo it and apply the new one.
+  const base = (rawNotes.get(meta.id) ?? meta.notes.map((n) => ({ ...n, from: n.from + beatsOfMs(before, meta.tempo), to: n.to + beatsOfMs(before, meta.tempo) }))) as TakeNote[];
+  const updated = withNotes(meta, base, shiftMs);
+  await saveMeta(updated);
+  await refreshSolo(meta.id);
+}
+
+async function findShift() {
+  if (!shown) return;
+  const meta = shown;
+  const base = (rawNotes.get(meta.id) ?? meta.notes.map((n) => ({ ...n, from: n.from + beatsOfMs(meta.shiftMs ?? 0, meta.tempo), to: n.to + beatsOfMs(meta.shiftMs ?? 0, meta.tempo) }))) as TakeNote[];
+  const guess = estimateOffset(base, snapshotTimeline(meta.bars), meta.tempo, meta.swing);
+  if (!guess || guess.strength < 0.08) return void ($("soloShiftInfo").textContent = "No clear shift in the notes: too few notes, or they do not follow the beats.");
+  await setShift(meta, guess.ms);
+}
+
+/** Adds the shift of the shown take to the latency stored for the output device. */
+function useShiftAsLatency() {
+  if (!shown) return;
+  const base = shown.latencyMs ?? Math.round((listener?.latency ?? 0) * 1000);
+  const ms = Math.max(0, base + (shown.shiftMs ?? 0));
+  localStorage.setItem(latencyKey(), String(ms));
+  if (listener) listener.latency = ms / 1000;
+  micLatency.value = String(ms);
+  $("soloShiftInfo").textContent = `Latency for “${outputDevice || "the default output"}” set to ${ms} ms: the next take starts with it taken off.`;
+}
 
 /** The sound (and the band) of the shown take; from memory if it has just been played, else from the database. */
 async function loadShown(): Promise<typeof loaded> {
@@ -1344,20 +1609,30 @@ async function loadShown(): Promise<typeof loaded> {
 function stopHearing(info?: string) {
   const was = hearing;
   hearing = undefined;
+  playingMode = undefined;
   was?.stop();
   hearStop.disabled = true;
   review.showPlayhead(undefined);
   if (info !== undefined) $("hearInfo").textContent = info;
 }
 
-/** The part of the recording to play: the selected bars, or all of it. */
+/** What to play: the selected bars, else from the cursor to the end, else all. */
 function passage(rec: Recorder): { from: number; to: number; beats?: [number, number] } | string {
-  const beats = review.beats();
+  const length = shown?.length ?? Infinity;
+  const beats: [number, number] | undefined = review.beats() ?? (review.cursor !== undefined ? [review.cursor, length] : undefined);
   if (!beats) return { from: 0, to: rec.length };
-  const a = rec.sampleOf(beats[0]);
+  const a = rec.sampleOf(beats[0]) ?? rec.sampleOf(Math.ceil(beats[0]));
   const b = a && (rec.sampleOf(beats[1], a.index) ?? { sample: rec.length, index: a.index });
   if (!a || !b) return "That passage was not recorded.";
   return { from: a.sample, to: b.sample, beats };
+}
+
+/** A passage that ends, and the repeat box that starts it again. */
+function finished() {
+  const again = $<HTMLInputElement>("soloRepeat").checked && playingMode;
+  const mode = playingMode;
+  stopHearing("");
+  if (again && mode) void (mode === "band" ? playWithBand() : hearSolo());
 }
 
 /** Plays the sound of the take alone, or of the selected bars, with a click on each beat if wished. */
@@ -1370,7 +1645,10 @@ async function hearSolo() {
   const part = passage(have.recorder);
   if (typeof part === "string") return void ($("hearInfo").textContent = part);
   const rec = have.recorder;
-  const data = rec.slice(part.from, part.to);
+  // The shift moves the sound earlier: it starts that much later in the recording.
+  const lead = Math.round(((shown.shiftMs ?? 0) / 1000) * rec.rate);
+  const from = Math.max(0, Math.min(rec.length - 1, part.from + lead));
+  const data = rec.slice(from, Math.max(from, part.to + lead));
   if (data.length < rec.rate * 0.1) return void ($("hearInfo").textContent = "That passage is too short.");
   const ctx = player.context;
   await ctx.resume();
@@ -1422,7 +1700,8 @@ async function hearSolo() {
       out.disconnect();
     },
   };
-  source.onended = () => stopHearing("");
+  playingMode = "solo";
+  source.onended = () => finished();
   hearStop.disabled = false;
   $("hearInfo").textContent = "Listening back …";
   follow();
@@ -1444,27 +1723,67 @@ async function playWithBand() {
   const ctx = player.context;
   const buffer = ctx.createBuffer(1, rec.length, rec.rate);
   buffer.copyToChannel(rec.slice(0, rec.length), 0);
-  // The first sample of the recording sounds at this time from the start of the count-in.
-  const offset = (((rec.beatOf(0) ?? 0) + take.songStart) * 60) / take.tempo;
+  // The first sample of the recording sounds at this time from the start of the count-in; the shift moves it earlier.
+  const offset = (((rec.beatOf(0) ?? 0) + take.songStart) * 60) / take.tempo - (take.shiftMs ?? 0) / 1000;
   const beats = part.beats;
   const endBeat = (beats ? beats[1] : take.length) + take.songStart;
   const startBeat = beats ? Math.max(0, beats[0] + take.songStart) : 0;
   player.onBeat = (beat) => {
     review.showPlayhead(beat - take.songStart);
-    if (beat >= endBeat) stopHearing("");
+    if (beat >= endBeat) finished();
   };
-  player.onEnd = () => stopHearing("");
+  player.onEnd = () => finished();
   player.setMix(mix);
   player.play(have.events, { tempo: take.tempo, swing: take.swing }, undefined, { from: startBeat, track: { buffer, offset } });
   hearing = { stop: () => player?.stop() };
+  playingMode = "band";
   hearStop.disabled = false;
   $("hearInfo").textContent = "Playing the band with the solo. The mixer has the channel “Your solo”.";
 }
+
+/** Puts the cursor at a beat; if something plays, it goes on from there. */
+function seekTo(beat: number) {
+  review.setCursor(beat);
+  const mode = playingMode;
+  if (mode) void (mode === "band" ? playWithBand() : hearSolo());
+}
+
+function jumpToSpot(spot: Spot) {
+  if (!shown) return;
+  const bar = shown.bars.find((b) => b.index === spot.barIndex);
+  if (!bar) return;
+  review.select([bar.index, bar.index]);
+  review.setCursor(bar.start);
+  if (playingMode) seekTo(bar.start);
+}
+
+/** The next (1) or previous (-1) spot worth a look from the cursor. */
+function stepSpot(direction: 1 | -1) {
+  if (!spots.length) return void ($("hearInfo").textContent = "Nothing stands out in this take.");
+  const here = review.beats()?.[0] ?? review.cursor ?? -1;
+  const found = direction > 0 ? spots.find((s) => shown!.bars.find((b) => b.index === s.barIndex)!.start > here + 0.01) : [...spots].reverse().find((s) => shown!.bars.find((b) => b.index === s.barIndex)!.start < here - 0.01);
+  jumpToSpot(found ?? (direction > 0 ? spots[0] : spots[spots.length - 1]));
+}
+
+/** Moves the cursor by whole bars. */
+function stepBar(direction: 1 | -1) {
+  if (!shown) return;
+  const here = review.cursor ?? review.beats()?.[0] ?? 0;
+  const starts = shown.bars.map((b) => b.start);
+  const next = direction > 0 ? starts.find((s) => s > here + 0.01) : [...starts].reverse().find((s) => s < here - 0.01);
+  if (next === undefined) return;
+  review.select(undefined);
+  seekTo(next);
+}
+
+review.onSeek = (beat) => seekTo(beat);
 
 hearTake.addEventListener("click", () => void hearSolo());
 hearBand.addEventListener("click", () => void playWithBand());
 hearStop.addEventListener("click", () => stopHearing(""));
 $("soloMixer").addEventListener("click", () => tabs.show("mixer"));
+$("soloPrev").addEventListener("click", () => stepSpot(-1));
+$("soloNext").addEventListener("click", () => stepSpot(1));
 $("openSolo").addEventListener("click", () => tabs.show("solo"));
 $("soloScope").addEventListener("change", renderSoloList);
 for (const id of ["soloPerRow", "soloHeight", "soloColours"]) $(id).addEventListener("change", () => review.setOptions(reviewOptions()));
@@ -1481,18 +1800,52 @@ $("soloReanalyse").addEventListener("click", async () => {
   const have = await loadShown();
   if (have) await analysePrecisely(meta, have.recorder);
 });
+$("soloShift").addEventListener("change", () => {
+  if (shown) void setShift(shown, Number($<HTMLInputElement>("soloShift").value) || 0);
+});
+$("soloShiftLess").addEventListener("click", () => shown && void setShift(shown, (shown.shiftMs ?? 0) - 5));
+$("soloShiftMore").addEventListener("click", () => shown && void setShift(shown, (shown.shiftMs ?? 0) + 5));
+$("soloAutoShift").addEventListener("click", () => void findShift());
+$("soloUseLatency").addEventListener("click", useShiftAsLatency);
+
+/** Saves the sound as a WAV file and, next to it, everything the analysis used and found as JSON. */
 $("soloWav").addEventListener("click", async () => {
   if (!shown) return;
   const meta = shown;
   const have = await loadShown();
   if (!have) return;
   const stored = have.recorder.toStored();
-  const blob = new Blob([encodeWav(stored.samples, stored.rate)], { type: "audio/wav" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `${meta.piece.replace(/[^\w-]+/g, "-")}-${meta.date.replace(/[ :]/g, "-")}.wav`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  const base = `${meta.piece.replace(/[^\w-]+/g, "-")}-${meta.date.replace(/[ :]/g, "-")}`;
+  const save = (blob: Blob, name: string) => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  };
+  save(new Blob([encodeWav(stored.samples, stored.rate)], { type: "audio/wav" }), `${base}.wav`);
+  const analysis = {
+    format: "jazz-band-take",
+    version: 1,
+    note: "Beats are song beats (count-in excluded). `anchors` pairs a sample index of the WAV file with the song beat at that sample. `notes` are the judged notes as shown after the shift.",
+    piece: meta.piece,
+    date: meta.date,
+    seed: meta.seed,
+    tempo: meta.tempo,
+    swing: meta.swing,
+    songStart: meta.songStart,
+    length: meta.length,
+    shiftMs: meta.shiftMs ?? 0,
+    latencyMs: meta.latencyMs,
+    analysis: meta.analysis ?? "live",
+    rate: stored.rate,
+    anchors: Array.from(stored.anchors),
+    bars: meta.bars,
+    notes: meta.notes,
+    summary: meta.summary,
+    band: have.events,
+  };
+  setTimeout(() => save(new Blob([JSON.stringify(analysis)], { type: "application/json" }), `${base}.take.json`), 500);
 });
 $("soloDropSound").addEventListener("click", async () => {
   if (!shown || !confirm("Delete the sound of this take? The notes and the analysis stay. This cannot be undone.")) return;
@@ -1500,6 +1853,23 @@ $("soloDropSound").addEventListener("click", async () => {
   await (await takeStore()).dropSound(shown.id);
   loaded = undefined;
   await refreshSolo();
+});
+
+// Keys in the Solo view.
+document.addEventListener("keydown", (event) => {
+  if ($("view-solo").hidden || $("soloTake").hidden || event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target as HTMLElement;
+  if (target.closest("input, select, textarea") || (target.tagName === "BUTTON" && event.key === " ")) return;
+  const key = event.key.toLowerCase();
+  const handled = (action: () => void) => (event.preventDefault(), action());
+  if (key === " ") handled(() => (playingMode ? stopHearing("") : void playWithBand()));
+  else if (key === "s") handled(() => void hearSolo());
+  else if (key === "arrowright") handled(() => stepBar(1));
+  else if (key === "arrowleft") handled(() => stepBar(-1));
+  else if (key === "n") handled(() => stepSpot(1));
+  else if (key === "p") handled(() => stepSpot(-1));
+  else if (key === "r") handled(() => ($<HTMLInputElement>("soloRepeat").checked = !$<HTMLInputElement>("soloRepeat").checked));
+  else if (key === "escape") handled(() => (review.select(undefined), review.setCursor(undefined)));
 });
 
 showAnalysis.addEventListener("change", showMarks);
@@ -2005,7 +2375,11 @@ document.addEventListener("visibilitychange", () => {
 const tabs = createTabs($("tabs"), (view) => {
   // Canvases and meters can only be drawn while their view is visible.
   if (view === "library") repertoire.render();
-  if (view === "style") lanes.draw();
+  if (view === "style") {
+    levels.sync();
+    lanes.sync();
+    lanes.draw();
+  }
   if (view === "form") form.render();
   if (view === "score") {
     renderScoreChoruses();

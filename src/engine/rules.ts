@@ -23,10 +23,12 @@ export const RULES = [
   { id: "cluster", group: "shape", label: "No clusters", help: "No three notes within a few steps." },
   { id: "ceiling", group: "shape", label: "Top not above D5", help: "A higher top note sounds thin and shrill." },
   { id: "semitoneTop", group: "shape", label: "No half step on top", help: "The two highest notes are not a half step apart." },
+  { id: "melody", group: "shape", label: "Stay under the melody", help: "Avoids placing voicings above the melody or rubbing a half step against it." },
 
   { id: "stepTop", group: "leading", label: "Top note moves by step", help: "The highest note forms a line without leaps." },
   { id: "bottom", group: "leading", label: "Lowest note stays close", help: "The bottom of the hand does not jump." },
   { id: "inner", group: "leading", label: "All notes move little", help: "Each note goes to a near neighbour." },
+  { id: "guideLine", group: "leading", label: "Guide tones connect", help: "The 7th of one chord moves by step to the 3rd of the next (or the 3rd to the 7th): the line that makes changes sound inevitable." },
   { id: "noRepeat", group: "leading", label: "Change a repeated chord", help: "The same chord struck again gets a different voicing." },
   { id: "thickness", group: "leading", label: "Steady number of notes", help: "No sudden change from two notes to five." },
   { id: "jumps", group: "leading", label: "Jumps to a new register", help: "Where the Register line asks for it, one chord may leap." },

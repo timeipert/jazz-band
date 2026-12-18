@@ -87,10 +87,18 @@ export interface Song {
 }
 
 /** How the bass player and the drummer play a chorus. */
-export type Feel = "swing" | "halftime" | "bossa";
+export type Feel = "swing" | "halftime" | "bossa" | "samba" | "ballad" | "afro" | "funk";
 
-/** The chord instrument. Guitar plays three-note voicings; "guitar-four" strums every beat in swing. */
-export type CompInstrument = "piano" | "epiano" | "guitar" | "guitar-four";
+/** The chord instrument. Guitars play three-note voicings; "guitar-four" strums every beat in swing. */
+export type CompInstrument =
+  | "piano"
+  | "epiano"
+  | "cp80"
+  | "organ"
+  | "vibraphone"
+  | "guitar"
+  | "guitar-four"
+  | "acoustic-guitar";
 
 /**
  * How the band plays at a given moment. All values are between 0 and 1.
@@ -111,6 +119,14 @@ export interface Expression {
   ornaments: number;
   /** Chord articulation: 0 = short stabs, 1 = long, connected chords. */
   sustain: number;
+  /** Ride cymbal activity and rhythmic drive: sparse to driving/broken. */
+  ride: number;
+  /** Bass melodic motion: smooth stepwise lines to wide open-string/upper-position leaps. */
+  bassMotion: number;
+  /** Bass breathing space: steady quarter-note drive to occasional half-note breaths. */
+  bassSpace: number;
+  /** Ensemble pocket looseness: tight studio grid to loose, breathing club groove. */
+  pocket: number;
 }
 
 export interface ChorusPlan {
@@ -140,6 +156,8 @@ export interface Arrangement {
   countInBars: number;
   choruses: ChorusPlan[];
   hits: Hit[];
+  /** Set to false to switch off the breaks before a change of feel (default: on). */
+  breaks?: boolean;
   /** Play the alternative chords of the song where it has them. */
   alternatives?: boolean;
   /** Playing style over the whole piece: one value per bar (count-in and ending excluded). */
@@ -169,8 +187,6 @@ export interface Bar {
   expression: Expression;
   /** 0 = swung eighths, 1 = even eighths; in between while the feel changes. */
   straight: number;
-  /** Set in the last bars before the drums change feel: the coming feel and how far it has arrived. */
-  leadIn?: { drums: Feel; amount: number };
   isEnding: boolean;
 }
 
@@ -182,6 +198,8 @@ export interface ResolvedHit {
   /** How long the band holds it, in beats: up to the next hit, at most one beat; a final hit rings. */
   length: number;
   strength: HitStrength;
+  /** True for the break that announces a change of feel: the band stops, the drummer fills alone. */
+  isBreak?: boolean;
 }
 
 /** True if the chords of a bar do not fit the usual places: one, or two with the second at the split. */

@@ -7,7 +7,7 @@ import { analyseTake, noteKind } from "../src/engine/analysis";
 import type { TakeNote } from "../src/engine/analysis";
 import { parseChord } from "../src/engine/chords";
 import { defaultArrangement, SCHEMES } from "../src/songs";
-import { barVerdicts, judgeNotes, snapshotTimeline } from "../src/engine/analysis";
+import { barVerdicts, estimateOffset, judgeNotes, moreFeedback, snapshotTimeline } from "../src/engine/analysis";
 import { snapshotBars } from "../src/songs/takes";
 import { describeTake, historyLine } from "../src/ui/take";
 
@@ -173,5 +173,50 @@ describe("a timeline rebuilt from the stored bars", () => {
     const stored = snapshotTimeline(snapshotBars(timeline));
     expect(judgeNotes(notes, stored, TEMPO, 0.6)).toEqual(judgeNotes(notes, timeline, TEMPO, 0.6));
     expect(analyseTake(notes, stored, TEMPO, 0.6)).toEqual(analyseTake(notes, timeline, TEMPO, 0.6));
+  });
+});
+
+describe("uncertain notes", () => {
+  it("are not held against the player", () => {
+    // A note 90 ms late and one outside the scale, both with a low sure value.
+    const doubtful: TakeNote[] = [
+      { from: 0 + late(90), to: 0.5, midi: 65, velocity: 80, sure: 0.3 },
+      { from: 1, to: 1.5, midi: 64, velocity: 80, sure: 0.2 },
+    ];
+    const judged = judgeNotes(doubtful, timeline, TEMPO, 0.5);
+    expect(judged.every((n) => !n.problem && n.uncertain)).toBe(true);
+    expect(barVerdicts(judged, snapshotBars(timeline))).toEqual([]);
+    expect(analyseTake(doubtful, timeline, TEMPO, 0.5).notes).toBe(0);
+  });
+
+  it("do not make a note late that has no sharp attack within the room it needs", () => {
+    const soft = judgeNotes([{ from: late(57), to: 0.5, midi: 65, velocity: 80, sure: 0.9, timeSd: 22 }], timeline, TEMPO, 0.5);
+    expect(soft[0].timing).toBeUndefined();
+    const sharp = judgeNotes([{ from: late(57), to: 0.5, midi: 65, velocity: 80, sure: 0.9, timeSd: 8 }], timeline, TEMPO, 0.5);
+    expect(sharp[0].timing).toBe("late");
+  });
+});
+
+describe("estimateOffset", () => {
+  const eighths = Array.from({ length: 64 }, (_, i) => i * 0.5 + (i % 2 ? 0 : 0));
+  it("finds how late a whole take sat", () => {
+    for (const delay of [0, 90, -60, 110]) {
+      const notes = eighths.map((b, i) => note(b + late(delay) + late((i % 5) - 2), 65 + (i % 4)));
+      const found = estimateOffset(notes, timeline, TEMPO, 0.5);
+      expect(found).toBeDefined();
+      expect(Math.abs(found!.ms - delay)).toBeLessThanOrEqual(12);
+    }
+  });
+  it("returns nothing for a few notes", () => {
+    expect(estimateOffset(eighths.slice(0, 5).map((b) => note(b, 65)), timeline, TEMPO, 0.5)).toBeUndefined();
+  });
+});
+
+describe("moreFeedback", () => {
+  it("reports where the time sat, landings, space and phrases", () => {
+    const notes = Array.from({ length: 48 }, (_, i) => note(i * 0.75 + Math.floor(i / 6) * 2, 65 + (i % 5), 0.4));
+    const lines = moreFeedback(judgeNotes(notes, timeline, TEMPO, 0.5), snapshotBars(timeline), TEMPO);
+    expect(lines.some((l) => l.includes("chord changes"))).toBe(true);
+    expect(lines.some((l) => l.startsWith("Phrases"))).toBe(true);
   });
 });

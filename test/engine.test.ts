@@ -207,7 +207,7 @@ describe("many seeds", () => {
 describe("triplet drops", () => {
   it("roll down in triplets and land on the root of the next chord", () => {
     let drops = 0;
-    for (let seed = 0; seed < 20; seed++) {
+    for (let seed = 0; seed < 40; seed++) {
       const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, seed);
       const bass = p.events.filter((e) => e.instrument === "bass");
       bass.forEach((e, i) => {
@@ -245,8 +245,11 @@ describe("curves", () => {
   });
 
   it("goes from few, lean, low chords to many, rich, high ones", () => {
-    const [quiet, busy] = [chords(flat(calm)), chords(flat(wild))];
-    expect(busy.length).toBeGreaterThan(quiet.length * 2);
+    // Averaged over several seeds: one seed alone can draw an unusual register offset.
+    const seeds = [1, 2, 3, 4, 5, 6];
+    const [quiet, busy] = [seeds.flatMap((s) => chords(flat(calm, s))), seeds.flatMap((s) => chords(flat(wild, s)))];
+    // Every new chord is heard even at the lowest density (and in half-time bars), so the floor is high.
+    expect(busy.length).toBeGreaterThan(quiet.length * 1.6);
     expect(average(busy.map((c) => c.length))).toBeGreaterThan(average(quiet.map((c) => c.length)) + 1.5);
     expect(average(busy.map((c) => c[c.length - 1]))).toBeGreaterThan(average(quiet.map((c) => c[c.length - 1])) + 12);
   });
@@ -271,23 +274,29 @@ describe("curves", () => {
 });
 
 describe("changes of feel", () => {
-  it("are prepared: the bass walks two bars early and the drummer plays a fill", () => {
+  it("arrive cleanly on the downbeat, after a break and a drum fill", () => {
     const p = perform(F_BLUES, F_BLUES_ARRANGEMENT, 1);
-    expect(p.timeline.bars.slice(8, 12).map((b) => b.plan.bass)).toEqual(["halftime", "halftime", "swing", "swing"]);
-    expect(p.events.some((e) => e.tag === "fill" && e.bar === 11)).toBe(p.timeline.hits.every((h) => Math.floor(h.beat / 4) !== 11));
+    expect(p.timeline.bars.slice(8, 14).map((b) => b.plan.bass)).toEqual(["halftime", "halftime", "halftime", "halftime", "swing", "swing"]);
+    const brk = p.timeline.hits.find((h) => h.isBreak);
+    expect(brk).toBeDefined();
+    // The break is on beat 3 of the last bar of the first chorus and lasts two beats.
+    expect(brk!.beat).toBe(F_BLUES.form.length * 4 - 2);
+    expect(brk!.length).toBe(2);
+    expect(p.events.some((e) => e.tag === "fill" && e.instrument === "drums" && e.beat - p.songStart > brk!.beat && e.beat - p.songStart < brk!.beat + 2)).toBe(true);
+    // Only the drummer plays between the break chord and the downbeat.
+    const quiet = p.events.filter((e) => e.instrument !== "drums" && e.beat - p.songStart > brk!.beat + 1e-6 && e.beat - p.songStart < brk!.beat + 2 - 1e-6);
+    expect(quiet).toEqual([]);
   });
 
-  it("straighten and swing the eighths step by step", () => {
+  it("can be switched off", () => {
+    expect(perform(F_BLUES, { ...F_BLUES_ARRANGEMENT, breaks: false }, 1).timeline.hits.some((h) => h.isBreak)).toBe(false);
+  });
+
+  it("switch the eighths from swung to even on the downbeat of the new feel", () => {
     const arrangement = { ...F_BLUES_ARRANGEMENT, choruses: [{ bass: "swing", drums: "swing" }, { bass: "bossa", drums: "bossa" }, { bass: "swing", drums: "swing" }] as const };
     const p = perform(F_BLUES, { ...arrangement, choruses: [...arrangement.choruses] }, 1);
-    const straight = [9, 10, 11, 12, 22, 23, 24].map((i) => p.timeline.bars[i].straight);
-    expect(straight[0]).toBe(0);
-    expect(straight[1]).toBeCloseTo(1 / 3);
-    expect(straight[2]).toBeCloseTo(2 / 3);
-    expect(straight[3]).toBe(1);
-    expect(straight[4]).toBeCloseTo(2 / 3);
-    expect(straight[5]).toBeCloseTo(1 / 3);
-    expect(straight[6]).toBe(0);
+    const straight = [10, 11, 12, 22, 23, 24].map((i) => p.timeline.bars[i].straight);
+    expect(straight).toEqual([0, 0, 1, 1, 1, 0]);
   });
 });
 
@@ -633,7 +642,7 @@ describe("hits in chosen choruses", () => {
   });
 
   it("sound only where they are meant to", () => {
-    const beats = perform(F_BLUES, { ...F_BLUES_ARRANGEMENT, hits: [{ bar: 2, beat: 0, choruses: [2] }] }, 1).timeline.hits;
+    const beats = perform(F_BLUES, { ...F_BLUES_ARRANGEMENT, hits: [{ bar: 2, beat: 0, choruses: [2] }], breaks: false }, 1).timeline.hits;
     expect(beats.map((h) => h.beat)).toEqual([(F_BLUES.form.length + 1) * 4]);
   });
 });

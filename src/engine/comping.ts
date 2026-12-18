@@ -43,8 +43,9 @@ export function generateComping(
   weights: RuleWeights = DEFAULT_WEIGHTS,
   log: Voicing[] = [],
   rhythm: RhythmSettings = defaultRhythm(),
+  melody: NoteEvent[] = [],
 ): NoteEvent[] {
-  const guitar = instrument === "guitar" || instrument === "guitar-four";
+  const guitar = instrument === "guitar" || instrument === "guitar-four" || instrument === "acoustic-guitar";
   const events: NoteEvent[] = [];
   let previous: number[] | undefined;
   let tiedIn = false;
@@ -62,11 +63,23 @@ export function generateComping(
   /** The chord a stroke belongs to: an anticipation already sounds the next one. */
   const chordFor = (beat: number) => timeline.chordAt(beat % 1 === 0.5 ? beat + 0.5 : beat);
 
+  /** Melody MIDI pitches sounding during `[beat - 0.05, beat + duration]`. */
+  const melodyAt = (beat: number, duration: number): number[] => {
+    if (melody.length === 0) return [];
+    const end = beat + duration;
+    const out: number[] = [];
+    for (const n of melody) {
+      if (n.midi !== undefined && n.beat < end && n.beat + n.duration > beat - 0.05) out.push(n.midi);
+    }
+    return out;
+  };
+
   /** Voices a group of strokes together and writes their notes. */
   const playGroup = (strokes: Stroke[], target: (beat: number, index: number) => number, leaps: Set<number>) => {
     strokes.sort((a, b) => a.beat - b.beat);
     const requests = strokes.map((s, i) => {
       const { color, intensity } = timeline.expressionAt(s.beat);
+      const sounding = melodyAt(s.beat, s.duration);
       return {
         chord: chordFor(s.beat),
         next: timeline.chordAt(timeline.nextChangeAfter(s.beat + 0.5)),
@@ -75,6 +88,7 @@ export function generateComping(
         intensity,
         leap: leaps.has(i),
         target: target(s.beat, i),
+        ...(sounding.length > 0 ? { melody: sounding } : {}),
       };
     });
     const choices = voicePhrase(requests, previous, rng, weights);
@@ -122,27 +136,40 @@ export function generateComping(
     played.forEach(({ notes, moved }, i) =>
       log.push({ ...choices[i], notes, moved, beat: strokes[i].beat, chord: requests[i].chord.symbol }),
     );
-    played.forEach(({ notes, tag }, i) => emit(strokes[i].beat, strokes[i].duration, strokes[i].velocity - (tag ? 6 : 0), notes, tag ?? strokes[i].tag));
+    played.forEach(({ notes, tag }, i) =>
+      emit(
+        strokes[i].beat,
+        strokes[i].duration,
+        strokes[i].velocity - (tag ? 6 : 0),
+        notes,
+        tag ?? strokes[i].tag,
+        guitar && strokes[i].beat % 1 !== 0 && strokes[i].duration <= 0.65,
+      ),
+    );
     previous = voiced[voiced.length - 1];
   };
 
-  /** Inner voices softer than the top voice, which carries the line. */
-  const balance = (i: number, size: number) => (guitar ? (i === size - 1 ? 3 : 0) : i === size - 1 ? 8 : i === 0 ? -1 : -5);
+  /** Inner voices softer than the top voice; guitars feather bass strings and articulate the top string. */
+  const balance = (i: number, size: number) =>
+    guitar ? (i === size - 1 ? 4 : i === 0 ? -4 : -1) : i === size - 1 ? 8 : i === 0 ? -1 : -5;
 
-  const emit = (beat: number, beats: number, velocity: number, notes: number[], tag?: string) => {
-    const roll = guitar ? rng.range(5, 9) : rng.range(0, notes.length > 4 ? 4 : 2.5); // a strum, or two hands
-    notes.forEach((midi, i) =>
+  const emit = (beat: number, beats: number, velocity: number, notes: number[], tag?: string, upstroke = false) => {
+    const pocket = beat >= 0 ? timeline.barAt(beat).expression.pocket : 0.5;
+    const roll = guitar ? rng.range(10, 17) : rng.range(0, notes.length > 4 ? 4 : 2.5); // a strum, or two hands
+    const humanize = rng.range(-2.6, 2.6) * (0.3 + pocket * 1.4);
+    notes.forEach((midi, i) => {
+      const order = upstroke ? notes.length - 1 - i : i;
       events.push({
         instrument: "piano",
         beat,
         duration: beats,
         midi,
         velocity: Math.max(1, Math.min(127, Math.round(velocity + balance(i, notes.length) + rng.range(-2, 2)))),
-        jitterMs: rng.range(-3, 3) + i * roll,
+        jitterMs: humanize + order * roll,
         bar: timeline.barAt(Math.max(0, beat)).index,
         tag,
-      }),
-    );
+      });
+    });
   };
 
   for (const phrase of phrases) {
@@ -180,15 +207,15 @@ export function generateComping(
 
     const strokes: Stroke[] = [];
     let nextTiedIn = false;
-    const four = instrument === "guitar-four" && !phrase.bossa && !phrase.twoFeel;
+    const four = instrument === "guitar-four" && phrase.feel === "swing";
 
     if (four) {
-      // "Freddie Green": a short chord on every beat, leaning on 2 and 4.
+      // "Freddie Green": crisp muted quarter-note chunks on every beat, leaning gently on 2 and 4.
       for (let b = 0; b < total; b++) {
         const beat = start + b;
         if (timeline.hits.some((h) => beat >= h.beat - 0.5 && beat < h.beat + hitLength(h))) continue;
         const { intensity, sustain } = timeline.expressionAt(beat);
-        strokes.push({ beat, duration: 0.55 + sustain * 0.3, velocity: 40 + intensity * 32 + ((b % first.beats) % 2 ? 10 : 0) });
+        strokes.push({ beat, duration: 0.22 + sustain * 0.14, velocity: 38 + intensity * 26 + ((b % first.beats) % 2 ? 8 : 0) });
       }
     } else {
       spaced.forEach(([pos, len]) => {
@@ -197,12 +224,19 @@ export function generateComping(
         if (nearHit(beat)) return;
         if (pos === total * 2 - 1) nextTiedIn = true;
         const offbeat = pos % 2 === 1;
-        const { intensity, sustain, density } = timeline.expressionAt(beat);
-        const velocity = 46 + intensity * 40 + (offbeat ? 4 : 0) + (pos / (total * 2)) * 5;
-        // Articulation follows the figure: a stab stays short, a held chord fills most
-        // of its value. The sustain curve stretches both a little.
-        const length = len === 1 ? (phrase.bossa ? 0.45 : 0.3) + sustain * 0.5 : (len / 2) * (0.7 + sustain * 0.35);
-        strokes.push({ beat, duration: Math.max(0.3, length * rhythm.length), velocity });
+        const { intensity, sustain } = timeline.expressionAt(beat);
+        // A push or a held offbeat chord is an accent; a short offbeat stab is a light answer.
+        // When a melody/soloist is active, duck slightly; answer with a gentle lift in rests.
+        const bar = timeline.barAt(beat);
+        const underMelody = melodyAt(beat, 0.5).length > 0;
+        const inRest = melody.length > 0 && melodyAt(bar.start, bar.beats).length === 0;
+        const feelVel = phrase.feel === "ballad" ? -8 : phrase.feel === "funk" ? 4 : 0;
+        const dynamics = (underMelody ? -5 : inRest ? 4 : 0) + feelVel;
+        const velocity = 46 + intensity * 40 + (offbeat ? (len >= 2 ? 9 : -3) : 0) + (pos / (total * 2)) * 5 + dynamics;
+        // Articulation follows the figure and style: funk stays crisp, ballad rings softly.
+        const straight = phrase.bossa || phrase.feel === "samba" || phrase.feel === "afro";
+        const length = len === 1 ? (straight ? 0.42 : phrase.feel === "funk" ? 0.28 : 0.3) + sustain * 0.45 : (len / 2) * (0.7 + sustain * 0.35);
+        strokes.push({ beat, duration: Math.max(0.25, length * rhythm.length), velocity });
       });
     }
     tiedIn = nextTiedIn;

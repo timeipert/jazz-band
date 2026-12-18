@@ -3,7 +3,7 @@
 // no browser storage here, so the input checks can be tested.
 
 import { parseChord } from "../engine/chords";
-import { PARAMETERS } from "../engine/curves";
+import { DEFAULT_EXPRESSION, PARAMETERS } from "../engine/curves";
 import type { Curves } from "../engine/curves";
 import { barSymbols } from "../ui/symbols";
 import { MAX_CHORDS, meterOf } from "../engine/meter";
@@ -32,8 +32,8 @@ export interface Piece {
 }
 
 const MAX_BARS = 256;
-const MAX_CHORUSES = 12;
-const FEELS: Feel[] = ["swing", "halftime", "bossa"];
+const MAX_CHORUSES = 24;
+const FEELS: Feel[] = ["swing", "halftime", "bossa", "samba", "ballad", "afro", "funk"];
 
 const TIME = /^\d+\/\d+$/;
 
@@ -99,7 +99,9 @@ export function parseAlts(text: string): (string[] | undefined)[] {
   return words(text).map((bar, i) => {
     const { alt } = splitBar(bar.filter((w) => !TIME.test(w)));
     if (alt.length === 0) return undefined;
-    const held = alt.map((symbol, k) => (symbol === "/" && k > 0 ? alt[k - 1] : symbol));
+    // A run of slashes holds the chord before the run, so each one looks at the already resolved chord.
+    const held: string[] = [];
+    alt.forEach((symbol, k) => held.push(symbol === "/" && k > 0 ? held[k - 1] : symbol));
     if (held.length > MAX_CHORDS) throw new Error(`Bar ${i + 1}: at most four alternative chords per bar.`);
     for (const symbol of held) {
       try {
@@ -147,14 +149,17 @@ export function checkPiece(data: unknown): Piece {
     });
   const title = (typeof d.title === "string" ? d.title.trim().slice(0, 80) : "") || "Untitled";
 
-  const curves = d.curves as Curves | undefined;
+  const rawCurves = d.curves as Partial<Curves> | undefined;
   const length = feels.length * bars.length;
-  const usable =
-    !!curves &&
-    PARAMETERS.every(({ key }) => {
-      const values = curves[key];
-      return Array.isArray(values) && values.length === length && values.every((v) => typeof v === "number" && v >= 0 && v <= 1);
-    });
+  const validCurve = (values: unknown): values is number[] =>
+    Array.isArray(values) && values.length === length && values.every((v) => typeof v === "number" && v >= 0 && v <= 1);
+  // Accept pieces saved before newer Style parameters were added by filling missing keys with defaults.
+  const hasCore = !!rawCurves && (["register", "density", "color", "intensity", "kicks", "ornaments", "sustain"] as const).every((k) => validCurve(rawCurves[k]));
+  const curves = hasCore
+    ? (Object.fromEntries(
+        PARAMETERS.map(({ key }) => [key, validCurve(rawCurves[key]) ? rawCurves[key] : Array<number>(length).fill(DEFAULT_EXPRESSION[key])]),
+      ) as Curves)
+    : undefined;
   const raw = d.melody as Melody | undefined;
   const size = (bar: number) => barTicks(meters[Math.min(meters.length, Math.max(1, bar)) - 1].sig);
   const melodyBars = checkBars(raw?.bars, (key) => Number(key) >= 0 && Number(key) <= bars.length, (key) => size(Number(key)));
@@ -180,7 +185,7 @@ export function checkPiece(data: unknown): Piece {
     ending,
     hits,
     feels,
-    ...(usable ? { curves } : {}),
+    ...(curves ? { curves } : {}),
     ...(melody ? { melody } : {}),
     ...(edited ? { edits } : {}),
   };
