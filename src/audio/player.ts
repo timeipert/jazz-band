@@ -126,6 +126,8 @@ export class Player {
   /** Time played (seconds) at which the last jump is heard, and how far it went. */
   private jumpAt = -1;
   private jumpShift = 0;
+  /** A recorded track that sounds with the band (the player's own solo), if one was given to `play`. */
+  private track?: AudioBufferSourceNode;
   onBeat?: (beat: number) => void;
   onEnd?: () => void;
 
@@ -264,16 +266,34 @@ export class Player {
     return ((played < this.jumpAt ? position + this.jumpShift : position) * this.tempo) / 60;
   }
 
-  play(events: NoteEvent[], timing: TimingOptions, loop?: Loop): void {
+  /**
+   * Starts the band. `from` is a beat (counted from the start of the count-in) to start at
+   * instead of the beginning. `track` is a recording that sounds through the channel "Your solo":
+   * `offset` is the time, in seconds from the beginning of the performance, at which its first
+   * sample sounds (negative if it begins before the performance does).
+   */
+  play(events: NoteEvent[], timing: TimingOptions, loop?: Loop, options?: { from?: number; track?: { buffer: AudioBuffer; offset: number } }): void {
     this.stop();
     void this.context.resume();
     this.tempo = timing.tempo;
     this.setLoop(loop);
-    this.startTime = this.context.currentTime + 0.15;
-    this.scheduledUntil = 0;
+    const from = (Math.max(0, options?.from ?? 0) * 60) / timing.tempo;
+    this.startTime = this.context.currentTime + 0.15 - from;
+    this.scheduledUntil = from;
     this.looped = 0;
     this.jumpAt = -1;
     this.enqueue(events, timing);
+    const track = options?.track;
+    if (track && this.strips.you) {
+      const source = this.context.createBufferSource();
+      source.buffer = track.buffer;
+      source.connect(this.strips.you.input);
+      const when = this.startTime + track.offset;
+      const now = this.context.currentTime;
+      if (when >= now) source.start(when);
+      else if (now - when < track.buffer.duration) source.start(now, now - when);
+      this.track = source;
+    }
     const tick = () => {
       const played = this.context.currentTime - this.startTime;
       // Notes up to `sent` (song seconds) are with Web Audio; `ahead` is how far they should go.
@@ -353,6 +373,12 @@ export class Player {
   stop(): void {
     if (this.timer !== undefined) window.clearInterval(this.timer);
     this.timer = undefined;
+    try {
+      this.track?.stop();
+    } catch {
+      // Not started, or already stopped.
+    }
+    this.track = undefined;
     this.piano?.stop();
     this.bass?.stop();
     this.soloist?.stop();

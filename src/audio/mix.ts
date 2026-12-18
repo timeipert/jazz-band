@@ -4,10 +4,11 @@
 /** The five parts of the drum kit that have their own channel; they feed the "drums" channel. */
 export const DRUM_CHANNELS = ["ride", "hihat", "snare", "kick", "crash"] as const;
 export type DrumChannel = (typeof DRUM_CHANNELS)[number];
-export type ChannelId = "melody" | "chords" | "bass" | "drums" | DrumChannel;
+export type ChannelId = "melody" | "you" | "chords" | "bass" | "drums" | DrumChannel;
 
 export const CHANNELS: { id: ChannelId; label: string }[] = [
   { id: "melody", label: "Melody" },
+  { id: "you", label: "Your solo" },
   { id: "chords", label: "Chords" },
   { id: "bass", label: "Bass" },
   { id: "drums", label: "Drums" },
@@ -36,7 +37,7 @@ export interface MixSettings {
   channels: Record<ChannelId, ChannelSettings>;
 }
 
-const REVERB: Partial<Record<ChannelId, number>> = { melody: 24, chords: 24, ride: 16, crash: 16 };
+const REVERB: Partial<Record<ChannelId, number>> = { melody: 24, you: 10, chords: 24, ride: 16, crash: 16 };
 
 export function defaultMix(): MixSettings {
   const channels = Object.fromEntries(

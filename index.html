@@ -33,6 +33,7 @@
         <button role="tab" data-view="style" class="desk">Style <kbd>7</kbd></button>
         <button role="tab" data-view="mixer" class="desk">Mixer <kbd>8</kbd></button>
         <button role="tab" data-view="voicings" class="desk">Voicings <kbd>9</kbd></button>
+        <button role="tab" data-view="solo" class="desk">Solo <kbd>0</kbd></button>
         <button id="allViews" class="phone-only" aria-pressed="false">More</button>
       </nav>
     </header>
@@ -71,7 +72,21 @@
             <button id="micCalibrate" disabled title="Measures the delay with clicks through the loudspeakers; the microphone must hear them">Calibrate</button>
             <button id="micAlong" disabled title="For headphones, Bluetooth above all: play or clap along with clicks you hear">Calibrate along</button>
             <meter id="micLevel" min="-60" max="0" value="-60" aria-label="Input level"></meter>
+            <label>Boost
+              <select id="micBoost" title="Raises a quiet microphone. Auto follows the level of the playing and keeps the noise of the room below the gate.">
+                <option value="auto">Auto</option>
+                <option value="0">0 dB</option>
+                <option value="6">+6 dB</option>
+                <option value="12">+12 dB</option>
+                <option value="18">+18 dB</option>
+                <option value="24">+24 dB</option>
+                <option value="30">+30 dB</option>
+                <option value="36">+36 dB</option>
+              </select>
+            </label>
+            <label class="check" title="Keeps the sound of the take in the memory of the page, to listen back to a passage. Nothing is saved or sent; it is dropped when the next take starts."><input id="micRecord" type="checkbox" checked /> Keep the sound for listening back</label>
             <span id="micNote" class="hint"></span>
+            <span id="micStats" class="hint"></span>
           </div>
           <p id="micDevice" class="hint"></p>
           <canvas id="yourLane" aria-label="The notes you played"></canvas>
@@ -79,11 +94,9 @@
             <h3>Last take</h3>
             <ul id="takeSummary" class="plain"></ul>
             <div class="controls">
+              <button id="openSolo">Review the solo</button>
               <label class="check"><input id="showAnalysis" type="checkbox" checked /> Show on the chart</label>
-              <button id="clearTakes">Forget the takes of this piece</button>
             </div>
-            <h3>Takes of this piece</h3>
-            <ol id="takeHistory" class="plain"></ol>
           </div>
           <p id="micInfo" class="hint">Wear headphones, so that the band does not reach the microphone. The sound stays in the browser; nothing is recorded or sent. One note at a time is heard: voice, wind instruments, single-note lines.</p>
         </details>
@@ -284,6 +297,52 @@
         <div class="controls">
           <button id="resetMix">Reset mixer</button>
           <span class="hint">M mutes, S plays alone. A double click returns a control to its built-in value.</span>
+        </div>
+      </section>
+
+      <section id="view-solo" class="view" role="tabpanel" aria-label="Solo" hidden>
+        <p class="hint">The takes played with the microphone on. Choose one to see the whole solo under the chords of the chart:
+          bars where the rhythm did not sit are tinted blue, bars where the tones did not fit the chord orange. The notes and
+          the analysis are kept in this browser (up to 15 takes per piece); the sound and the band of the 8 newest takes too,
+          so that the solo can be played again together with the band. Nothing leaves the browser.</p>
+        <div class="controls">
+          <label>Show <select id="soloScope"><option value="piece">this piece</option><option value="all">all pieces</option></select></label>
+          <span id="soloStore" class="hint"></span>
+        </div>
+        <ol id="soloList" class="solo-list"></ol>
+        <p id="soloEmpty" class="hint">No take yet. Turn the microphone on in the Play view under “Your playing”, play along and stop.</p>
+        <div id="soloTake" hidden>
+          <h2 id="soloTitle"></h2>
+          <div class="controls">
+            <label>Bars per row <select id="soloPerRow"><option value="4">4</option><option value="6" selected>6</option><option value="8">8</option><option value="12">12</option><option value="16">16</option></select></label>
+            <label>Height <select id="soloHeight"><option value="140">Low</option><option value="200" selected>Medium</option><option value="280">High</option><option value="380">Very high</option></select></label>
+            <label class="check"><input id="soloColours" type="checkbox" checked /> Tint the bars that were off</label>
+          </div>
+          <div class="review-wrap">
+            <canvas id="review" role="img" aria-label="The notes of the take under the chords of the chart; blue marks rhythm that did not sit, orange tones against the chord"></canvas>
+            <div id="reviewTip" class="tip" hidden></div>
+          </div>
+          <p class="legend"><span class="swatch rhythm"></span> rhythm: early or late &nbsp; <span class="swatch tones"></span> tones: avoid note or outside the scale &nbsp; Framed notes carry the reason above them; point at a note for details.
+            <span id="reviewLegend"></span></p>
+          <div class="controls">
+            <button id="hearTake">Hear the solo</button>
+            <button id="hearBand">Play with the band</button>
+            <button id="hearStop" disabled>Stop</button>
+            <label class="check"><input id="hearClick" type="checkbox" checked /> Click on the beats (solo alone)</label>
+            <button id="soloMixer">Open the mixer</button>
+            <span id="hearInfo" class="hint"></span>
+          </div>
+          <p class="hint">Click a bar of the picture to play only that bar, click another to extend the selection. “Play with the band”
+            plays the band as it was in this take with the recorded solo; the mixer has it as the channel “Your solo”, so the balance
+            can be changed. The sounds of the band are the ones chosen now.</p>
+          <ul id="soloSummary" class="plain"></ul>
+          <p id="soloAnalysis" class="hint"></p>
+          <div class="controls">
+            <button id="soloReanalyse" title="Looks over the whole recording again, ahead and behind. It finds fast runs better than the live tracker. It runs by itself when a take ends.">Analyse the recording again</button>
+            <button id="soloWav" title="Saves the recorded sound as a WAV file, for example to test the analysis with it.">Save the sound as WAV file</button>
+            <button id="soloDropSound">Delete the sound of this take</button>
+            <button id="soloDelete">Delete this take</button>
+          </div>
         </div>
       </section>
 

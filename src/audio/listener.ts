@@ -3,7 +3,7 @@
 // as the band; nothing is recorded to a file or sent anywhere. The finding of notes is
 // in engine/heard.ts; this file only moves samples there.
 
-import { beatOffset, clickDelay, hzOf, NoteTracker } from "../engine/heard";
+import { AutoGain, beatOffset, clickDelay, HOP, hzOf, NoteTracker } from "../engine/heard";
 import type { Frame, PlayedNote } from "../engine/heard";
 
 /** Runs in the audio thread: hands over blocks of 512 samples with the frame of the first one. */
@@ -39,6 +39,8 @@ export class Listener {
   onNote?: (note: PlayedNote) => void;
   onFrame?: (frame: Frame) => void;
   onLevel?: (db: number) => void;
+  /** Every block of 512 samples as it arrives, with its time and the boost applied to it (for the recorder). */
+  onBlock?: (samples: Float32Array, time: number, gain: number) => void;
   /**
    * Seconds between a note being played and its capture: the delay of the loudspeaker or
    * headphones that the player follows plus the delay of the microphone. Subtracted from
@@ -46,6 +48,12 @@ export class Listener {
    */
   latency = 0.04;
 
+  /** Level control: the boost for a quiet microphone. `auto.manual` fixes it. */
+  auto = new AutoGain();
+  /** What the input is doing now, for a display: levels in dB after the boost. */
+  stats = { levelDb: -120, gainDb: 0, gateDb: -50, clarity: 0, clipped: false };
+
+  private clipUntil = -1;
   private tracker?: NoteTracker;
   private node?: AudioWorkletNode;
   private stream?: MediaStream;
@@ -128,6 +136,7 @@ export class Listener {
     this.silent?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.node = this.silent = this.stream = undefined;
+    this.stats = { levelDb: -120, gainDb: 0, gateDb: -50, clarity: 0, clipped: false };
   }
 
   private async attach(source: AudioNode): Promise<void> {
@@ -139,17 +148,44 @@ export class Listener {
     }
     await this.context.resume();
     const tracker = new NoteTracker(this.context.sampleRate);
+    const manual = this.auto.manual;
+    this.auto = new AutoGain();
+    this.auto.manual = manual;
     tracker.onNote = (note) => (this.collect ? this.collect(note) : this.onNote?.(note));
-    tracker.onFrame = (frame) => this.onFrame?.(frame);
-    tracker.onLevel = (db) => this.onLevel?.(db);
+    tracker.onFrame = (frame) => {
+      this.stats.clarity = frame.clarity;
+      this.onFrame?.(frame);
+    };
+    tracker.onLevel = (db) => {
+      // The level control works on the level before the boost and sets the boost for what follows.
+      const raw = db - 20 * Math.log10(tracker.gain);
+      tracker.gain = 10 ** (this.auto.push(raw, HOP / this.context.sampleRate) / 20);
+      this.stats = { ...this.stats, levelDb: db, gainDb: this.auto.gainDb, gateDb: tracker.gateDb };
+      this.onLevel?.(db);
+    };
     this.tracker = tracker;
     const node = new AudioWorkletNode(this.context, "jazz-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-    node.port.onmessage = (event: MessageEvent<{ frame: number; samples: Float32Array }>) =>
-      tracker.push(event.data.samples, event.data.frame / this.context.sampleRate);
+    node.port.onmessage = (event: MessageEvent<{ frame: number; samples: Float32Array }>) => {
+      const time = event.data.frame / this.context.sampleRate;
+      // A signal that reaches full scale was cut off in the microphone or the system: no boost can repair that.
+      let peak = 0;
+      for (const x of event.data.samples) peak = Math.max(peak, Math.abs(x));
+      if (peak >= 0.98) this.clipUntil = time + 3;
+      this.stats.clipped = time < this.clipUntil;
+      this.onBlock?.(event.data.samples, time, tracker.gain);
+      tracker.push(event.data.samples, time);
+    };
     // A node without a way to the output is not run by some browsers: a silent gain leads it there.
     const silent = this.context.createGain();
     silent.gain.value = 0;
-    source.connect(node).connect(silent).connect(this.context.destination);
+    // Rumble below the voice and hiss above the overtones are not notes: they are cut before the analysis.
+    const low = this.context.createBiquadFilter();
+    low.type = "highpass";
+    low.frequency.value = 35;
+    const high = this.context.createBiquadFilter();
+    high.type = "lowpass";
+    high.frequency.value = 4000;
+    source.connect(low).connect(high).connect(node).connect(silent).connect(this.context.destination);
     this.node = node;
     this.silent = silent;
   }
@@ -187,6 +223,9 @@ export class Listener {
   async selfTest(): Promise<{ heard: number; expected: number; error: number }> {
     if (this.running) throw new Error("Turn the microphone off first.");
     const notes: PlayedNote[] = [];
+    // The test signal has a known level: no boost.
+    const chosen = this.auto.manual;
+    this.auto.manual = 0;
     this.collect = (note) => {
       notes.push(note);
       this.onNote?.(note);
@@ -212,6 +251,7 @@ export class Listener {
     await new Promise((resolve) => setTimeout(resolve, (start + 8 * 0.5 + 0.6 - this.context.currentTime) * 1000));
     this.stop();
     this.collect = undefined;
+    this.auto.manual = chosen;
     const errors = notes.flatMap((n, i) => (i < scale.length ? [Math.abs(n.time - (start + i * 0.5))] : []));
     return { heard: notes.length, expected: scale.length, error: errors.length ? errors.reduce((a, b) => a + b, 0) / errors.length : 0 };
   }

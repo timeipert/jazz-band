@@ -2,9 +2,42 @@
 // against its chords (docs/listening-band-plan.md, step 2). Pure functions: played notes
 // (in beats from the start of the song) and the timeline in, numbers out.
 
-import { CHORD_SCALES, chordTones } from "./chords";
-import type { Timeline } from "./timeline";
+import { CHORD_SCALES, chordTones, parseChord } from "./chords";
 import type { Chord, ChordQuality } from "./types";
+
+/** What the analysis needs of a timeline; a stored take offers it from its snapshot of the bars. */
+export interface TimelineLike {
+  length: number;
+  barAt(beat: number): { start: number; beats: number; formBar: number; isEnding?: boolean; meter: { groups: number[] } };
+  chordAt(beat: number): Chord;
+}
+
+/** A bar as kept with a stored take. */
+export interface BarSnapshot {
+  index: number;
+  start: number;
+  beats: number;
+  formBar: number;
+  /** Lengths of the pulse groups of the bar (3+2 for a bar of five); absent in older takes. */
+  groups?: number[];
+  /** Chords of the bar: the beat within the bar and the symbol. */
+  slots: { beat: number; symbol: string }[];
+}
+
+/** A timeline built from stored bars, so a take can be judged again without the piece. */
+export function snapshotTimeline(bars: BarSnapshot[]): TimelineLike {
+  const length = bars.length ? bars[bars.length - 1].start + bars[bars.length - 1].beats : 0;
+  const barAt = (beat: number) => {
+    const bar = [...bars].reverse().find((b) => b.start <= beat) ?? bars[0];
+    return { start: bar.start, beats: bar.beats, formBar: bar.formBar, isEnding: false, meter: { groups: bar.groups ?? [bar.beats] } };
+  };
+  const chordAt = (beat: number): Chord => {
+    const bar = [...bars].reverse().find((b) => b.start <= beat) ?? bars[0];
+    const slot = [...bar.slots].reverse().find((s) => bar.start + s.beat <= beat) ?? bar.slots[0];
+    return parseChord(slot.symbol);
+  };
+  return { length, barAt, chordAt };
+}
 
 /** A note of the player; positions in beats from the start of the song (count-in excluded). */
 export interface TakeNote {
@@ -105,7 +138,7 @@ const median = (xs: number[]) => {
  * @param tempo quarter notes per minute, to turn beats into milliseconds
  * @param swing where the offbeat eighth of the band falls within the beat (see timing.ts)
  */
-export function analyseTake(notes: TakeNote[], timeline: Timeline, tempo: number, swing: number): TakeSummary {
+export function analyseTake(notes: TakeNote[], timeline: TimelineLike, tempo: number, swing: number): TakeSummary {
   const heard = notes.filter((n) => n.from >= 0 && n.from < timeline.length).sort((a, b) => a.from - b.from);
   const ms = (beats: number) => (beats * 60000) / tempo;
   const bars = new Map<number, BarStat & { devs: number[] }>();
@@ -214,4 +247,75 @@ export function analyseTake(notes: TakeNote[], timeline: Timeline, tempo: number
       .map(([label, d]) => ({ label, n: d.length, meanMs: mean(d) }))
       .sort((a, b) => parseFloat(a.label) + (a.label.endsWith("&") ? 0.5 : 0) - (parseFloat(b.label) + (b.label.endsWith("&") ? 0.5 : 0))),
   };
+}
+
+/** A note of the take with the verdict on it, for the review of a solo. */
+export interface JudgedNote extends TakeNote {
+  /** Deviation from the grid in ms (positive: late); absent for a note too far from the grid. */
+  ms?: number;
+  /** "late", "early" or absent when the note sits in time. */
+  timing?: "late" | "early";
+  kind?: NoteKind;
+  /** The chord that sounds at the start of the note. */
+  chord?: string;
+  /** True for the notes worth a look: off in time, an avoid note or outside the scale. */
+  problem: boolean;
+}
+
+/** A note is called early or late from this deviation on: a tenth of a beat, at least 35 ms. */
+export const timingLimitMs = (tempo: number) => Math.max(35, (0.1 * 60000) / tempo);
+
+/** The same grid and chord rules as `analyseTake`, per note, in time order. */
+export function judgeNotes(notes: TakeNote[], timeline: TimelineLike, tempo: number, swing: number): JudgedNote[] {
+  const limit = timingLimitMs(tempo);
+  return notes
+    .filter((n) => n.from >= 0 && n.from < timeline.length)
+    .sort((a, b) => a.from - b.from)
+    .flatMap((n) => {
+      const bar = timeline.barAt(n.from);
+      if (bar.isEnding) return [];
+      const pos = n.from - bar.start;
+      const k = Math.floor(pos);
+      const grid = [k, k + swing, k + 1].reduce((best, c) => (Math.abs(c - pos) < Math.abs(best - pos) ? c : best));
+      const beats = pos - grid;
+      const ms = Math.abs(beats) <= 0.25 ? (beats * 60000) / tempo : undefined;
+      const timing = ms === undefined || Math.abs(ms) < limit ? undefined : ms > 0 ? "late" : "early";
+      const chord = timeline.chordAt(n.from);
+      const kind = n.midi === undefined ? undefined : noteKind(chord, n.midi);
+      return [{ ...n, ms, timing, kind, chord: chord.symbol, problem: !!timing || kind === "avoid" || kind === "outside" } as JudgedNote];
+    });
+}
+
+/** How a bar went, for colouring it: 0 means fine, 1 means clearly off. */
+export interface BarVerdict {
+  index: number;
+  notes: number;
+  /** Share of the timed notes that were early or late, doubled (a bar with every second note off is at 1). */
+  rhythm: number;
+  /** Share of the pitched notes that were avoid notes or outside the scale, tripled (one in three is at 1). */
+  harmony: number;
+}
+
+/** The verdicts of the bars that have notes; `bars` are `{ index, start, beats }` as in the timeline. */
+export function barVerdicts(notes: JudgedNote[], bars: { index: number; start: number; beats: number }[]): BarVerdict[] {
+  const out = new Map<number, { notes: number; timed: number; late: number; pitched: number; bad: number }>();
+  for (const n of notes) {
+    const bar = bars.find((b) => n.from >= b.start && n.from < b.start + b.beats);
+    if (!bar) continue;
+    const s = out.get(bar.index) ?? { notes: 0, timed: 0, late: 0, pitched: 0, bad: 0 };
+    s.notes++;
+    if (n.ms !== undefined) s.timed++;
+    if (n.timing) s.late++;
+    if (n.kind !== undefined) s.pitched++;
+    if (n.kind === "avoid" || n.kind === "outside") s.bad++;
+    out.set(bar.index, s);
+  }
+  return [...out]
+    .sort(([a], [b]) => a - b)
+    .map(([index, s]) => ({
+      index,
+      notes: s.notes,
+      rhythm: s.timed ? Math.min(1, (s.late / s.timed) * 2) : 0,
+      harmony: s.pitched ? Math.min(1, (s.bad / s.pitched) * 3) : 0,
+    }));
 }

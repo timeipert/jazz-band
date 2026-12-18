@@ -32,10 +32,29 @@ export interface Frame {
 
 export const HOP = 256;
 const WINDOW = 2048;
+/**
+ * The level is measured over at least a hop and at most this many samples: a low note
+ * (82 Hz has a period of 540 samples) would ripple in a single hop and look like many strikes.
+ */
+const LEVEL_WINDOW = 1024;
 const PITCH_EVERY = 1024;
-/** Below this level (dBFS) nothing is played. */
+/** Below this level (dBFS, after the boost) nothing is played; in a noisy room the gate rises, see `NoteTracker.gateDb`. */
 const GATE_DB = -50;
-const MIN_HZ = 70;
+/** The gate follows the noise floor at this distance, up to `GATE_DB + MAX_RISE`. */
+const FLOOR_MARGIN = 14;
+const MAX_RISE = 16;
+/** The noise floor is the quietest hop of the last eight buckets of 64 hops (about 3 s). */
+const BUCKET_HOPS = 64;
+const BUCKETS = 8;
+/** Down to the low E of a bass guitar (41 Hz) is not reached; 50 Hz covers a baritone voice and low horns. */
+const MIN_HZ = 50;
+/** Below this pitch a window of 4096 samples is tried, since a low note needs more periods. */
+const LOW_HZ = 130;
+const LONG_WINDOW = 4096;
+/** An unpitched hit must stand this far over the gate to count; faint clicks and rustling are not hits. */
+const HIT_OVER_GATE_DB = 12;
+const MAX_HIT_S = 0.3;
+const MIN_NOTE_S = 0.05;
 const MAX_HZ = 1200;
 
 const toDb = (rms: number) => 20 * Math.log10(rms + 1e-9);
@@ -104,11 +123,58 @@ export function yin(x: Float32Array, sampleRate: number, threshold = 0.15): { hz
   return { hz: sampleRate / refined, clarity: 1 - b };
 }
 
+/**
+ * Level control for the microphone: a boost in dB that brings the loud parts of the
+ * playing to `TARGET_DB`, but never so far that the noise floor of the room passes
+ * `NOISE_CEILING_DB`, never above `MAX_BOOST_DB` and never below `MIN_BOOST_DB` (a signal that is
+ * too loud is lowered; one that already clipped in the microphone cannot be repaired). It follows slowly (up 4 dB/s, down
+ * 12 dB/s), so the level inside one note does not wobble. Feed it the level of every hop
+ * measured before the boost.
+ */
+export class AutoGain {
+  static readonly TARGET_DB = -14;
+  static readonly NOISE_CEILING_DB = -48;
+  static readonly MAX_BOOST_DB = 36;
+  static readonly MIN_BOOST_DB = -24;
+  /** The boost in dB. */
+  gainDb = 0;
+  /** A fixed boost in dB chosen by the player; undefined for the automatic one. */
+  manual?: number;
+  /** The noise floor before the boost, in dB; undefined before the first second. */
+  floorDb?: number;
+  private peak = -120;
+  private mins: number[] = [];
+  private bucketMin = 0;
+  private bucketHops = 0;
+
+  push(rawDb: number, dt: number): number {
+    // Noise floor: the quietest hop of the last seconds.
+    this.bucketMin = this.bucketHops === 0 ? rawDb : Math.min(this.bucketMin, rawDb);
+    if (++this.bucketHops === BUCKET_HOPS) {
+      this.mins.push(this.bucketMin);
+      if (this.mins.length > BUCKETS) this.mins.shift();
+      this.bucketHops = 0;
+    }
+    if (this.mins.length) this.floorDb = Math.min(...this.mins, this.bucketHops ? this.bucketMin : Infinity);
+    // Loud parts: a peak that falls slowly.
+    this.peak = Math.max(rawDb, this.peak - 1.5 * dt);
+    if (this.manual !== undefined) return (this.gainDb = this.manual);
+    if (this.floorDb === undefined) return this.gainDb;
+    const loud = Math.max(this.peak, this.floorDb + 20);
+    const wanted = Math.max(AutoGain.MIN_BOOST_DB, Math.min(AutoGain.TARGET_DB - loud, AutoGain.NOISE_CEILING_DB - this.floorDb, AutoGain.MAX_BOOST_DB));
+    const step = (wanted > this.gainDb ? 4 : 12) * dt;
+    this.gainDb += Math.max(-step, Math.min(step, wanted - this.gainDb));
+    return this.gainDb;
+  }
+}
+
 interface Active {
   start: number;
   peak: number;
   values: number[];
   pitched: boolean;
+  /** The gate (dB) when the note began. */
+  gateDb: number;
   /** Estimates that disagree with the current pitch, as [midi, time of the window]. */
   other: [number, number][];
 }
@@ -135,12 +201,27 @@ export class NoteTracker {
   private quiet = 0;
   private quietSince = 0;
   private lastTime = 0;
+  private mins: number[] = [];
+  private bucketMin = 0;
+  private bucketHops = 0;
+
+  /** Linear boost applied to the samples that follow; levels and the gate refer to the boosted signal. */
+  gain = 1;
 
   constructor(private readonly rate: number) {}
 
+  /**
+   * The level below which nothing is played, in dB: the fixed gate, raised to 10 dB over the
+   * noise floor of the last seconds (fan, street, hiss), up to 12 dB over the fixed gate.
+   */
+  get gateDb(): number {
+    const floor = Math.min(...this.mins, this.bucketHops ? this.bucketMin : Infinity);
+    return Math.min(GATE_DB + MAX_RISE, Math.max(GATE_DB, floor + FLOOR_MARGIN));
+  }
+
   push(block: Float32Array, time: number): void {
     if (this.total === 0) this.origin = time;
-    for (let i = 0; i < block.length; i++) this.buffer[(this.total + i) % this.buffer.length] = block[i];
+    for (let i = 0; i < block.length; i++) this.buffer[(this.total + i) % this.buffer.length] = block[i] * this.gain;
     this.total += block.length;
     while (this.done + HOP <= this.total) {
       this.hop(this.done);
@@ -172,9 +253,22 @@ export class NoteTracker {
   private hop(start: number) {
     const time = this.at(start);
     this.lastTime = time + HOP / this.rate;
-    const level = rms(this.slice(start, HOP));
-    this.onLevel?.(toDb(level), time);
-    const gate = 10 ** (GATE_DB / 20);
+    // While a pitched note sounds, the window spans about one and a half periods of it; otherwise the longest.
+    const a = this.active;
+    const hz = a?.pitched ? hzOf(median(a.values.slice(-5))) : undefined;
+    const span = hz ? Math.max(HOP, Math.min(LEVEL_WINDOW, Math.round((1.5 * this.rate) / hz))) : LEVEL_WINDOW;
+    const from = Math.max(0, start + HOP - span);
+    const level = rms(this.slice(from, start + HOP - from));
+    const db = toDb(level);
+    this.bucketMin = this.bucketHops === 0 ? db : Math.min(this.bucketMin, db);
+    if (++this.bucketHops === BUCKET_HOPS) {
+      this.mins.push(this.bucketMin);
+      if (this.mins.length > BUCKETS) this.mins.shift();
+      this.bucketHops = 0;
+    }
+    this.onLevel?.(db, time);
+    const gateDb = this.gateDb;
+    const gate = 10 ** (gateDb / 20);
     const base = this.recent.length ? Math.min(...this.recent) : 0;
     const rises = level > gate && level > 2.5 * Math.max(base, gate / 2) && time - this.lastOnset > 0.06;
 
@@ -202,7 +296,7 @@ export class NoteTracker {
   }
 
   private begin(time: number, level: number) {
-    this.active = { start: time, peak: level, values: [], pitched: false, other: [] };
+    this.active = { start: time, peak: level, values: [], pitched: false, gateDb: this.gateDb, other: [] };
     this.lastOnset = time;
     this.quiet = 0;
   }
@@ -214,7 +308,12 @@ export class NoteTracker {
     if (time < a.start - 1e-6) return;
     const window = this.slice(from, WINDOW);
     const db = toDb(rms(window));
-    const found = db > GATE_DB ? yin(window, this.rate) : null;
+    let found = db > this.gateDb ? yin(window, this.rate) : null;
+    // A low note has few periods in a short window: a longer one, when it lies inside the note, is more reliable.
+    if (db > this.gateDb && (!found || found.hz < LOW_HZ) && from >= LONG_WINDOW - WINDOW && this.at(from - (LONG_WINDOW - WINDOW)) >= a.start - 1e-6) {
+      const longer = yin(this.slice(from - (LONG_WINDOW - WINDOW), LONG_WINDOW), this.rate);
+      if (longer && (!found || longer.clarity >= found.clarity - 0.05)) found = longer;
+    }
     const midi = found && found.clarity >= 0.75 ? midiOf(found.hz) : undefined;
     this.onFrame?.({ time, db, midi, hz: midi === undefined ? undefined : found!.hz, clarity: found?.clarity ?? 0 });
     if (midi === undefined) return;
@@ -239,7 +338,7 @@ export class NoteTracker {
       const [[m1, t1], [m2]] = a.other;
       const peak = a.peak;
       this.finish(t1 + 0.01);
-      this.active = { start: t1 + 0.01, peak, values: [m1, m2], pitched: true, other: [] };
+      this.active = { start: t1 + 0.01, peak, values: [m1, m2], pitched: true, gateDb: a.gateDb, other: [] };
       this.lastOnset = t1;
     }
   }
@@ -247,7 +346,9 @@ export class NoteTracker {
   private finish(end: number) {
     const a = this.active;
     this.active = undefined;
-    if (!a || end - a.start < 0.02) return;
+    if (!a || end - a.start < (a.pitched ? MIN_NOTE_S : 0.02)) return;
+    // Rustling and clicks: a sound without a pitch counts only if it is short and clearly over the gate.
+    if (!a.pitched && (end - a.start > MAX_HIT_S || toDb(a.peak) < a.gateDb + HIT_OVER_GATE_DB)) return;
     const velocity = Math.max(1, Math.min(127, Math.round(20 + (toDb(a.peak) + 40) * 3.57)));
     this.onNote?.({ time: a.start, end, midi: a.pitched ? median(a.values) : undefined, velocity });
   }

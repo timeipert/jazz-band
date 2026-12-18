@@ -291,3 +291,13 @@ ul.plain, ol.plain { padding-left: 1.2rem; margin: 0.4rem 0; }
 .cell .stat-bar { display: block; height: 4px; background: color-mix(in srgb, var(--fg) 20%, transparent); }
 .cell .stat-bar i { display: block; height: 100%; background: var(--fg); }
 .stage .cell .stat { display: none; }
+#review { display: block; width: 100%; color: var(--fg); cursor: pointer; }
+.solo-list { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.25rem; }
+.solo-list button { width: 100%; text-align: left; }
+.solo-list button[aria-current="true"] { outline: 2px solid var(--fg); }
+.review-wrap { position: relative; }
+.review-wrap .tip { position: absolute; z-index: 5; padding: 0.2rem 0.5rem; background: var(--bg); color: var(--fg); border: 1px solid var(--fg); font-size: 0.85rem; pointer-events: none; white-space: nowrap; }
+.legend { font-size: 0.85rem; }
+.swatch { display: inline-block; width: 0.9rem; height: 0.9rem; vertical-align: -0.1rem; border: 1px solid var(--fg); }
+.swatch.rhythm { background: rgb(59, 130, 246); }
+.swatch.tones { background: rgb(249, 115, 22); }

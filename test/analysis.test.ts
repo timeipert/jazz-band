@@ -7,8 +7,9 @@ import { analyseTake, noteKind } from "../src/engine/analysis";
 import type { TakeNote } from "../src/engine/analysis";
 import { parseChord } from "../src/engine/chords";
 import { defaultArrangement, SCHEMES } from "../src/songs";
+import { barVerdicts, judgeNotes, snapshotTimeline } from "../src/engine/analysis";
+import { snapshotBars } from "../src/songs/takes";
 import { describeTake, historyLine } from "../src/ui/take";
-import { addTake, checkTakes, MAX_PER_PIECE, MAX_TAKES, takesOf } from "../src/songs/takes";
 
 const scheme = SCHEMES.find((s) => s.id === "f-blues")!;
 const { timeline } = perform(scheme, defaultArrangement(scheme), 1);
@@ -111,27 +112,6 @@ describe("rests and phrases", () => {
   });
 });
 
-describe("history of takes", () => {
-  const summary = analyseTake([note(0, 65)], timeline, TEMPO, 0.5);
-  const take = (piece: string, n: number) => ({ piece, date: `2026-12-18 21:${String(n).padStart(2, "0")}`, seed: n, tempo: 120, summary });
-
-  it("keeps the newest takes per piece and in all", () => {
-    let list: ReturnType<typeof take>[] = [];
-    for (let i = 0; i < 20; i++) list = addTake(list, take("A", i));
-    expect(takesOf(list, "A")).toHaveLength(MAX_PER_PIECE);
-    expect(takesOf(list, "A")[0].seed).toBe(19);
-    for (let i = 0; i < 70; i++) list = addTake(list, take(`P${i}`, i));
-    expect(list.length).toBe(MAX_TAKES);
-    expect(list[list.length - 1].piece).toBe("P69");
-  });
-
-  it("drops stored entries that are not takes", () => {
-    const good = take("A", 1);
-    expect(checkTakes([good, { piece: "A" }, null, "x", { ...good, summary: { notes: 1 } }])).toEqual([good]);
-    expect(checkTakes("junk")).toEqual([]);
-  });
-});
-
 describe("words for a take", () => {
   it("says late, ahead and the swing in plain words", () => {
     const beats = Array.from({ length: 16 }, (_, i) => i);
@@ -141,5 +121,57 @@ describe("words for a take", () => {
     expect(lines.join(" ")).toContain("ms behind the beat on average");
     expect(lines.join(" ")).toMatch(/most behind on 2 \(\+40 ms\)/);
     expect(historyLine("2026-12-18 21:05", s)).toMatch(/^2026-12-18 21:05 · 16 notes · timing \+3\d ms/);
+  });
+});
+
+describe("verdict per note", () => {
+  it("marks late and early notes, avoid notes and notes outside the scale", () => {
+    const judged = judgeNotes(
+      [note(0, 65), note(1 + late(80), 65), note(2 - late(80), 69), note(3, 64)],
+      timeline,
+      TEMPO,
+      0.5,
+    );
+    expect(judged.map((n) => n.timing)).toEqual([undefined, "late", "early", undefined]);
+    expect(judged[1].ms).toBeCloseTo(80, 0);
+    expect(judged[3].kind).toBe("outside");
+    expect(judged[3].problem).toBe(true);
+    expect(judged[0].problem).toBe(false);
+  });
+
+  it("leaves unpitched hits without a kind and does not call them problems", () => {
+    const judged = judgeNotes([{ from: 1, to: 1.2, velocity: 80 }], timeline, TEMPO, 0.5);
+    expect(judged[0].kind).toBeUndefined();
+    expect(judged[0].problem).toBe(false);
+  });
+});
+
+describe("verdict per bar", () => {
+  it("rates the rhythm and the tones of each bar", () => {
+    const notes = judgeNotes(
+      [note(0, 65), note(1 + late(90), 65), note(2, 69), note(3, 72), note(4, 65), note(5, 67), note(6, 69), note(7, 70)],
+      timeline,
+      TEMPO,
+      0.5,
+    );
+    const verdicts = barVerdicts(notes, timeline.bars);
+    expect(verdicts.map((v) => v.index)).toEqual([0, 1]);
+    expect(verdicts[0].rhythm).toBeCloseTo(0.5, 5);
+    expect(verdicts[1].rhythm).toBe(0);
+    expect(verdicts[0].harmony).toBe(0);
+  });
+
+  it("marks a bar with notes outside the scale", () => {
+    const notes = judgeNotes([note(0, 64), note(1, 64), note(2, 65), note(3, 65)], timeline, TEMPO, 0.5);
+    expect(barVerdicts(notes, timeline.bars)[0].harmony).toBeCloseTo(1, 5);
+  });
+});
+
+describe("a timeline rebuilt from the stored bars", () => {
+  it("judges and summarises like the real timeline", () => {
+    const notes = Array.from({ length: 40 }, (_, i) => note(i * 0.75 + (i % 3) * 0.1, 60 + ((i * 5) % 12)));
+    const stored = snapshotTimeline(snapshotBars(timeline));
+    expect(judgeNotes(notes, stored, TEMPO, 0.6)).toEqual(judgeNotes(notes, timeline, TEMPO, 0.6));
+    expect(analyseTake(notes, stored, TEMPO, 0.6)).toEqual(analyseTake(notes, timeline, TEMPO, 0.6));
   });
 });

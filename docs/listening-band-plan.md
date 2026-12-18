@@ -105,6 +105,45 @@ in the interface).
 21. **Query by playing.** Play four bars of a tune; the app suggests pieces of the library whose
     chart fits (needs melodies or harmonic summaries in the library; low priority).
 
+### Review, listening back, low notes (state 2026-12-18)
+
+Added after the first trial with a real microphone: (1) low notes and noise, see the README;
+(2) `judgeNotes`: a verdict per note (late or early from a tenth of a beat, avoid note, outside),
+drawn by `Review` as one picture of the take with a row for each chorus; (3) `Recorder`: the
+sound of the take in memory with the song beat of each block, so a bar of the picture can be
+played again, with a click on the beats. Tested: recorder and verdicts with unit tests, low notes
+(G1 to C3) with a weak fundamental, faint clicks and rustling; in the browser with the self-test
+(picture, selection of bars, playback). Not tested with a real microphone. Open: listening back
+plays only the player's sound, not the band with it (the player would have to start at a bar of
+the chart); a region selected in the picture could also start a loop of the band.
+
+### Fast runs: analysis of the finished recording (state 2026-12-18)
+
+The live tracker needs a window of 43 ms to hear a pitch and two estimates in a row to accept a
+new note, which puts the limit of a run at 90 to 110 ms per note, and its attack rule (energy
+rises to 2.5 times the quietest of the last six hops) misses soft notes inside a run.
+`src/engine/offline.ts` analyses the stored recording without that limit (centred windows,
+adaptive window length, gate from the whole recording, attack from the first difference of the
+signal, segmentation by pitch move or attack). Measured on synthetic runs (random loudness, hiss,
+3 seconds, 44.1 kHz): plucked 20 notes per second, live 42 of 60 notes in time and 20 with the
+right pitch, offline 59 and 58; steady 20 notes per second, live 42 and 22, offline 60 and 58;
+mean error of the start 2 to 4 ms against 11 to 23 ms. Cost: about 0.2 to 0.6 s for 4.5 s of audio
+in Node, run in slices of 12 ms so the page stays responsive. Not solved: notes that ring under
+the next ones (offline finds the times, about 80 % at 16 per second, but the pitch is the
+louder old note); candidates are Basic Pitch (polyphonic model) or a Viterbi smoothing of the
+pitch track (pYIN). Next: tune on real recordings (`test-audio/README.md`).
+
+### Quiet microphones (state 2026-12-18)
+
+A laptop microphone with browser level control switched off delivers a low level; the first
+version used a fixed gate of −50 dB and no boost. Added: `AutoGain` in `src/engine/heard.ts`
+(boost to a target peak, limited by the noise floor, slow slew), a gate that follows the noise
+floor, a 60 Hz high-pass and 4 kHz low-pass in `src/audio/listener.ts`, and a live line with
+level, boost, gate and clarity. Tested with synthetic signals only (a scale at −62 dB with hiss,
+hum and hiss, room hiss alone); not yet with a real microphone. Open: weak pitch detection for
+real instruments (breath noise, strong vibrato, fast decay), which needs recordings to tune the
+clarity limit (0.75) and the YIN threshold (0.15).
+
 ### Latency with headphones
 
 A player follows what is heard. With headphones, and Bluetooth ones above all, the band is heard

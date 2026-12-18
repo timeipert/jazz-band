@@ -10,10 +10,18 @@ import { compSound, Player, SOLOISTS } from "./audio/player";
 import type { Loop, Soloist } from "./audio/player";
 import { isBluetooth, Listener } from "./audio/listener";
 import { noteName } from "./engine/heard";
-import { analyseTake } from "./engine/analysis";
-import type { TakeSummary } from "./engine/analysis";
-import { addTake, checkTakes, takesOf } from "./songs/takes";
-import type { SavedTake } from "./songs/takes";
+import { analyseTake, judgeNotes, snapshotTimeline } from "./engine/analysis";
+import type { JudgedNote, TakeNote, TakeSummary } from "./engine/analysis";
+import { analyseOffline } from "./engine/offline";
+import { encodeWav } from "./audio/wav";
+import type { Timeline } from "./engine/timeline";
+import { Recorder } from "./audio/recorder";
+import { describeProblems, Review } from "./ui/review";
+import type { ReviewOptions } from "./ui/review";
+import { snapshotBars, takesOf } from "./songs/takes";
+import type { TakeBody, TakeMeta } from "./songs/takes";
+import { openTakes } from "./audio/takedb";
+import type { TakeStore } from "./audio/takedb";
 import { barMark, describeTake, historyLine } from "./ui/take";
 import { drawLane } from "./ui/lane";
 import type { LaneNote, LaneSpan } from "./ui/lane";
@@ -1037,7 +1045,6 @@ $("load").addEventListener("click", async () => {
 
 // --- your playing: the microphone, the latency and the lane --------------------
 
-const TAKES_KEY = "jazz-band-takes";
 
 /** The latency is stored for each output device: headphones and loudspeakers differ by 100 ms and more. */
 const LATENCY_KEY = "jazz-band-latency";
@@ -1082,6 +1089,10 @@ function drawNow() {
   }
   $<HTMLMeterElement>("micLevel").value = levelNow;
   $("micNote").textContent = noteNow;
+  if (listener?.running) {
+    const s = listener.stats;
+    $("micStats").textContent = `level ${Math.round(s.levelDb)} dB · boost ${s.gainDb >= 0 ? "+" : "−"}${Math.abs(Math.round(s.gainDb))} dB · gate ${Math.round(s.gateDb)} dB · clarity ${s.clarity.toFixed(2)}${s.clipped ? " · OVERLOADED: lower the microphone input volume in the system settings" : ""}`;
+  } else $("micStats").textContent = "";
 }
 
 function loopLane() {
@@ -1096,8 +1107,15 @@ function setupListener(p: Player) {
   if (stored > 0) ear.latency = stored / 1000;
   micLatency.value = String(Math.round(ear.latency * 1000));
   [micToggle, micTest, micCalibrate, micAlong].forEach((b) => (b.disabled = false));
+  applyBoost();
   // Development only: the notes of the lane are reachable from the browser console for inspection.
   if (import.meta.env.DEV) Object.defineProperty(window, "lane", { configurable: true, get: () => ({ take, recent }) });
+  recorder = new Recorder(p.context.sampleRate);
+  ear.onBlock = (samples, time, gain) => {
+    if (!micRecord.checked || !recorder) return;
+    const beat = p.beatAt(time - ear.latency);
+    if (beat !== undefined) recorder.push(samples, beat - perf.songStart, gain);
+  };
   ear.onLevel = (db) => (levelNow = db);
   ear.onFrame = (f) => (noteNow = f.midi === undefined ? "" : noteName(f.midi, true));
   ear.onNote = (note) => {
@@ -1108,31 +1126,19 @@ function setupListener(p: Player) {
   };
 }
 
-// --- the analysis of a take: result, history and the marks under the chart -------
+// --- the analysis of a take: result, marks under the chart, saved takes ---------
 
 const pieceName = () => piece?.title ?? scheme.title;
 const showAnalysis = $<HTMLInputElement>("showAnalysis");
-/** The analysis of the last take of the piece on the stand; cleared when another piece opens. */
+/** The analysis of the last take of a piece, for the text in the Play view and the marks under the chart. */
 let lastSummary: { piece: string; summary: TakeSummary } | undefined;
 
-function savedTakes(): SavedTake[] {
-  try {
-    return checkTakes(JSON.parse(localStorage.getItem(TAKES_KEY) ?? "[]"));
-  } catch {
-    return [];
-  }
-}
-
 function showTakes() {
-  const mine = takesOf(savedTakes(), pieceName());
   const shown = lastSummary?.piece === pieceName() ? lastSummary.summary : undefined;
-  $("takeResult").hidden = !shown && mine.length === 0;
+  $("takeResult").hidden = !shown;
   $("takeSummary").replaceChildren(
-    ...(shown ? describeTake(shown, timing().swing) : ["No take of this piece was played with the microphone on yet."]).map((line) =>
-      Object.assign(document.createElement("li"), { textContent: line }),
-    ),
+    ...(shown ? describeTake(shown, timing().swing) : []).map((line) => Object.assign(document.createElement("li"), { textContent: line })),
   );
-  $("takeHistory").replaceChildren(...mine.map((t) => Object.assign(document.createElement("li"), { textContent: historyLine(t.date, t.summary) })));
   showMarks();
 }
 
@@ -1159,35 +1165,344 @@ function showMarks() {
   }
 }
 
-/** Analyses the notes played during the take that has just ended, and keeps the numbers. */
+/** Analyses the notes played during the take that has just ended and saves the take with its sound. */
 function finishTake() {
   const played = take;
   take = [];
   if (played.filter((n) => n.midi !== undefined).length < 4) return;
   const { tempo, swing } = timing();
-  const summary = analyseTake(played, perf.timeline, tempo, swing);
+  const timeline = perf.timeline;
+  const summary = analyseTake(played, timeline, tempo, swing);
   lastSummary = { piece: pieceName(), summary };
-  const now = new Date();
-  const date = `${now.toISOString().slice(0, 10)} ${now.toTimeString().slice(0, 5)}`;
-  try {
-    localStorage.setItem(TAKES_KEY, JSON.stringify(addTake(savedTakes(), { piece: pieceName(), date, seed: Number(seedInput.value) || 0, tempo, summary })));
-  } catch {
-    // The history is optional.
-  }
   showTakes();
+
+  const now = new Date();
+  const meta: TakeMeta = {
+    id: now.getTime(),
+    piece: pieceName(),
+    date: `${now.toISOString().slice(0, 10)} ${now.toTimeString().slice(0, 5)}`,
+    seed: Number(seedInput.value) || 0,
+    tempo,
+    swing,
+    songStart: perf.songStart,
+    length: timeline.length,
+    summary,
+    notes: judgeNotes(played, timeline, tempo, swing),
+    bars: snapshotBars(timeline),
+    analysis: "live",
+    hasSound: false,
+  };
+  // The recording is made as loud as a take with the microphone turned up (never louder than full scale).
+  let body: TakeBody | undefined;
+  if (recorder && recorder.seconds > 1) {
+    recorder.normalize();
+    meta.hasSound = true;
+    body = { id: meta.id, events: perf.events, audio: recorder.toStored() };
+    liveTake = { id: meta.id, recorder };
+  }
+  void (async () => {
+    try {
+      await (await takeStore()).save(meta, body);
+    } catch {
+      $("soloStore").textContent = "The take could not be saved: the browser refused the storage.";
+    }
+    await refreshSolo(meta.id);
+    $("openSolo").textContent = "Review the solo";
+    if (body) await analysePrecisely(meta, Recorder.fromStored(body.audio));
+  })();
 }
 
-showAnalysis.addEventListener("change", showMarks);
-$("clearTakes").addEventListener("click", () => {
-  if (!confirm(`Forget all takes of “${pieceName()}”? This cannot be undone.`)) return;
-  try {
-    localStorage.setItem(TAKES_KEY, JSON.stringify(savedTakes().filter((t) => t.piece !== pieceName())));
-  } catch {
-    // Nothing to forget.
-  }
-  lastSummary = undefined;
-  showTakes();
+// --- the Solo view: saved takes, the large picture, listening back -----------------
+
+const micRecord = $<HTMLInputElement>("micRecord");
+let recorder: Recorder | undefined;
+/** The recorder that holds the sound of the take that has just ended, until the next one starts. */
+let liveTake: { id: number; recorder: Recorder } | undefined;
+let store: Promise<TakeStore> | undefined;
+const takeStore = () => (store ??= openTakes());
+let metas: TakeMeta[] = [];
+let shown: TakeMeta | undefined;
+/** The sound and the band of the shown take, once loaded. */
+let loaded: { id: number; recorder: Recorder; events?: TakeBody["events"] } | undefined;
+
+const review = new Review($<HTMLCanvasElement>("review"), $("reviewTip"));
+const hearTake = $<HTMLButtonElement>("hearTake");
+const hearBand = $<HTMLButtonElement>("hearBand");
+const hearStop = $<HTMLButtonElement>("hearStop");
+let hearing: { stop: () => void } | undefined;
+
+const li = (text: string) => Object.assign(document.createElement("li"), { textContent: text });
+const reviewOptions = (): ReviewOptions => ({
+  perRow: Number($<HTMLSelectElement>("soloPerRow").value),
+  height: Number($<HTMLSelectElement>("soloHeight").value),
+  colours: $<HTMLInputElement>("soloColours").checked,
 });
+
+async function refreshSolo(select?: number) {
+  const opened = await takeStore();
+  metas = await opened.list();
+  $("soloStore").textContent = opened.persistent ? "Kept in this browser." : "This browser does not keep them: they stay until the page is closed.";
+  if (select !== undefined) shown = metas.find((m) => m.id === select);
+  else if (shown) shown = metas.find((m) => m.id === shown!.id);
+  renderSoloList();
+}
+
+function renderSoloList() {
+  const scope = $<HTMLSelectElement>("soloScope").value;
+  const list = (scope === "piece" ? metas.filter((m) => m.piece === pieceName()) : metas).sort((a, b) => b.id - a.id);
+  if (shown && !list.some((m) => m.id === shown!.id)) shown = list[0];
+  if (!shown && list.length) shown = list[0];
+  $("soloEmpty").hidden = list.length > 0;
+  $("soloList").replaceChildren(
+    ...list.map((m) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.textContent = `${historyLine(m.date, m.summary)} · ${scope === "all" ? `${m.piece} · ` : ""}${m.hasSound ? "with sound" : "notes only"}`;
+      button.setAttribute("aria-current", String(m.id === shown?.id));
+      button.addEventListener("click", () => {
+        stopHearing();
+        shown = m;
+        review.select(undefined);
+        renderSoloList();
+      });
+      item.append(button);
+      return item;
+    }),
+  );
+  $("soloTake").hidden = !shown || !list.some((m) => m.id === shown!.id);
+  if ($("soloTake").hidden || !shown) return;
+  $("soloTitle").textContent = `${shown.piece}, ${shown.date}, ${shown.tempo} bpm`;
+  $("soloSummary").replaceChildren(...describeTake(shown.summary, shown.swing).map(li));
+  $("reviewLegend").textContent = describeProblems(shown.notes);
+  review.draw({ notes: shown.notes, bars: shown.bars, options: reviewOptions() });
+  hearTake.disabled = hearBand.disabled = !shown.hasSound;
+  ($("soloDropSound") as HTMLButtonElement).disabled = !shown.hasSound;
+  $("hearInfo").textContent = shown.hasSound ? "" : "The sound of this take was not kept.";
+  $("soloAnalysis").textContent = `${shown.analysis === "precise" ? "Notes from the closer analysis of the recording." : "Notes from the live tracker."} ${precise.get(shown.id) ?? ""}`;
+  ($("soloReanalyse") as HTMLButtonElement).disabled = ($("soloWav") as HTMLButtonElement).disabled = !shown.hasSound;
+}
+
+review.onSelect = (selection) => {
+  hearTake.textContent = selection ? "Hear the selection" : "Hear the solo";
+  hearBand.textContent = selection ? "Play the selection with the band" : "Play with the band";
+};
+
+/**
+ * The second analysis of a take with sound: it looks over the whole recording, ahead and behind, so
+ * it finds the notes of fast runs better than the live tracker. Replaces the notes of the take
+ * and saves it.
+ */
+async function analysePrecisely(meta: TakeMeta, rec: Recorder) {
+  const info = $("soloAnalysis");
+  if (shown?.id === meta.id) info.textContent = "Analysing the recording more closely …";
+  const found = await analyseOffline(rec.slice(0, rec.length), rec.rate, {
+    progress: (done) => {
+      if (shown?.id === meta.id) info.textContent = `Analysing the recording more closely … ${Math.round(done * 100)} %`;
+    },
+  });
+  const notes: TakeNote[] = found.flatMap((n) => {
+    const from = rec.beatOf(Math.round(n.time * rec.rate));
+    const to = rec.beatOf(Math.min(rec.length - 1, Math.round(n.end * rec.rate)));
+    return from === undefined || to === undefined ? [] : [{ from, to, midi: n.midi, velocity: n.velocity }];
+  });
+  const timeline = snapshotTimeline(meta.bars);
+  const updated: TakeMeta = {
+    ...meta,
+    notes: judgeNotes(notes, timeline, meta.tempo, meta.swing),
+    summary: analyseTake(notes, timeline, meta.tempo, meta.swing),
+    analysis: "precise",
+  };
+  try {
+    await (await takeStore()).save(updated);
+  } catch {
+    info.textContent = "The new analysis could not be saved: the browser refused the storage.";
+  }
+  const count = (list: { midi?: number }[]) => list.filter((n) => n.midi !== undefined).length;
+  precise.set(meta.id, `The live tracker found ${count(meta.notes)} notes, the closer analysis of the recording ${count(updated.notes)}.`);
+  await refreshSolo(meta.id);
+}
+/** What the closer analysis found compared with the live one, for takes analysed in this session. */
+const precise = new Map<number, string>();
+
+/** The sound (and the band) of the shown take; from memory if it has just been played, else from the database. */
+async function loadShown(): Promise<typeof loaded> {
+  if (!shown?.hasSound) return undefined;
+  if (loaded?.id === shown.id) return loaded;
+  const id = shown.id;
+  if (liveTake?.id === id && recorder === liveTake.recorder && !recorder.empty) {
+    // The recorder is cleared when the next take starts, so the body is read from the database from then on.
+    const body = await (await takeStore()).body(id);
+    loaded = { id, recorder: Recorder.fromStored(body?.audio ?? recorder.toStored()), events: body?.events };
+    return loaded;
+  }
+  const body = await (await takeStore()).body(id);
+  if (!body) return void ($("hearInfo").textContent = "The sound of this take is no longer stored.");
+  loaded = { id, recorder: Recorder.fromStored(body.audio), events: body.events };
+  return loaded;
+}
+
+function stopHearing(info?: string) {
+  const was = hearing;
+  hearing = undefined;
+  was?.stop();
+  hearStop.disabled = true;
+  review.showPlayhead(undefined);
+  if (info !== undefined) $("hearInfo").textContent = info;
+}
+
+/** The part of the recording to play: the selected bars, or all of it. */
+function passage(rec: Recorder): { from: number; to: number; beats?: [number, number] } | string {
+  const beats = review.beats();
+  if (!beats) return { from: 0, to: rec.length };
+  const a = rec.sampleOf(beats[0]);
+  const b = a && (rec.sampleOf(beats[1], a.index) ?? { sample: rec.length, index: a.index });
+  if (!a || !b) return "That passage was not recorded.";
+  return { from: a.sample, to: b.sample, beats };
+}
+
+/** Plays the sound of the take alone, or of the selected bars, with a click on each beat if wished. */
+async function hearSolo() {
+  if (!player || !shown) return void ($("hearInfo").textContent = "Load the sounds first (Play view).");
+  stopHearing();
+  player.stop();
+  const have = await loadShown();
+  if (!have) return;
+  const part = passage(have.recorder);
+  if (typeof part === "string") return void ($("hearInfo").textContent = part);
+  const rec = have.recorder;
+  const data = rec.slice(part.from, part.to);
+  if (data.length < rec.rate * 0.1) return void ($("hearInfo").textContent = "That passage is too short.");
+  const ctx = player.context;
+  await ctx.resume();
+  const buffer = ctx.createBuffer(1, data.length, rec.rate);
+  buffer.copyToChannel(data, 0);
+  const out = ctx.createGain();
+  out.connect(ctx.destination);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(out);
+  const t0 = ctx.currentTime + 0.1;
+  source.start(t0);
+
+  if ($<HTMLInputElement>("hearClick").checked) {
+    const first = rec.beatOf(part.from);
+    const last = rec.beatOf(Math.max(part.from, part.to - 1));
+    let index = 0;
+    for (let beat = Math.ceil(first ?? 0); last !== undefined && beat < last; beat++) {
+      const at = rec.sampleOf(beat, index);
+      if (!at || at.sample < part.from || at.sample >= part.to) continue;
+      index = at.index;
+      const downbeat = shown.bars.some((b) => b.start === beat);
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      const when = t0 + (at.sample - part.from) / rec.rate;
+      osc.frequency.value = downbeat ? 1500 : 1000;
+      env.gain.setValueAtTime(0.15, when);
+      env.gain.linearRampToValueAtTime(0, when + 0.04);
+      osc.connect(env).connect(out);
+      osc.start(when);
+      osc.stop(when + 0.05);
+    }
+  }
+
+  let frame = 0;
+  const follow = () => {
+    review.showPlayhead(rec.beatOf(part.from + Math.max(0, ctx.currentTime - t0) * rec.rate));
+    frame = requestAnimationFrame(follow);
+  };
+  hearing = {
+    stop: () => {
+      cancelAnimationFrame(frame);
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // Already stopped.
+      }
+      out.disconnect();
+    },
+  };
+  source.onended = () => stopHearing("");
+  hearStop.disabled = false;
+  $("hearInfo").textContent = "Listening back …";
+  follow();
+}
+
+/**
+ * Plays the band of the shown take, as it was, with the recorded solo on its own channel
+ * (“Your solo” in the mixer): the solo lies on the band as it did when it was played.
+ */
+async function playWithBand() {
+  if (!player || !shown) return void ($("hearInfo").textContent = "Load the sounds first (Play view).");
+  stopHearing();
+  const have = await loadShown();
+  if (!have?.events) return void ($("hearInfo").textContent = "The band of this take is no longer stored.");
+  const part = passage(have.recorder);
+  if (typeof part === "string") return void ($("hearInfo").textContent = part);
+  const rec = have.recorder;
+  const take = shown;
+  const ctx = player.context;
+  const buffer = ctx.createBuffer(1, rec.length, rec.rate);
+  buffer.copyToChannel(rec.slice(0, rec.length), 0);
+  // The first sample of the recording sounds at this time from the start of the count-in.
+  const offset = (((rec.beatOf(0) ?? 0) + take.songStart) * 60) / take.tempo;
+  const beats = part.beats;
+  const endBeat = (beats ? beats[1] : take.length) + take.songStart;
+  const startBeat = beats ? Math.max(0, beats[0] + take.songStart) : 0;
+  player.onBeat = (beat) => {
+    review.showPlayhead(beat - take.songStart);
+    if (beat >= endBeat) stopHearing("");
+  };
+  player.onEnd = () => stopHearing("");
+  player.setMix(mix);
+  player.play(have.events, { tempo: take.tempo, swing: take.swing }, undefined, { from: startBeat, track: { buffer, offset } });
+  hearing = { stop: () => player?.stop() };
+  hearStop.disabled = false;
+  $("hearInfo").textContent = "Playing the band with the solo. The mixer has the channel “Your solo”.";
+}
+
+hearTake.addEventListener("click", () => void hearSolo());
+hearBand.addEventListener("click", () => void playWithBand());
+hearStop.addEventListener("click", () => stopHearing(""));
+$("soloMixer").addEventListener("click", () => tabs.show("mixer"));
+$("openSolo").addEventListener("click", () => tabs.show("solo"));
+$("soloScope").addEventListener("change", renderSoloList);
+for (const id of ["soloPerRow", "soloHeight", "soloColours"]) $(id).addEventListener("change", () => review.setOptions(reviewOptions()));
+$("soloDelete").addEventListener("click", async () => {
+  if (!shown || !confirm(`Delete this take of “${shown.piece}” from ${shown.date}, with its sound? This cannot be undone.`)) return;
+  stopHearing();
+  await (await takeStore()).remove(shown.id);
+  shown = undefined;
+  await refreshSolo();
+});
+$("soloReanalyse").addEventListener("click", async () => {
+  if (!shown) return;
+  const meta = shown;
+  const have = await loadShown();
+  if (have) await analysePrecisely(meta, have.recorder);
+});
+$("soloWav").addEventListener("click", async () => {
+  if (!shown) return;
+  const meta = shown;
+  const have = await loadShown();
+  if (!have) return;
+  const stored = have.recorder.toStored();
+  const blob = new Blob([encodeWav(stored.samples, stored.rate)], { type: "audio/wav" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${meta.piece.replace(/[^\w-]+/g, "-")}-${meta.date.replace(/[ :]/g, "-")}.wav`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+});
+$("soloDropSound").addEventListener("click", async () => {
+  if (!shown || !confirm("Delete the sound of this take? The notes and the analysis stay. This cannot be undone.")) return;
+  stopHearing();
+  await (await takeStore()).dropSound(shown.id);
+  loaded = undefined;
+  await refreshSolo();
+});
+
+showAnalysis.addEventListener("change", showMarks);
 
 async function guarded(work: () => Promise<void>) {
   try {
@@ -1227,6 +1542,17 @@ micToggle.addEventListener("click", () =>
     if (!laneFrame) loopLane();
   }),
 );
+
+const BOOST_KEY = "jazz-band-boost";
+const micBoost = $<HTMLSelectElement>("micBoost");
+function applyBoost() {
+  const value = micBoost.value;
+  if (listener) listener.auto.manual = value === "auto" ? undefined : Number(value);
+  localStorage.setItem(BOOST_KEY, value);
+}
+micBoost.value = localStorage.getItem(BOOST_KEY) ?? "auto";
+if (micBoost.value === "") micBoost.value = "auto";
+micBoost.addEventListener("change", applyBoost);
 
 micLatency.addEventListener("change", () => {
   const ms = Math.min(400, Math.max(0, Number(micLatency.value) || 0));
@@ -1347,6 +1673,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || typing) return;
   if (/^[1-9]$/.test(event.key)) return void tabs.showAt(Number(event.key) - 1);
+  if (event.key === "0") return void tabs.showAt(9);
   // Space starts and stops, unless a focused control uses it itself.
   const onControl = event.target instanceof Element && event.target.closest("button:not([role=tab]), input, select, a");
   if (event.key === " " && !onControl) {
@@ -1409,6 +1736,9 @@ $("play").addEventListener("click", () => {
   barNow = -1;
   if (seedEachPlay.checked) useSeed(randomSeed());
   take = [];
+  stopHearing();
+  recorder?.clear();
+  liveTake = undefined;
   perf = current();
   player.onBeat = (beat) => {
     const songBeat = beat - perf.songStart;
@@ -1684,6 +2014,7 @@ const tabs = createTabs($("tabs"), (view) => {
   if (view === "rhythm") rhythmbook.render();
   if (view === "voicings") showLens();
   if (view === "mixer") drawMeters();
+  if (view === "solo") void refreshSolo();
 });
 createTheme($<HTMLSelectElement>("theme"), () => lanes.draw());
 showNow(0);

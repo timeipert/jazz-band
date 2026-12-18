@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { isBluetooth } from "../src/audio/listener";
-import { analyse, beatOffset, clickDelay, hzOf, noteName, NoteTracker, yin } from "../src/engine/heard";
+import { analyse, AutoGain, beatOffset, clickDelay, hzOf, noteName, NoteTracker, yin } from "../src/engine/heard";
 import type { PlayedNote } from "../src/engine/heard";
 
 const RATE = 44100;
@@ -165,5 +165,158 @@ describe("playing along with clicks", () => {
     expect(isBluetooth("WH-1000XM5 (Bluetooth)")).toBe(true);
     expect(isBluetooth("MacBook Pro Speakers")).toBe(false);
     expect(isBluetooth(undefined)).toBe(false);
+  });
+});
+
+// --- quiet and noisy input, as from a laptop microphone ----------------------------------
+
+/** A note with vibrato, decaying harmonics and a slow decay, like a sung or bowed tone. */
+function lively(midi: number, seconds: number, level: number, vibratoCents = 25, decay = 0.8): Float32Array {
+  const out = new Float32Array(Math.round(seconds * RATE));
+  const hz = hzOf(midi);
+  let phase = 0;
+  const ramp = Math.round(0.02 * RATE);
+  for (let i = 0; i < out.length; i++) {
+    const t = i / RATE;
+    const f = hz * 2 ** ((vibratoCents / 1200) * Math.sin(2 * Math.PI * 5.5 * t));
+    phase += (2 * Math.PI * f) / RATE;
+    let sum = 0;
+    for (let h = 1; h <= 6; h++) sum += Math.sin(h * phase) / h ** 1.3;
+    out[i] = sum * level * Math.min(1, i / ramp, (out.length - i) / ramp) * Math.exp(-decay * t);
+  }
+  return out;
+}
+
+/** Adds the second signal to the first, in place. */
+function mix(a: Float32Array, b: Float32Array): Float32Array {
+  for (let i = 0; i < a.length; i++) a[i] += b[i % b.length];
+  return a;
+}
+
+const db = (x: number) => 10 ** (x / 20);
+
+/** Eight notes of a scale, 0.6 s apart, with a rest of 0.2 s between them. */
+function scaleOf(level: number, vibrato: number) {
+  const parts: Float32Array[] = [silence(0.8)];
+  for (const m of C_MAJOR) parts.push(lively(m, 0.4, level, vibrato), silence(0.2));
+  return join(parts);
+}
+
+describe("quiet and noisy input", () => {
+  const found = (signal: Float32Array, gain = 1) => {
+    const t = new NoteTracker(RATE);
+    t.gain = gain;
+    const notes: PlayedNote[] = [];
+    t.onNote = (n) => notes.push(n);
+    for (let i = 0; i < signal.length; i += 512) t.push(signal.subarray(i, i + 512), i / RATE);
+    t.push(new Float32Array(2048), signal.length / RATE);
+    t.flush();
+    return notes;
+  };
+  const right = (notes: PlayedNote[]) => notes.filter((n, i) => n.midi !== undefined && Math.abs(n.midi - C_MAJOR[i]) < 0.5).length;
+
+  it("hears a lively scale at normal level", () => {
+    const { signal } = scaleOf(0.3, 25);
+    expect(right(found(signal))).toBe(8);
+  });
+
+  it("misses a very quiet scale without a boost, and hears it with one", () => {
+    const quiet = scaleOf(db(-62), 25).signal;
+    mix(quiet, noise(1, db(-78)));
+    expect(right(found(quiet))).toBeLessThan(8);
+    expect(right(found(quiet, db(24)))).toBe(8);
+  });
+
+  it("does not hear a hissing room as notes, even with a boost", () => {
+    const hiss = noise(4, db(-66));
+    expect(found(hiss, db(24))).toHaveLength(0);
+  });
+
+  it("hears a scale over hum and hiss", () => {
+    const { signal } = scaleOf(0.05, 30);
+    const hum = new Float32Array(RATE);
+    for (let i = 0; i < hum.length; i++) hum[i] = 0.004 * Math.sin((2 * Math.PI * 50 * i) / RATE);
+    mix(signal, hum);
+    mix(signal, noise(1, 0.003));
+    expect(right(found(signal))).toBeGreaterThanOrEqual(7);
+  });
+});
+
+describe("automatic boost", () => {
+  const run = (levelDb: number, noiseDb: number, seconds: number) => {
+    const auto = new AutoGain();
+    const dt = 256 / RATE;
+    for (let t = 0; t < seconds; t += dt) {
+      const playing = (t % 1) < 0.5;
+      auto.push(playing ? levelDb : noiseDb, dt);
+    }
+    return auto;
+  };
+
+  it("lifts a quiet microphone toward the target", () => {
+    const auto = run(-40, -75, 40);
+    expect(auto.gainDb).toBeGreaterThan(20);
+    expect(-40 + auto.gainDb).toBeLessThanOrEqual(AutoGain.TARGET_DB + 1.5);
+  });
+
+  it("does not lift the noise of the room above the ceiling", () => {
+    const auto = run(-40, -60, 40);
+    expect(-60 + auto.gainDb).toBeLessThanOrEqual(AutoGain.NOISE_CEILING_DB + 0.5);
+  });
+
+  it("leaves a loud signal alone and honours a fixed boost", () => {
+    expect(run(-12, -70, 20).gainDb).toBeLessThan(3);
+    const fixed = new AutoGain();
+    fixed.manual = 12;
+    fixed.push(-40, 0.005);
+    expect(fixed.gainDb).toBe(12);
+  });
+});
+
+describe("low notes and clicks", () => {
+  const notesOf = (signal: Float32Array) => analyse(signal, RATE);
+  // A bass-like tone: the fundamental is weak, as from a small microphone.
+  const weakBase = (midi: number, seconds: number) => {
+    const hz = hzOf(midi);
+    const out = new Float32Array(Math.round(seconds * RATE));
+    for (let i = 0; i < out.length; i++) {
+      const t = i / RATE;
+      out[i] = (0.25 * Math.sin(2 * Math.PI * hz * t) + 0.6 * Math.sin(4 * Math.PI * hz * t) + 0.5 * Math.sin(6 * Math.PI * hz * t) + 0.3 * Math.sin(8 * Math.PI * hz * t)) * 0.25 * Math.min(1, i / 400, (out.length - i) / 400);
+    }
+    return out;
+  };
+
+  for (const midi of [31, 36, 40, 45, 48]) {
+    it(`finds the low ${noteName(midi)} (${Math.round(hzOf(midi))} Hz) with a weak fundamental`, () => {
+      const { signal } = join([silence(0.5), weakBase(midi, 0.8), silence(0.3)]);
+      const found = notesOf(signal);
+      expect(found).toHaveLength(1);
+      expect(found[0].midi).toBeDefined();
+      expect(Math.abs(found[0].midi! - midi)).toBeLessThan(0.4);
+    });
+  }
+
+  it("does not report faint clicks and rustling as hits", () => {
+    const parts: Float32Array[] = [silence(0.5)];
+    for (let i = 0; i < 6; i++) parts.push(noise(0.03, db(-44)), silence(0.4));
+    const hiss = mix(join(parts).signal, noise(1, db(-62)));
+    expect(notesOf(hiss)).toHaveLength(0);
+  });
+
+  it("still reports a clap, and drops a long unpitched noise", () => {
+    const clap = join([silence(0.5), noise(0.05, 0.3, 40), silence(0.5)]).signal;
+    expect(notesOf(clap)).toHaveLength(1);
+    expect(notesOf(clap)[0].midi).toBeUndefined();
+    expect(notesOf(join([silence(0.5), noise(0.8, 0.2), silence(0.5)]).signal)).toHaveLength(0);
+  });
+});
+
+describe("a signal that is too loud", () => {
+  it("is lowered, not left at full scale", () => {
+    const auto = new AutoGain();
+    const dt = 256 / RATE;
+    for (let t = 0; t < 30; t += dt) auto.push((t % 1) < 0.5 ? -1 : -70, dt);
+    expect(auto.gainDb).toBeLessThan(-8);
+    expect(auto.gainDb).toBeGreaterThanOrEqual(AutoGain.MIN_BOOST_DB);
   });
 });

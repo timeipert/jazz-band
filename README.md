@@ -56,6 +56,14 @@ as small bars at their pitch over the two sounding bars; when the band is silent
 seconds. Wear headphones, so the band does not reach the microphone. Nothing is recorded or sent.
 "Latency" (ms) is the delay between playing and capture; "Calibrate" measures it with clicks through
 the loudspeakers (microphone near them), and the browser's own figures give a first guess.
+A quiet microphone (a laptop microphone, an instrument at a distance) is raised by the "Boost"
+setting. "Auto" brings the loud parts of the playing to about −14 dB below full scale, but never
+so far that the noise floor of the room passes −45 dB, and at most 36 dB; it follows slowly, so the
+level inside a note does not wobble. A fixed boost of 0 to 36 dB can be chosen instead. The gate
+(the level below which nothing counts as played) starts at −50 dB and rises to 10 dB over the noise
+of the last seconds, up to −38 dB, so that fan and street noise are not heard as notes. Sound below
+60 Hz and above 4 kHz is cut before the analysis. A line next to the level meter shows level, boost,
+gate and the clarity of the pitch (1 means a clean tone; below 0.75 nothing counts as a pitch).
 Headphones add delay, Bluetooth ones 150 to 300 ms, which browsers rarely report: when the output
 device is Bluetooth (recognised by its name), 200 ms are assumed, and "Calibrate along" measures the
 delay of the whole chain while you play or clap with clicks you hear. The latency is stored for each
@@ -74,6 +82,23 @@ the share of chord tones and tensions; the checkbox "Show on the chart" hides it
 to 15 takes per piece are kept in the browser (not the notes, never the sound) and listed per piece;
 they are not part of the backup file. Code: `src/engine/analysis.ts`, `src/songs/takes.ts`,
 `src/ui/take.ts`.
+
+**Review of a solo and listening back:** after a take, "Your solo" shows the whole take on one
+picture, a row for each chorus, under the chords of the chart. A filled bar is a note (height is the
+pitch). A framed note is worth a look, with the reason above it: "+62" (62 ms late), "−48" (48 ms
+early; from a tenth of a beat, at least 35 ms), "avoid" (the fourth over a major or dominant chord)
+or "outside" (not in the scale of the chord). Clicking a bar selects it, clicking another extends
+the selection. "Hear the take" or "Hear the selection" plays the recorded sound again, with a click
+on the beats if wished, and a marker runs over the picture. The sound is kept in the memory of the
+page only (about 100 kB per second, at most 8 minutes), is never saved or sent, and is dropped when
+the next take starts or the page closes; the checkbox "Keep the sound for listening back" switches
+it off. Code: `src/audio/recorder.ts`, `src/ui/review.ts`, `judgeNotes` in `src/engine/analysis.ts`.
+
+**Low notes and noise:** pitches down to about 50 Hz are found (a longer window is tried for notes
+below 130 Hz, and the level is measured over about one and a half periods of a sounding note, so a
+low note does not look like many strikes). Sounds without a pitch count as hits only if they are
+shorter than 0.3 s and 12 dB over the gate; the gate follows the noise floor at 14 dB distance, up to
+−34 dB.
 
 **Loop** (Play view): switch on "Loop", click the first and the last bar in the chart and choose
 the chorus. After the count-in the band starts at the loop and repeats it until stopped.
@@ -262,6 +287,25 @@ the same plan:
   phrase); other notes only as a short pickup.
 
 A piano chord ends before the next one and at the latest when the harmony changes (`release.ts`).
+
+## Analysis of a finished recording
+
+The live tracker (`src/engine/heard.ts`) answers while the player plays, so it sees only the past
+and needs about 90 ms to confirm a note. In fast runs it loses notes. When a take ends with its
+sound kept, `src/engine/offline.ts` analyses the whole recording again, looking ahead and behind
+(state 2026-12-18): windows centred on every 4 ms frame (shorter for high notes, longer for low
+ones), a gate from the quietest stretch of the whole recording, a median filter on the pitch,
+attacks found in the high-passed signal, and notes cut where the pitch moves or an attack falls
+inside a note. The Solo view shows these notes; "Analyse the recording again" repeats it, and the
+line under the summary says which analysis made the picture. On synthetic runs with uneven
+loudness at 16 and 20 notes per second the offline analysis finds 98 to 100 % of the notes
+(live tracker: 70 to 90 %). Known limit: a note that rings under the next ones (guitar, piano)
+is a chord for a method that follows one line; pitch is then often wrong (needs a polyphonic
+model, see `docs/listening-band-plan.md`).
+
+**Tuning with real recordings.** "Save the sound as WAV file" in the Solo view writes the take;
+`npm run analyse -- file.wav --live` lists the notes of both analyses (details in
+`test-audio/README.md`).
 
 ## Listening feedback
 
