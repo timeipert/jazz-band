@@ -71,13 +71,28 @@ const swingOut = $<HTMLOutputElement>("swingOut");
 const status = $<HTMLSpanElement>("status");
 const position = $<HTMLSpanElement>("position");
 const tempoSlider = $<HTMLInputElement>("tempoSlider");
+const tempoDriftInput = $<HTMLInputElement>("tempoDrift");
+const tempoDriftOut = $<HTMLOutputElement>("tempoDriftOut");
+
+const DRIFT_KEY = "jazz-band-drift";
+try {
+  const savedDrift = Number(localStorage.getItem(DRIFT_KEY));
+  if (Number.isFinite(savedDrift) && savedDrift >= 0 && savedDrift <= 100) {
+    tempoDriftInput.value = String(savedDrift);
+  }
+} catch {
+  // Remembering is optional.
+}
+tempoDriftOut.textContent = `${tempoDriftInput.value} %`;
 
 let player: Player | undefined;
 
 function timing() {
   const tempo = Math.min(320, Math.max(60, Number(tempoInput.value) || 140));
   const swing = swingAuto.checked ? autoSwing(tempo) : Number(swingInput.value) / 100;
-  return { tempo, swing };
+  const drift = Math.min(1, Math.max(0, Number(tempoDriftInput.value) / 100));
+  const driftSeed = Number(seedInput.value) || 1;
+  return { tempo, swing, drift, driftSeed };
 }
 
 function updateSwingDisplay() {
@@ -2318,6 +2333,15 @@ tempoInput.addEventListener("change", () => {
   timeChanged();
 });
 for (const el of [swingInput, swingAuto]) el.addEventListener("input", timeChanged);
+tempoDriftInput.addEventListener("input", () => {
+  tempoDriftOut.textContent = `${tempoDriftInput.value} %`;
+  try {
+    localStorage.setItem(DRIFT_KEY, tempoDriftInput.value);
+  } catch {
+    // Saving is optional.
+  }
+  timeChanged();
+});
 seedInput.addEventListener("focus", () => (seedInput.dataset.before = seedInput.value));
 seedInput.addEventListener("change", () => {
   const next = Number(seedInput.value) || 0;

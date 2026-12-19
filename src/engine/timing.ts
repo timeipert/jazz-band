@@ -11,6 +11,10 @@ export interface TimingOptions {
    * 0.667 is a triplet swing.
    */
   swing: number;
+  /** Natural human tempo breathing (0 = strict metronome, 1 = ±4.5% gentle phrase sway). */
+  drift?: number;
+  /** Seed fixing the deterministic tempo-breathing phases for a take. */
+  driftSeed?: number;
 }
 
 /**
@@ -95,11 +99,60 @@ export function applyEnsemblePocket(
   }
 }
 
+const DRIFT_MODES = [
+  [31.7, 0.55, 1.0],
+  [13.3, 0.30, 2.3],
+  [5.7, 0.15, 4.1],
+] as const;
+
+function driftParams(opts: Pick<TimingOptions, "drift" | "driftSeed">) {
+  const amp = Math.max(0, Math.min(1, opts.drift ?? 0)) * 0.045;
+  const seed = (opts.driftSeed ?? 1) * 0.6180339887;
+  return { amp, seed };
+}
+
+/**
+ * Maps a musical beat position to a smoothly tempo-warped beat position.
+ * Count-in (`beat <= 0`) stays metronomic; after beat 0 the integral of multi-scale
+ * sinusoidal tempo breathing is strictly monotonic (`>= 0.955` slope).
+ */
+export function warpBeat(beat: number, opts: Pick<TimingOptions, "drift" | "driftSeed">): number {
+  const { amp, seed } = driftParams(opts);
+  if (amp <= 0 || beat <= 0) return beat;
+  let offset = 0;
+  for (let i = 0; i < DRIFT_MODES.length; i++) {
+    const [period, weight, basePhase] = DRIFT_MODES[i];
+    const w = (2 * Math.PI) / period;
+    const phase = basePhase + seed * (i + 1);
+    offset += (weight / w) * (Math.cos(phase) - Math.cos(w * beat + phase));
+  }
+  return beat + amp * offset;
+}
+
+/** Inverse of `warpBeat` (via Newton-Raphson) so the live playhead tracks the exact song beat. */
+export function unwarpBeat(warped: number, opts: Pick<TimingOptions, "drift" | "driftSeed">): number {
+  const { amp, seed } = driftParams(opts);
+  if (amp <= 0 || warped <= 0) return warped;
+  let b = warped;
+  for (let iter = 0; iter < 4; iter++) {
+    const err = warpBeat(b, opts) - warped;
+    let slope = 1;
+    for (let i = 0; i < DRIFT_MODES.length; i++) {
+      const [period, weight, basePhase] = DRIFT_MODES[i];
+      const w = (2 * Math.PI) / period;
+      const phase = basePhase + seed * (i + 1);
+      slope += amp * weight * Math.sin(w * b + phase);
+    }
+    b -= err / slope;
+  }
+  return b;
+}
+
 export function eventTime(event: NoteEvent, opts: TimingOptions): { start: number; duration: number } {
   const secondsPerBeat = 60 / opts.tempo;
   const offset = (placementMs(event, opts.tempo) + event.jitterMs) / 1000;
   const swing = opts.swing + (0.5 - opts.swing) * (event.straight ?? 0);
-  const start = swingBeat(event.beat, swing) * secondsPerBeat + offset;
-  const end = swingBeat(event.beat + event.duration, swing) * secondsPerBeat + offset;
+  const start = warpBeat(swingBeat(event.beat, swing), opts) * secondsPerBeat + offset;
+  const end = warpBeat(swingBeat(event.beat + event.duration, swing), opts) * secondsPerBeat + offset;
   return { start: Math.max(0, start), duration: Math.max(0.05, end - start) };
 }

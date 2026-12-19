@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { perform } from "../src/engine/arrange";
 import { flatCurves } from "../src/engine/curves";
 import { createRng } from "../src/engine/rng";
-import { applyEnsemblePocket, autoSwing, placementMs } from "../src/engine/timing";
+import { applyEnsemblePocket, autoSwing, eventTime, placementMs, unwarpBeat, warpBeat } from "../src/engine/timing";
 import type { NoteEvent } from "../src/engine/types";
 import { defaultArrangement, SCHEMES } from "../src/songs";
 import { checkPiece } from "../src/songs/piece";
@@ -114,5 +114,24 @@ describe("Markov ride variations", () => {
     expect(decoded.curves?.bassMotion).toHaveLength(4);
     expect(decoded.curves?.bassSpace).toHaveLength(4);
     expect(decoded.curves?.pocket).toHaveLength(4);
+  });
+
+  it("applies continuous monotonic human tempo drift when enabled and stays exact at 0", () => {
+    expect(warpBeat(16, { drift: 0, driftSeed: 3 })).toBe(16);
+    expect(warpBeat(-2, { drift: 1, driftSeed: 3 })).toBe(-2);
+
+    const opts = { drift: 0.6, driftSeed: 7 };
+    let prev = -4;
+    for (let b = -3; b <= 64; b += 0.5) {
+      const w = warpBeat(b, opts);
+      expect(w).toBeGreaterThan(prev);
+      expect(unwarpBeat(w, opts)).toBeCloseTo(b, 6);
+      prev = w;
+    }
+
+    const sample: NoteEvent = { instrument: "bass", beat: 12, duration: 1, velocity: 85, jitterMs: 0, bar: 3 };
+    const strict = eventTime(sample, { tempo: 120, swing: 0.5, drift: 0, driftSeed: 7 });
+    const human = eventTime(sample, { tempo: 120, swing: 0.5, drift: 0.8, driftSeed: 7 });
+    expect(human.start).not.toBeCloseTo(strict.start, 3);
   });
 });

@@ -437,6 +437,7 @@
           <button id="nextPiece" aria-label="Next piece of the setlist">⏭</button></span>
         <label class="tempo">Tempo <input id="tempoSlider" type="range" min="60" max="320" value="132" aria-label="Tempo" />
           <input id="tempo" type="number" min="60" max="320" value="132" /> bpm</label>
+        <label class="drift" title="Natural human tempo breathing (0 % = strict metronome)">Human <input id="tempoDrift" type="range" min="0" max="100" value="25" aria-label="Human tempo drift" /><output id="tempoDriftOut">25 %</output></label>
         <span class="seed" title="The seed fixes every chance decision of the band: the same seed plays the same again.">
           <label>Take <input id="seed" type="number" value="1" /></label>
           <button id="newSeed" aria-label="New random take">New</button>

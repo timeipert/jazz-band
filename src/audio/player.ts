@@ -3,7 +3,7 @@
 
 import { CacheStorage, ElectricPiano, Mallet, Reverb, Smolken, Soundfont, SplendidGrandPiano, Versilian } from "smplr";
 import type { Smplr, Storage } from "smplr";
-import { eventTime } from "../engine/timing";
+import { eventTime, unwarpBeat, warpBeat } from "../engine/timing";
 import type { TimingOptions } from "../engine/timing";
 import type { CompInstrument, DrumPiece, Feel, NoteEvent } from "../engine/types";
 import { ElectricBassRig } from "./bassAmp";
@@ -273,6 +273,7 @@ export class Player {
   /** Seconds from the start up to which notes have been handed to Web Audio. */
   private scheduledUntil = 0;
   private tempo = 120;
+  private timingOpts: TimingOptions = { tempo: 120, swing: 0.67, drift: 0, driftSeed: 1 };
   /** Beats (from the start of the count-in) of a stretch that repeats until stopped. */
   private loop?: Loop;
   /** Seconds that the loop has added, so the song position is the time played minus this. */
@@ -979,7 +980,7 @@ export class Player {
     if (!this.playing) return undefined;
     const played = time - this.startTime;
     const position = played - this.looped;
-    return ((played < this.jumpAt ? position + this.jumpShift : position) * this.tempo) / 60;
+    return unwarpBeat(((played < this.jumpAt ? position + this.jumpShift : position) * this.tempo) / 60, this.timingOpts);
   }
 
   /**
@@ -992,8 +993,9 @@ export class Player {
     this.stop();
     void this.context.resume();
     this.tempo = timing.tempo;
+    this.timingOpts = timing;
     this.setLoop(loop);
-    const from = (Math.max(0, options?.from ?? 0) * 60) / timing.tempo;
+    const from = (warpBeat(Math.max(0, options?.from ?? 0), timing) * 60) / timing.tempo;
     this.startTime = this.context.currentTime + 0.15 - from;
     this.scheduledUntil = from;
     this.looped = 0;
@@ -1017,7 +1019,7 @@ export class Player {
       let ahead = Math.max(sent, played - this.looped + LOOKAHEAD_S);
       // The cut lies a little before the bar lines, so a note that is placed a few
       // milliseconds early belongs to the pass in which its bar sounds.
-      const seconds = (beat: number) => (beat * 60) / this.tempo - CUT_S;
+      const seconds = (beat: number) => (warpBeat(beat, this.timingOpts) * 60) / this.tempo - CUT_S;
       const loop = this.loop && { from: seconds(this.loop.from), to: seconds(this.loop.to), lead: this.loop.lead === undefined ? undefined : seconds(this.loop.lead) };
       for (;;) {
         // Where time jumps to the start of the loop: at its end; before it, at the end
@@ -1056,7 +1058,7 @@ export class Player {
       // Until the jump is heard, the sounding place is the one before it.
       const shown = played < this.jumpAt ? position + this.jumpShift : position;
       this.updateAutoGain(TICK_MS / 1000);
-      this.onBeat?.((shown * this.tempo) / 60);
+      this.onBeat?.(unwarpBeat((shown * this.tempo) / 60, this.timingOpts));
       const last = this.queue[this.queue.length - 1];
       if (!this.loop && (!last || shown > last.start + last.duration + 3)) {
         this.stop();
@@ -1083,6 +1085,7 @@ export class Player {
       this.scheduledUntil *= factor;
       this.tempo = timing.tempo;
     }
+    this.timingOpts = timing;
     this.enqueue(events, timing);
   }
 
@@ -1097,7 +1100,7 @@ export class Player {
     this.nextIndex = index < 0 ? this.queue.length : index;
 
     this.artifactQueue = extractGuitarArtifacts(events)
-      .map((a) => ({ a, start: (a.beat * 60) / timing.tempo }))
+      .map((a) => ({ a, start: (warpBeat(a.beat, timing) * 60) / timing.tempo }))
       .sort((a, b) => a.start - b.start);
     const artIdx = this.artifactQueue.findIndex((q) => q.start >= this.scheduledUntil);
     this.nextArtifactIndex = artIdx < 0 ? this.artifactQueue.length : artIdx;
