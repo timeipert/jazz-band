@@ -96,7 +96,7 @@ export interface Song {
 }
 
 /** How the bass player and the drummer play a chorus. */
-export type Feel = "swing" | "halftime" | "bossa" | "samba" | "ballad" | "afro" | "funk";
+export type Feel = "swing" | "halftime" | "bossa" | "samba" | "ballad" | "afro" | "funk" | "blues";
 
 /** The chord instrument. Guitars play three-note voicings; "guitar-four" strums every beat in swing. */
 export type CompInstrument =

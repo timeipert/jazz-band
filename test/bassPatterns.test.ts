@@ -6,7 +6,11 @@ import {
   exportPatterns,
   importPatterns,
   isValidPattern,
+  PLAYERS,
+  readPack,
   patternTags,
+  playersOf,
+  chooseBassPattern,
   chooseRoot,
   cycleNotes,
   varyCycle,
@@ -571,5 +575,146 @@ describe("pattern library", () => {
     expect(allPatterns(back).length).toBe(BASS_PATTERNS.length + 1);
     expect(back.own[0].tags).toEqual(["funk night"]);
     expect(back.own[0].source).toBe("my notebook");
+  });
+});
+
+describe("players of the library", () => {
+  it("has patterns in the manner of Louis Cole and James Jamerson, each saying it is not a transcription", () => {
+    const players = playersOf(BASS_PATTERNS);
+    expect(players).toContain("James Jamerson");
+    expect(players).toContain("Louis Cole");
+    for (const p of BASS_PATTERNS.filter((x) => x.player === "James Jamerson" || x.id.startsWith("funk-cole"))) {
+      expect(p.source, p.id).toMatch(/not a transcription/);
+    }
+    expect(BASS_PATTERNS.filter((p) => p.player === "James Jamerson").length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("puts a chromatic pickup under the Jamerson lead-in and leaves its bars free for the pickup at the end of a run", () => {
+    const lead = BASS_PATTERNS.find((p) => p.id === "funk-jamerson-chromatic")!;
+    const pickup = lead.notes.filter((n) => n.step < 0);
+    expect(pickup.map((n) => n.degree)).toEqual(["6", "b7", "7"]);
+    // The pickup sits at the end of the cycle, so no note of the bars may reach into it.
+    const end = Math.max(...lead.notes.filter((n) => n.step >= 0).map((n) => n.step + n.len));
+    expect(end).toBeLessThanOrEqual(lead.bars * lead.stepsPerBar - (lead.pickup ?? 0));
+  });
+
+  it("orders players by how many patterns they have, and keeps the player of an own pattern", () => {
+    const own = { ...BASS_PATTERNS[0], id: "o1", player: "Me" };
+    expect(playersOf([own, { ...own, id: "o2" }, { ...BASS_PATTERNS[1], player: "Zed" }, { ...BASS_PATTERNS[2], player: undefined }])).toEqual(["Me", "Zed"]);
+    const [back] = importPatterns(JSON.stringify([{ ...own, player: "  Me  " }]), new Set()).patterns;
+    expect(back.player).toBe("Me");
+  });
+});
+
+describe("lean toward a player", () => {
+  const count = (settings = defaultBassPatternSettings()) => {
+    const rng = createRng(11);
+    const seen: Record<string, number> = {};
+    for (let i = 0; i < 600; i++) {
+      const p = chooseBassPattern(settings, "funk", rng, 2)!;
+      const key = p.player ?? "other";
+      seen[key] = (seen[key] ?? 0) + 1;
+    }
+    return seen;
+  };
+
+  it("moves the choice toward the player with more lean and leaves a player at 0% out", () => {
+    const even = count();
+    const cole = defaultBassPatternSettings();
+    cole.playerLean["Louis Cole"] = 3;
+    cole.playerLean["James Jamerson"] = 0;
+    const pushed = count(cole);
+    expect(pushed["James Jamerson"] ?? 0).toBe(0);
+    expect(pushed["Louis Cole"]).toBeGreaterThan(even["Louis Cole"]);
+    const jamerson = defaultBassPatternSettings();
+    jamerson.playerLean["James Jamerson"] = 3;
+    jamerson.playerLean["Louis Cole"] = 0;
+    expect(count(jamerson)["Louis Cole"] ?? 0).toBe(0);
+    expect(count(jamerson)["James Jamerson"]).toBeGreaterThan(even["James Jamerson"]);
+  });
+
+  it("is stored and read again, and out-of-range values are dropped", () => {
+    const settings = defaultBassPatternSettings();
+    settings.playerLean = { A: 2, B: 9, C: -1 };
+    expect(readBassPatterns(JSON.stringify(settings)).playerLean).toEqual({ A: 2 });
+  });
+});
+
+describe("blues style", () => {
+  it("has patterns of its own, on the eighth grid, with the Jamerson eighth-note patterns among them", () => {
+    const blues = BASS_PATTERNS.filter((p) => p.style === "blues");
+    expect(blues.length).toBeGreaterThanOrEqual(8);
+    expect(blues.every((p) => p.stepsPerBar === 8)).toBe(true);
+    expect(blues.some((p) => p.player === "James Jamerson")).toBe(true);
+  });
+
+  it("plays a blues chorus with a shuffle: bass patterns, snare on 2 and 4, a hi-hat on the offbeat eighth", () => {
+    const scheme = SCHEMES.find((x) => x.title === "Jazz blues in F") ?? SCHEMES[0];
+    const base = defaultArrangement(scheme);
+    const arrangement = { ...base, choruses: [0, 1, 2].map(() => ({ bass: "blues" as const, drums: "blues" as const })) };
+    const perf = perform(scheme, arrangement, 3, { bassPatterns: defaultBassPatternSettings() });
+    const events = perf.events.filter((e) => e.beat >= perf.songStart);
+    const bass = events.filter((e) => e.instrument === "bass" && e.tag !== "ending");
+    expect(bass.length).toBeGreaterThan(80);
+    const snares = events.filter((e) => e.instrument === "drums" && e.piece === "snare" && !e.tag);
+    expect(snares.length).toBeGreaterThan(20);
+    expect(snares.every((e) => Math.abs(((e.beat - perf.songStart) % 2) - 1) < 1e-6)).toBe(true);
+    expect(events.some((e) => e.instrument === "drums" && e.piece === "hihat" && (e.beat - perf.songStart) % 1 === 0.5)).toBe(true);
+    // Notes are chosen from the blues patterns, which carry the shuffle: they are not straightened.
+    expect(bass.every((e) => !e.straight)).toBe(true);
+  });
+});
+
+describe("player packs", () => {
+  const packs = import.meta.glob("../src/engine/packs/*.json", { eager: true, import: "default" }) as Record<string, unknown>;
+
+  it("finds the pack files", () => {
+    expect(Object.keys(packs).length).toBeGreaterThanOrEqual(3);
+  });
+
+  for (const [file, raw] of Object.entries(packs)) {
+    const name = file.split("/").pop()!;
+    it(`${name} is a valid pack: named player, valid patterns with a source, unique ids`, () => {
+      const pack = raw as { format: string; version: number; player?: { name?: string; description?: string }; patterns: unknown[] };
+      expect(pack.format).toBe("jazz-band-bass-patterns");
+      expect(pack.version).toBe(1);
+      expect(pack.player?.name, "player.name").toBeTruthy();
+      expect(pack.player?.description, "player.description").toBeTruthy();
+      const read = readPack(raw, new Set());
+      expect(read.skipped).toBe(0);
+      expect(read.patterns.length).toBe(pack.patterns.length);
+      for (const p of read.patterns) {
+        expect(p.player, p.id).toBe(pack.player!.name);
+        expect(p.source, `${p.id} needs a source`).toBeTruthy();
+        expect(p.id.startsWith(`${p.style}-`), `${p.id} starts with its style`).toBe(true);
+      }
+    });
+  }
+
+  it("loads every pack into the library once, with the player described", () => {
+    expect(new Set(BASS_PATTERNS.map((p) => p.id)).size).toBe(BASS_PATTERNS.length);
+    for (const name of playersOf(BASS_PATTERNS)) {
+      if (BASS_PATTERNS.some((p) => p.player === name && /^(funk|blues)-(jamerson|cole|louis|overtime|f-it|weird)/.test(p.id))) {
+        expect(PLAYERS[name]?.description, name).toBeTruthy();
+      }
+    }
+  });
+
+  it("leaves out a pattern whose id is taken and a pack of another format", () => {
+    const pack = { format: "jazz-band-bass-patterns", version: 1, player: { name: "P" }, patterns: [BASS_PATTERNS[0], { ...BASS_PATTERNS[0], id: "funk-new" }] };
+    const read = readPack(pack, new Set([BASS_PATTERNS[0].id]));
+    expect(read.skipped).toBe(1);
+    expect(read.patterns.map((p) => p.id)).toEqual(["funk-new"]);
+    expect(read.patterns[0].player).toBe("Paul Jackson");
+    expect(readPack({ format: "other", version: 1, patterns: [] }, new Set()).patterns).toEqual([]);
+  });
+
+  it("exports the patterns of one player as a pack with a header, and reads it back", () => {
+    const jamerson = BASS_PATTERNS.filter((p) => p.player === "James Jamerson");
+    const text = exportPatterns(jamerson);
+    expect(JSON.parse(text).player.name).toBe("James Jamerson");
+    const back = importPatterns(text, new Set());
+    expect(back.patterns.length).toBe(jamerson.length);
+    expect(back.patterns.every((p) => p.player === "James Jamerson")).toBe(true);
   });
 });

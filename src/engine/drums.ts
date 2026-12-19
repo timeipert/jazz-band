@@ -112,7 +112,9 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
     const ballad = feel === "ballad";
     const afro = feel === "afro";
     const funk = feel === "funk";
-    const straightStyle = bossa || samba || afro || funk;
+    const blues = feel === "blues";
+    // The shuffle and the straight grooves bring their own hi-hat and bass drum: no swing ride, no feathered kick.
+    const straightStyle = bossa || samba || afro || funk || blues;
     const hits = hitInBar(start, beats);
     const keep = (beat: number) => !held(beat) && !hits.some((h) => Math.abs(h.beat - beat) < 1e-9);
 
@@ -159,7 +161,7 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
     }
 
     // Hi-hat with the foot: 2 and 4 in swing/bossa/samba/afro/ballad, 3 in half-time, skipped in funk (closed hi-hat carries the groove).
-    const backbeats = common ? (funk ? [] : halftime ? [2] : [1, 3]) : otherBackbeats(meter, halftime);
+    const backbeats = common ? (funk || blues ? [] : halftime ? [2] : [1, 3]) : otherBackbeats(meter, halftime);
     for (const pos of backbeats) {
       if (keep(start + pos)) add(start + pos, "hihatFoot", (ballad ? 54 : 72) + (intensity - 0.5) * 30 + rng.range(-5, 5));
     }
@@ -278,6 +280,18 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
             ? [[0, 94], ...(kicks > 0.45 ? [[1.5, 74]] : []), [2.5, 84]]
             : [[0, 92], [1.75, 78], [2.5, 82], ...(kicks > 0.4 ? [[3.75, 68]] : [])];
       for (const [pos, vel] of kicksFunk) if (keep(start + pos)) add(start + pos, "kick", vel + level, 0.3);
+    } else if (blues) {
+      // The shuffle: the closed hi-hat plays every beat and the offbeat eighth, which the timing layer swings
+      // to the third of the triplet; the snare takes 2 and 4, the bass drum 1 and 3, now and then the "and" of 3.
+      const level = (intensity - 0.5) * 38;
+      for (let e = 0; e < beats * 2; e++) {
+        if (keep(start + e / 2)) add(start + e / 2, "hihat", (e % 2 ? 48 : 72) + level + rng.range(-4, 4), 0.22);
+      }
+      const snares = common ? [1, 3] : [meter.split];
+      for (const pos of snares) if (keep(start + pos)) add(start + pos, "snare", 90 + level + rng.range(-4, 4), 0.28);
+      const kickBeats = common ? [[0, 92], [2, 80], ...(kicks > 0.5 ? [[2.5, 66]] : [])] : [[0, 90], [meter.split, 76]];
+      for (const [pos, vel] of kickBeats) if (keep(start + pos)) add(start + pos, "kick", vel + level, 0.4);
+      if (common && density > 0.5 && keep(start + 3.5) && rng.chance(0.4)) add(start + 3.5, "snareGhost", 30 + density * 12 + level * 0.3, 0.16);
     } else if (ballad) {
       // Soft brush-like snare swishes with gentle dynamic swell and shimmer at phrase turns.
       const swishes = common ? [0, 1, 1.5, 2, 3, 3.5] : Array.from({ length: beats }, (_, i) => i);
@@ -338,7 +352,7 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
       // The break: the band has stopped, the drummer fills alone for two beats and the new feel is
       // started with a crash and the bass drum on the downbeat.
       const gap = brk.beat + brk.length;
-      const back = phrase.straightFill || straightStyle ? [1.5, 1, 0.5] : [1.5, 1, 2 / 3, 1 / 3];
+      const back = phrase.straightFill || (straightStyle && !blues) ? [1.5, 1, 0.5] : [1.5, 1, 2 / 3, 1 / 3];
       back.forEach((b, i) => add(gap - b, "snare", 56 + loud + i * 9, 0.3, "fill"));
       add(gap, "crash", 78 + loud, 3, "fill");
       add(gap, "kick", 96 + loud, 0.5, "fill");

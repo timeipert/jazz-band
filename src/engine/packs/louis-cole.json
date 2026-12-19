@@ -1,0 +1,479 @@
+{
+  "format": "jazz-band-bass-patterns",
+  "version": 1,
+  "player": {
+    "name": "Louis Cole",
+    "description": "Los Angeles drummer, producer and bandleader; funk with tight sixteenth-note bass lines, short notes and a lot of space.",
+    "instrument": "drums, keyboards, bass"
+  },
+  "patterns": [
+    {
+      "id": "funk-louis-cole",
+      "source": "Original pattern in the manner of Louis Cole's sixteenth-note funk; not a transcription",
+      "tags": [
+        "pocket",
+        "modern"
+      ],
+      "name": "Louis Cole 16th Pocket (2-bar)",
+      "style": "funk",
+      "bars": 2,
+      "stepsPerBar": 16,
+      "evolution": "exact-then-vary",
+      "notes": [
+        {
+          "step": 0,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 2,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 3,
+          "len": 2,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 6,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 7,
+          "len": 2,
+          "degree": "1"
+        },
+        {
+          "step": 10,
+          "len": 2,
+          "degree": "5",
+          "octave": -1
+        },
+        {
+          "step": 12,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 14,
+          "len": 1,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 15,
+          "len": 1,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 18,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 19,
+          "len": 2,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 22,
+          "len": 2,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 24,
+          "len": 2,
+          "degree": "1"
+        },
+        {
+          "step": 27,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 28,
+          "len": 2,
+          "degree": "5",
+          "octave": -1
+        },
+        {
+          "step": 30,
+          "len": 1,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 31,
+          "len": 1,
+          "degree": "8",
+          "accent": true
+        }
+      ]
+    },
+    {
+      "id": "funk-f-it-up",
+      "source": "Original pattern in the manner of Louis Cole's sixteenth-note funk; not a transcription",
+      "tags": [
+        "rake",
+        "modern"
+      ],
+      "name": "F It Up 16th Rake (2-bar)",
+      "style": "funk",
+      "bars": 2,
+      "stepsPerBar": 16,
+      "evolution": "exact-then-vary",
+      "notes": [
+        {
+          "step": 0,
+          "len": 1,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 1,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 2,
+          "len": 2,
+          "degree": "1"
+        },
+        {
+          "step": 4,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 5,
+          "len": 1,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 6,
+          "len": 2,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 8,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 10,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 11,
+          "len": 1,
+          "degree": "5",
+          "octave": -1
+        },
+        {
+          "step": 12,
+          "len": 2,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 14,
+          "len": 1,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 15,
+          "len": 1,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 16,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 18,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 19,
+          "len": 2,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 22,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 23,
+          "len": 2,
+          "degree": "5",
+          "octave": -1
+        },
+        {
+          "step": 26,
+          "len": 2,
+          "degree": "5"
+        },
+        {
+          "step": 28,
+          "len": 1,
+          "degree": "3"
+        },
+        {
+          "step": 29,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 30,
+          "len": 2,
+          "degree": "b7",
+          "octave": -1
+        }
+      ]
+    },
+    {
+      "id": "funk-weird-night",
+      "source": "Original pattern in the manner of Louis Cole's sixteenth-note funk; not a transcription",
+      "tags": [
+        "bounce",
+        "modern"
+      ],
+      "name": "Weird Night Octave Bounce",
+      "style": "funk",
+      "bars": 1,
+      "stepsPerBar": 16,
+      "notes": [
+        {
+          "step": 0,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 3,
+          "len": 2,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 6,
+          "len": 2,
+          "degree": "5",
+          "octave": -1
+        },
+        {
+          "step": 8,
+          "len": 2,
+          "degree": "1"
+        },
+        {
+          "step": 10,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 11,
+          "len": 2,
+          "degree": "2"
+        },
+        {
+          "step": 14,
+          "len": 2,
+          "degree": "5",
+          "octave": -1
+        }
+      ]
+    },
+    {
+      "id": "funk-cole-anticipated",
+      "source": "Original pattern in the manner of Louis Cole's sixteenth-note funk; not a transcription",
+      "tags": [
+        "anticipation",
+        "modern",
+        "space"
+      ],
+      "name": "Louis Cole · Anticipated One (2-bar)",
+      "style": "funk",
+      "bars": 2,
+      "stepsPerBar": 16,
+      "notes": [
+        {
+          "step": 0,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 3,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 4,
+          "len": 1,
+          "degree": "1"
+        },
+        {
+          "step": 6,
+          "len": 2,
+          "degree": "5",
+          "octave": -1
+        },
+        {
+          "step": 9,
+          "len": 1,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 10,
+          "len": 2,
+          "degree": "1"
+        },
+        {
+          "step": 13,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 14,
+          "len": 2,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 17,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 18,
+          "len": 2,
+          "degree": "1"
+        },
+        {
+          "step": 20,
+          "len": 1,
+          "degree": "5",
+          "octave": -1
+        },
+        {
+          "step": 22,
+          "len": 1,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 24,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 27,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 28,
+          "len": 1,
+          "degree": "3"
+        },
+        {
+          "step": 30,
+          "len": 2,
+          "degree": "5",
+          "octave": -1
+        }
+      ]
+    },
+    {
+      "id": "funk-cole-stutter",
+      "source": "Original pattern in the manner of Louis Cole's sixteenth-note funk; not a transcription",
+      "tags": [
+        "staccato",
+        "modern",
+        "stutter"
+      ],
+      "name": "Louis Cole · Stutter Pocket",
+      "style": "funk",
+      "bars": 1,
+      "stepsPerBar": 16,
+      "notes": [
+        {
+          "step": 0,
+          "len": 1,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 2,
+          "len": 1,
+          "degree": "1"
+        },
+        {
+          "step": 3,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 5,
+          "len": 1,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 6,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 8,
+          "len": 2,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 10,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 11,
+          "len": 1,
+          "degree": "1"
+        },
+        {
+          "step": 13,
+          "len": 1,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 15,
+          "len": 1,
+          "degree": "5",
+          "octave": -1
+        }
+      ]
+    }
+  ]
+}

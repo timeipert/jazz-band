@@ -48,11 +48,17 @@ playing). Number keys switch the views (1 Play to 0 Voicings; Solo has no key), 
 | 0 Voicings | voicing rules and chord lens |
 
 **Bass library.** The Bass view lists every bass pattern of the styled grooves (funk, bossa, samba,
-Afro-Cuban, two-feel, ballad). The list on the left has a search (name, tag, chord, source), filters
+Afro-Cuban, two-feel, ballad, blues and soul; the last one is also a feel of its own, "blues shuffle",
+with a shuffle on the drums). The list on the left has a search (name, tag, chord, source), filters
 by style and tag, a mini picture of each pattern, a dot to take a pattern in or out of the band, and a
 ▶ to hear it. The chosen pattern is shown on the right as notation (optionally with tablature) or as a
 grid, over the chords it is written over, the chords of the piece or chords typed in; the same chords are
-used when it is heard. "Edit a copy" opens a built-in pattern in the editor; own patterns are changed in
+used when it is heard. Patterns can name a player (James Jamerson, Louis Cole …): the list can be filtered and grouped by player, and
+"Lean toward a player" sets one slider per player that pushes the band's choice of patterns (100% neutral, 0% leaves the player out).
+The patterns in the manner of a player are original and say so; they are not transcriptions.
+Each player is one JSON file in `src/engine/packs/`, read at start; adding a file adds a player, with no code change
+(how: [docs/adding-players.md](docs/adding-players.md)).
+"Edit a copy" opens a built-in pattern in the editor; own patterns are changed in
 place. Tags and a source can be written down for every pattern. "Export mine" saves the own patterns
 as a JSON file and "Import" adds the patterns of such a file (ids that exist already get a new one).
 The patterns of one file are one `jazz-band-bass-patterns` document: `{ "format", "version": 1, "patterns": [...] }`,

@@ -167,7 +167,7 @@ export function generateBass(
   let activePattern: BassPattern | undefined;
 
   const isPatternStyle = (s: string): s is BassPatternStyle =>
-    s === "funk" || s === "bossa" || s === "samba" || s === "afro" || s === "ballad" || s === "halftime";
+    s === "funk" || s === "bossa" || s === "samba" || s === "afro" || s === "ballad" || s === "halftime" || s === "blues";
 
   const pickPatternForBar = (bar: (typeof timeline.bars)[number]): BassPattern | undefined => {
     if (!bassPatterns || bar.meter.sig !== "4/4" || !isPatternStyle(bar.plan.bass)) return undefined;
@@ -217,7 +217,7 @@ export function generateBass(
     } else if (bar.plan.bass === "ballad" && bar.meter.sig === "4/4") {
       flushWalk();
       balladBar(start);
-    } else if (bar.plan.bass === "halftime" || bar.plan.bass === "bossa" || bar.plan.bass === "samba" || bar.plan.bass === "afro" || bar.plan.bass === "funk" || bar.plan.bass === "ballad") {
+    } else if (bar.plan.bass === "halftime" || bar.plan.bass === "bossa" || bar.plan.bass === "samba" || bar.plan.bass === "afro" || bar.plan.bass === "funk" || bar.plan.bass === "ballad" || bar.plan.bass === "blues") {
       flushWalk();
       halftimeBar(start);
     } else {

@@ -12,7 +12,7 @@ export type Phrasing = "off" | "light" | "normal" | "rich";
 export const PHRASINGS: Phrasing[] = ["off", "light", "normal", "rich"];
 export const PHRASING_AMOUNT: Record<Phrasing, number> = { off: 0, light: 0.4, normal: 0.75, rich: 1 };
 
-const STYLED = new Set(["funk", "bossa", "samba", "afro", "halftime", "ballad"]);
+const STYLED = new Set(["funk", "bossa", "samba", "afro", "halftime", "ballad", "blues"]);
 const PERCUSSIVE = new Set(["funk", "samba", "afro"]);
 
 /** What the sampler is asked for each articulation: a cutoff for the dullness, a release for the damping, a cap on the length in beats. */

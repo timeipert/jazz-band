@@ -128,6 +128,49 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
     return button;
   }
 
+  function eqKnob(
+    name: string,
+    labelText: string,
+    min: number,
+    max: number,
+    step: number,
+    get: () => number,
+    set: (v: number) => void,
+    format: (v: number) => string,
+    fallback: number,
+  ) {
+    const wrap = element("label", "knob eq-knob");
+    const head = element("span", "knob-head");
+    const val = element("output", "knob-val", format(get()));
+    head.append(element("span", "", labelText), val);
+    const input = slider(`${name} ${labelText}`, min, max, get(), (v) => {
+      set(v);
+      val.textContent = format(v);
+      onChange();
+    });
+    input.step = String(step);
+    input.value = String(get());
+    input.addEventListener("dblclick", () => {
+      input.value = String(fallback);
+      input.dispatchEvent(new Event("input"));
+    });
+    wrap.append(head, input);
+    return wrap;
+  }
+
+  function makeEqSection(label: string, channel: ChannelSettings, fallback: ChannelSettings) {
+    const box = element("div", "ch-eq");
+    const fmtDb = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`;
+    const fmtHz = (v: number) => (v <= 0 ? "off" : `${Math.round(v)}`);
+    box.append(
+      eqKnob(label, "HPF", 0, 500, 10, () => channel.eq.hpf, (v) => (channel.eq.hpf = v), fmtHz, fallback.eq.hpf),
+      eqKnob(label, "Low", -12, 12, 0.5, () => channel.eq.low, (v) => (channel.eq.low = v), fmtDb, fallback.eq.low),
+      eqKnob(label, "Mid", -12, 12, 0.5, () => channel.eq.mid, (v) => (channel.eq.mid = v), fmtDb, fallback.eq.mid),
+      eqKnob(label, "Hi", -12, 12, 0.5, () => channel.eq.high, (v) => (channel.eq.high = v), fmtDb, fallback.eq.high),
+    );
+    return box;
+  }
+
   function makeStrip(id: ChannelId, label: string, fallback: MixSettings) {
     const channel = mix.channels[id];
     const part = isDrumPart(id);
@@ -157,6 +200,7 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
       buttons,
       knob(label, channel, "pan", -100, fallback.channels[id].pan),
       knob(label, channel, "reverb", 0, fallback.channels[id].reverb),
+      makeEqSection(label, channel, fallback.channels[id]),
     );
     return strip;
   }
@@ -189,7 +233,12 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
     const [mCol, mDb] = fader("master", "Master", () => mix.master, (v) => (mix.master = v));
     const mAuto = element("span", "mix-auto", formatAutoBadge("master", mix.autoGain, { db: 0, active: false }));
     trims.set("master", mAuto);
-    masterStrip.append(mHead, mCol, mDb, mAuto);
+    const revBus = element("div", "ch-eq");
+    revBus.append(
+      eqKnob("Master", "Rev", 0, 100, 1, () => mix.reverbLevel, (v) => (mix.reverbLevel = v), (v) => `${Math.round(v)}%`, fallback.reverbLevel),
+      eqKnob("Master", "Decay", 15, 100, 1, () => mix.reverbDecay, (v) => (mix.reverbDecay = v), (v) => `${(0.25 + (v / 100) * 1.75).toFixed(2)}s`, fallback.reverbDecay),
+    );
+    masterStrip.append(mHead, mCol, mDb, mAuto, revBus);
     const masterGroup = renderGroup("Output", "master-group", [masterStrip]);
 
     container.replaceChildren(leadGroup, rhythmGroup, drumsGroup, masterGroup);
@@ -223,6 +272,8 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
       const fresh = defaultMix();
       mix.master = fresh.master;
       mix.autoGain = fresh.autoGain;
+      mix.reverbLevel = fresh.reverbLevel;
+      mix.reverbDecay = fresh.reverbDecay;
       Object.assign(mix.channels, fresh.channels);
       render();
       onChange();

@@ -1,0 +1,140 @@
+{
+  "format": "jazz-band-bass-patterns",
+  "version": 1,
+  "player": {
+    "name": "Sam Wilkes",
+    "description": "Los Angeles bassist and producer, often heard with Louis Cole; sixteenth-note runs and melodic lines.",
+    "instrument": "electric bass"
+  },
+  "patterns": [
+    {
+      "id": "funk-overtime-wilkes",
+      "source": "Original pattern in the manner of Sam Wilkes' sixteenth-note lines; not a transcription",
+      "tags": [
+        "run",
+        "modern"
+      ],
+      "name": "Sam Wilkes 16th Run (2-bar)",
+      "style": "funk",
+      "bars": 2,
+      "stepsPerBar": 16,
+      "evolution": "exact-then-vary",
+      "notes": [
+        {
+          "step": 0,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 2,
+          "len": 1,
+          "degree": "1"
+        },
+        {
+          "step": 3,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 4,
+          "len": 2,
+          "degree": "5",
+          "octave": -1
+        },
+        {
+          "step": 6,
+          "len": 2,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 8,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 10,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 11,
+          "len": 1,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 12,
+          "len": 2,
+          "degree": "b7"
+        },
+        {
+          "step": 14,
+          "len": 2,
+          "degree": "5"
+        },
+        {
+          "step": 16,
+          "len": 2,
+          "degree": "1",
+          "accent": true
+        },
+        {
+          "step": 18,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 19,
+          "len": 2,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 22,
+          "len": 1,
+          "degree": "b7",
+          "octave": -1
+        },
+        {
+          "step": 23,
+          "len": 1,
+          "degree": "1"
+        },
+        {
+          "step": 24,
+          "len": 1,
+          "degree": "8",
+          "accent": true
+        },
+        {
+          "step": 25,
+          "len": 1,
+          "degree": "b7"
+        },
+        {
+          "step": 26,
+          "len": 1,
+          "degree": "5"
+        },
+        {
+          "step": 27,
+          "len": 1,
+          "degree": "x"
+        },
+        {
+          "step": 28,
+          "len": 2,
+          "degree": "3"
+        },
+        {
+          "step": 30,
+          "len": 2,
+          "degree": "1"
+        }
+      ]
+    }
+  ]
+}

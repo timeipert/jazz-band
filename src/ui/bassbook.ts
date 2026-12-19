@@ -15,6 +15,8 @@ import {
   MAX_PATTERN_BARS,
   allPatterns,
   convertGrid,
+  PLAYERS,
+  playersOf,
   exportPatterns,
   importPatterns,
   patternTags,
@@ -36,6 +38,7 @@ const STYLES: { id: BassPatternStyle; name: string }[] = [
   { id: "afro", name: "Afro-Cuban" },
   { id: "halftime", name: "Two-feel" },
   { id: "ballad", name: "Ballad" },
+  { id: "blues", name: "Blues & soul" },
 ];
 
 const EVOLUTION_OPTIONS: { value: BassEvolution; label: string; title: string }[] = [
@@ -172,6 +175,10 @@ export function createBassbook(
   let filterStyle: BassPatternStyle | "all" = "all";
   const activeTags = new Set<string>();
   let inBandOnly = false;
+  /** Only the patterns of this player. */
+  let filterPlayer = "";
+  /** How the list is divided into sections. */
+  let groupBy: "style" | "player" | "length" | "none" = "style";
   /** The pattern shown on the right, and which of its tabs. */
   let selectedId = "";
   let detailTab: "pattern" | "edit" | "tree" = "pattern";
@@ -181,6 +188,7 @@ export function createBassbook(
   let editingId: string | undefined;
   let draftTags = "";
   let draftSource = "";
+  let draftPlayer = "";
   let draftBars = 2;
   let draftGrid: 8 | 16 = stepsPerBarOf("funk");
   let draftPickup = 0;
@@ -216,12 +224,13 @@ export function createBassbook(
   const weightOf = (p: BassPattern) => settings.weights[p.id] ?? 1;
   const library = () => allPatterns(settings);
   const styleName = (id: BassPatternStyle) => STYLES.find((x) => x.id === id)?.name ?? id;
-  const haystack = (p: BassPattern) => [p.name, p.source ?? "", styleName(p.style), patternTags(p).join(" "), (p.chords ?? []).join(" ")].join(" ").toLowerCase();
+  const haystack = (p: BassPattern) => [p.name, p.player ?? "", p.source ?? "", styleName(p.style), patternTags(p).join(" "), (p.chords ?? []).join(" ")].join(" ").toLowerCase();
   /** The patterns the library shows with the search and the filters set. */
   const visible = () => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return library().filter((p) => {
       if (filterStyle !== "all" && p.style !== filterStyle) return false;
+      if (filterPlayer && p.player !== filterPlayer) return false;
       if (inBandOnly && weightOf(p) === 0) return false;
       const tags = patternTags(p);
       if ([...activeTags].some((t) => !tags.includes(t))) return false;
@@ -247,6 +256,7 @@ export function createBassbook(
     draftChords = (pattern.chords ?? []).join(" ");
     draftTags = (pattern.tags ?? []).join(", ");
     draftSource = pattern.source ?? "";
+    draftPlayer = pattern.player ?? "";
     editingId = own ? pattern.id : undefined;
     draft = pattern.notes.map((n) => ({ ...n }));
     detailTab = "edit";
@@ -260,6 +270,7 @@ export function createBassbook(
     draftChords = "";
     draftTags = "";
     draftSource = "";
+    draftPlayer = "";
     draftPickup = 0;
     draftGrid = stepsPerBarOf(style);
     editingId = undefined;
@@ -579,6 +590,7 @@ export function createBassbook(
       ...(parseChordList(draftChords).length ? { chords: parseChordList(draftChords) } : {}),
       ...(draftTagList().length ? { tags: draftTagList() } : {}),
       ...(draftSource.trim() ? { source: draftSource.trim() } : {}),
+      ...(draftPlayer.trim() ? { player: draftPlayer.trim() } : {}),
       notes: draft.map((n) => ({ ...n })),
     });
 
@@ -626,6 +638,7 @@ export function createBassbook(
       draftChords = "";
       draftTags = "";
       draftSource = "";
+      draftPlayer = "";
       draftPickup = 0;
       editingId = undefined;
       detailTab = "pattern";
@@ -665,8 +678,20 @@ export function createBassbook(
     sourceField.value = draftSource;
     sourceField.addEventListener("change", () => (draftSource = sourceField.value));
 
+    const playerField = el("input");
+    playerField.type = "text";
+    playerField.placeholder = "Player or band: James Jamerson";
+    playerField.title = "Whose way of playing the pattern follows; the library can be browsed by player";
+    playerField.setAttribute("aria-label", "Player of the pattern");
+    playerField.setAttribute("list", "bass-players");
+    playerField.value = draftPlayer;
+    playerField.addEventListener("change", () => (draftPlayer = playerField.value));
+    const known = el("datalist");
+    known.id = "bass-players";
+    for (const name of playersOf(library())) known.append(new Option(name));
+
     const meta = el("div", "controls");
-    meta.append(chordsField, tagsField, sourceField);
+    meta.append(playerField, known, chordsField, tagsField, sourceField);
     controls.append(name, preview, repeat, add, clear);
     box.append(
       el("h3", "", editingId ? "Edit your pattern" : "Write a bassline / pattern"),
@@ -699,12 +724,24 @@ export function createBassbook(
     refreshList();
   });
 
+  /** The patterns divided into the sections the list is grouped by, in a fixed order. */
+  function sections(items: BassPattern[]): [string, BassPattern[]][] {
+    if (groupBy === "none") return [["", items]];
+    const key = (p: BassPattern) =>
+      groupBy === "style" ? styleName(p.style) : groupBy === "player" ? (p.player ?? "Styles and traditions") : `${p.bars} ${p.bars === 1 ? "bar" : "bars"}`;
+    const groups = new Map<string, BassPattern[]>();
+    for (const p of items) groups.set(key(p), [...(groups.get(key(p)) ?? []), p]);
+    const order = (name: string) =>
+      groupBy === "style" ? STYLES.findIndex((x) => x.name === name) : groupBy === "length" ? Number.parseInt(name, 10) : name === "Styles and traditions" ? 1e6 : playersOf(library()).indexOf(name);
+    return [...groups].sort((a, b) => order(a[0]) - order(b[0]));
+  }
+
   function refreshList() {
     const shown = visible();
     const total = library().length;
     count.textContent = shown.length === total ? `${total} patterns` : `${shown.length} of ${total} patterns`;
     const currentId = selected()?.id;
-    listBox.replaceChildren(...(shown.length ? shown.map((p) => libraryRow(p, currentId)) : [el("p", "hint", "No pattern matches. Clear the search or a filter.")]));
+    listBox.replaceChildren(...(shown.length ? sections(shown).flatMap(([title, items]) => [...(title ? [el("h4", "blib-section", `${title} · ${items.length}`)] : []), ...items.map((p) => libraryRow(p, currentId))]) : [el("p", "hint", "No pattern matches. Clear the search or a filter.")]));
   }
 
   function chips(label: string, values: [string, string][], isOn: (v: string) => boolean, toggle: (v: string) => void): HTMLElement {
@@ -781,6 +818,56 @@ export function createBassbook(
     bar.append(create, load, save, file);
     if (notice) bar.append(el("span", "hint", notice));
     return bar;
+  }
+
+  /** One slider per player: how strongly the band leans toward the patterns of that player. */
+  function leanPanel(): HTMLElement | undefined {
+    const players = playersOf(library());
+    if (!players.length) return undefined;
+    const box = el("details", "blib-lean");
+    // Open while it is in use, or while there are only a few players.
+    box.open = players.length <= 4 || players.some((n) => (settings.playerLean[n] ?? 1) !== 1);
+    box.append(el("summary", "", `Lean toward a player · ${players.length} players`));
+    const head = el("div", "blib-lean-head");
+    head.append(el("span", "hint", "Pushes the band's choice of patterns; 100% is neutral, 0% leaves a player out."));
+    const even = el("button", "", "All equal");
+    even.type = "button";
+    even.disabled = players.every((n) => (settings.playerLean[n] ?? 1) === 1);
+    even.addEventListener("click", () => {
+      settings.playerLean = {};
+      changed();
+    });
+    head.append(even);
+    box.append(head);
+    const sliders = el("div", "blib-lean-sliders");
+    for (const name of players) {
+      const row = el("label", "blib-lean-row");
+      const lean = settings.playerLean[name] ?? 1;
+      const input = el("input");
+      input.type = "range";
+      input.min = "0";
+      input.max = "300";
+      input.step = "10";
+      input.value = String(Math.round(lean * 100));
+      const shown = el("output", "", `${Math.round(lean * 100)}%`);
+      input.addEventListener("input", () => {
+        shown.textContent = `${input.value}%`;
+        settings.playerLean[name] = Number(input.value) / 100;
+      });
+      input.addEventListener("change", () => changed());
+      const only = el("button", "", "only");
+      only.type = "button";
+      only.title = `Play only the patterns of ${name} where there are some (the others go to 0%)`;
+      only.addEventListener("click", (event) => {
+        event.preventDefault();
+        for (const other of players) settings.playerLean[other] = other === name ? 1 : 0;
+        changed();
+      });
+      row.append(el("span", "", name), input, shown, only);
+      sliders.append(row);
+    }
+    box.append(sliders);
+    return box;
   }
 
   /** How the band plays the patterns: the settings that hold for all of them. */
@@ -939,6 +1026,21 @@ export function createBassbook(
     const meta = el("p", "hint");
     meta.textContent = `${styleName(pattern.style)} · ${pattern.bars} ${pattern.bars === 1 ? "bar" : "bars"} of ${pattern.stepsPerBar === 16 ? "sixteenths" : "eighths"}${pattern.pickup ? ` · pickup of ${pattern.pickup} steps` : ""}${pattern.chords?.length ? ` · written over ${pattern.chords.join(" ")}` : ""}`;
     head.append(meta);
+    if (pattern.player) {
+      const by = el("button", "blib-player", `In the manner of ${pattern.player}`);
+      by.type = "button";
+      by.title = `Show only the patterns of ${pattern.player}`;
+      by.addEventListener("click", () => {
+        filterPlayer = pattern.player!;
+        render();
+      });
+      head.append(by);
+    }
+    const info = pattern.player ? PLAYERS[pattern.player] : undefined;
+    if (info) {
+      const about = [info.instrument, info.years].filter(Boolean).join(", ");
+      head.append(el("p", "hint", `${info.description ?? ""}${about ? ` (${about})` : ""}`.trim()));
+    }
     if (pattern.source) head.append(el("p", "blib-source", pattern.source));
     const tagRow = el("div", "blib-tags");
     for (const tag of patternTags(pattern)) {
@@ -1020,6 +1122,35 @@ export function createBassbook(
     for (const t of activeTags) if (!topTags.includes(t)) topTags.push(t);
     const tagChips = chips("Filter by tag", topTags.map((t): [string, string] => [t, t]), (v) => activeTags.has(v), (v) => (activeTags.has(v) ? activeTags.delete(v) : activeTags.add(v)));
 
+    // The players, as chips: one click shows the patterns in the manner of a player.
+    const players = playersOf(library());
+    // A few players fit as chips; with many, a list to choose from is easier to use.
+    let playerChips: HTMLElement | undefined;
+    if (players.length > 8) {
+      const pick = el("select");
+      pick.setAttribute("aria-label", "Filter by player");
+      pick.add(new Option("All players", ""));
+      for (const n of players) pick.add(new Option(n, n));
+      pick.value = filterPlayer;
+      pick.addEventListener("change", () => {
+        filterPlayer = pick.value;
+        render();
+      });
+      playerChips = pick;
+    } else if (players.length) {
+      playerChips = chips("Filter by player", players.map((n): [string, string] => [n, n]), (v) => filterPlayer === v, (v) => (filterPlayer = filterPlayer === v ? "" : v));
+    }
+    const group = el("div", "blib-group");
+    group.append(el("span", "hint", "Group by"));
+    group.append(
+      chips(
+        "Group the list by",
+        [["style", "Style"], ["player", "Player"], ["length", "Length"], ["none", "Nothing"]],
+        (v) => groupBy === v,
+        (v) => (groupBy = v as typeof groupBy),
+      ),
+    );
+
     const usedOnly = el("label", "check");
     const usedBox = el("input");
     usedBox.type = "checkbox";
@@ -1034,7 +1165,22 @@ export function createBassbook(
     const tagBox = el("details", "blib-tagbox");
     tagBox.open = activeTags.size > 0;
     tagBox.append(el("summary", "", activeTags.size ? `Tags (${activeTags.size} on)` : "Tags"), tagChips);
-    filters.append(search, usedOnly, styleChips, tagBox);
+    filters.append(search, usedOnly, styleChips);
+    if (playerChips) filters.append(el("span", "hint", "Players"), playerChips);
+    filters.append(tagBox, group);
+    if (query || filterStyle !== "all" || filterPlayer || activeTags.size || inBandOnly) {
+      const clear = el("button", "", "Clear filters");
+      clear.type = "button";
+      clear.addEventListener("click", () => {
+        query = "";
+        filterStyle = "all";
+        filterPlayer = "";
+        activeTags.clear();
+        inBandOnly = false;
+        render();
+      });
+      filters.append(clear);
+    }
 
     const side = el("div", "blib-side");
     side.append(filters, listBox);
@@ -1043,7 +1189,8 @@ export function createBassbook(
 
     search.value = query;
     refreshList();
-    container.replaceChildren(header, toolbar(), bandSettings(), layout);
+    const lean = leanPanel();
+    container.replaceChildren(header, toolbar(), ...(lean ? [lean] : []), bandSettings(), layout);
   }
 
   render();

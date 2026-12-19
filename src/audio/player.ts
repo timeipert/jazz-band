@@ -1,7 +1,7 @@
 // Browser playback of a performance with sampled instruments (smplr, Web Audio).
 // Samples are fetched at runtime from the public smplr sample hosts.
 
-import { CacheStorage, ElectricPiano, Mallet, Reverb, Smolken, Soundfont, SplendidGrandPiano, Versilian } from "smplr";
+import { CacheStorage, ElectricPiano, Mallet, Smolken, Soundfont, SplendidGrandPiano, Versilian } from "smplr";
 import type { Smplr, Storage } from "smplr";
 import { buildTempoMap, eventTime, unwarpBeat, warpBeat } from "../engine/timing";
 import type { TimingOptions } from "../engine/timing";
@@ -85,7 +85,7 @@ export type BassChoice = "auto" | BassSound;
 /** Picks the actual bass sample instrument for a choice and style feel. */
 export function resolveBassSound(choice: BassChoice, feel: Feel): BassSound {
   if (choice !== "auto") return choice;
-  return feel === "funk" ? "electric" : "upright";
+  return feel === "funk" || feel === "blues" ? "electric" : "upright";
 }
 
 const MASTER_GAIN = 0.64;
@@ -113,6 +113,31 @@ function makeRoomImpulse(ctx: AudioContext): AudioBuffer {
   return buf;
 }
 
+/** Builds a tight stereo studio plate/room impulse (0.3s to 2.0s) with 14 ms pre-delay. */
+function makePlateImpulse(ctx: AudioContext, decayPercent: number): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const t = Math.max(0.15, Math.min(1, decayPercent / 100));
+  const seconds = 0.25 + t * 1.75;
+  const preDelay = Math.round(sr * 0.014);
+  const len = Math.max(1, Math.round(sr * seconds));
+  const buf = ctx.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    let seed = 1337 + ch * 7919;
+    let lp = 0;
+    for (let i = preDelay; i < len; i++) {
+      seed = (seed * 16807) % 2147483647;
+      const white = (seed / 2147483647) * 2 - 1;
+      // Gentle one-pole damping so the tail gets warmer over time instead of fizzy.
+      lp = lp * 0.42 + white * 0.58;
+      const norm = (i - preDelay) / Math.max(1, len - preDelay);
+      const env = Math.pow(1 - norm, 3.2) * (norm < 0.03 ? norm / 0.03 : 1);
+      data[i] = lp * env * 0.38;
+    }
+  }
+  return buf;
+}
+
 /** The audio nodes of one mixer channel: input → EQ → fader → safety → pan → bus. */
 interface Strip {
   input: GainNode;
@@ -121,7 +146,27 @@ interface Strip {
   pan: StereoPannerNode;
   send: GainNode;
   meter: AnalyserNode;
+  eq: {
+    hpf: BiquadFilterNode;
+    low: BiquadFilterNode;
+    mid: BiquadFilterNode;
+    high: BiquadFilterNode;
+  };
 }
+
+/** Instrument-tailored EQ corner frequencies (Hz) and mid Q so each channel carves its own space. */
+const CHANNEL_EQ_FREQ: Record<ChannelId, { low: number; mid: number; q: number; high: number }> = {
+  melody: { low: 180, mid: 2200, q: 0.9, high: 5500 },
+  you: { low: 160, mid: 2200, q: 0.9, high: 5500 },
+  chords: { low: 150, mid: 360, q: 1.0, high: 5200 },
+  bass: { low: 95, mid: 280, q: 1.1, high: 2800 },
+  drums: { low: 90, mid: 350, q: 1.0, high: 6500 },
+  kick: { low: 75, mid: 320, q: 1.3, high: 3600 },
+  snare: { low: 150, mid: 420, q: 1.1, high: 4800 },
+  hihat: { low: 350, mid: 3400, q: 1.2, high: 8000 },
+  ride: { low: 300, mid: 3600, q: 1.3, high: 6800 },
+  crash: { low: 260, mid: 3200, q: 1.1, high: 7000 },
+};
 
 interface QueueItem {
   e: NoteEvent;
@@ -136,44 +181,6 @@ interface FilterSpec {
   q?: number;
   gain?: number;
 }
-
-const STRIP_EQ: Partial<Record<ChannelId, FilterSpec[]>> = {
-  hihat: [
-    { type: "highpass", frequency: 420, q: 0.7 },
-    { type: "peaking", frequency: 3400, q: 1.2, gain: -2.5 },
-    { type: "highshelf", frequency: 8500, gain: -2 },
-  ],
-  ride: [
-    { type: "highpass", frequency: 320, q: 0.7 },
-    { type: "peaking", frequency: 3800, q: 1.4, gain: -3.5 },
-    { type: "highshelf", frequency: 6500, gain: -4 },
-  ],
-  crash: [
-    { type: "highpass", frequency: 240, q: 0.7 },
-    { type: "highshelf", frequency: 7000, gain: -3 },
-  ],
-  snare: [
-    { type: "highpass", frequency: 140, q: 0.7 },
-    { type: "peaking", frequency: 220, q: 1.2, gain: 1.8 },
-  ],
-  kick: [
-    { type: "lowshelf", frequency: 80, gain: 2.5 },
-    { type: "peaking", frequency: 320, q: 1.2, gain: -3 },
-  ],
-  bass: [
-    { type: "lowshelf", frequency: 110, gain: 2.5 },
-    { type: "peaking", frequency: 260, q: 1.1, gain: -1.8 },
-    { type: "highshelf", frequency: 2800, gain: -2.5 },
-  ],
-  chords: [
-    { type: "highpass", frequency: 95, q: 0.7 },
-    { type: "highshelf", frequency: 5500, gain: -1.5 },
-  ],
-  melody: [
-    { type: "highpass", frequency: 120, q: 0.7 },
-    { type: "peaking", frequency: 2400, q: 0.9, gain: 1.5 },
-  ],
-};
 
 /** General-MIDI soundfonts (MusyngKite) for guitar and organ chord comping. */
 const COMP_SOUNDFONTS = {
@@ -233,6 +240,9 @@ export class Player {
   private snareSnapEq?: BiquadFilterNode;
   private kickPunchEq?: BiquadFilterNode;
   private roomGain?: GainNode;
+  private reverbConv?: ConvolverNode;
+  private reverbGain?: GainNode;
+  private lastReverbDecay = -1;
   private drumsComp?: DynamicsCompressorNode;
   private drumsMakeup?: GainNode;
   private acousticDest?: AudioNode;
@@ -300,33 +310,39 @@ export class Player {
 
     this.storage = typeof caches !== "undefined" ? new CacheStorage("jazz-band-samples") : undefined;
 
-    const reverb = new Reverb(this.context);
-    await reverb.ready();
-    // Shape reverb return (highpass 220 Hz, lowpass 5.2 kHz) so bass stays tight and cymbals clean.
+    const reverbIn = this.context.createGain();
+    const reverbConv = this.context.createConvolver();
+    reverbConv.buffer = makePlateImpulse(this.context, this.mix.reverbDecay);
+    this.lastReverbDecay = this.mix.reverbDecay;
+    const reverbGain = this.context.createGain();
+    reverbGain.gain.value = (this.mix.reverbLevel / 100) * 0.72;
+    this.reverbConv = reverbConv;
+    this.reverbGain = reverbGain;
+    // Shape reverb return (highpass 300 Hz, lowpass 4.8 kHz) so bass stays tight and cymbals clean.
     const reverbReturn = this.filterChain(
       [
-        { type: "highpass", frequency: 220, q: 0.7 },
-        { type: "lowpass", frequency: 5200, q: 0.7 },
+        { type: "highpass", frequency: 300, q: 0.7 },
+        { type: "lowpass", frequency: 4800, q: 0.7 },
       ],
       master,
     );
-    reverb.connect(reverbReturn);
+    reverbIn.connect(reverbConv).connect(reverbGain).connect(reverbReturn);
     const roomIn = this.context.createGain();
     const roomGain = this.context.createGain();
-    roomGain.gain.value = 0.22;
+    roomGain.gain.value = 0.2;
     const roomConv = this.context.createConvolver();
     roomConv.buffer = makeRoomImpulse(this.context);
     const roomReturn = this.filterChain(
       [
-        { type: "highpass", frequency: 240, q: 0.7 },
-        { type: "lowpass", frequency: 6500, q: 0.7 },
+        { type: "highpass", frequency: 280, q: 0.7 },
+        { type: "lowpass", frequency: 6000, q: 0.7 },
       ],
       master,
     );
     roomIn.connect(roomConv).connect(roomGain).connect(roomReturn);
     this.roomGain = roomGain;
 
-    for (const { id } of CHANNELS) this.strips[id] = this.createStrip(id, reverb.input);
+    for (const { id } of CHANNELS) this.strips[id] = this.createStrip(id, reverbIn);
     // The parts of the drum kit feed the drum channel, the other channels the master.
     for (const { id } of CHANNELS) this.strips[id]!.pan.connect(isDrumPart(id) ? this.strips.drums!.input : master);
     for (const id of ["drums", "chords", "melody"] as const) this.strips[id]!.pan.connect(roomIn);
@@ -430,8 +446,27 @@ export class Player {
     const send = this.context.createGain();
     const meter = this.context.createAnalyser();
     const eqOut = this.context.createGain();
-    const eqIn = this.filterChain(STRIP_EQ[id] ?? [], eqOut);
-    input.connect(eqIn);
+    const freq = CHANNEL_EQ_FREQ[id];
+    const hpf = this.context.createBiquadFilter();
+    hpf.type = "highpass";
+    hpf.Q.value = 0.7;
+    hpf.frequency.value = Math.max(10, this.mix.channels[id].eq.hpf);
+    const low = this.context.createBiquadFilter();
+    low.type = "lowshelf";
+    low.frequency.value = freq.low;
+    low.gain.value = this.mix.channels[id].eq.low;
+    const mid = this.context.createBiquadFilter();
+    mid.type = "peaking";
+    mid.frequency.value = freq.mid;
+    mid.Q.value = freq.q;
+    mid.gain.value = this.mix.channels[id].eq.mid;
+    const high = this.context.createBiquadFilter();
+    high.type = "highshelf";
+    high.frequency.value = freq.high;
+    high.gain.value = this.mix.channels[id].eq.high;
+    hpf.connect(low).connect(mid).connect(high).connect(eqOut);
+    const eq = { hpf, low, mid, high };
+    input.connect(hpf);
 
     if (isDrumPart(id)) {
       // Each drum sub-channel has its own fader and preMeter for internal auto-mixing (e.g. taming 16th hi-hats).
@@ -441,7 +476,7 @@ export class Player {
       fader.connect(pan);
       fader.connect(send).connect(reverb);
       pan.connect(meter);
-      return { input, fader, preMeter, pan, send, meter };
+      return { input, fader, preMeter, pan, send, meter, eq };
     }
 
     const preMeter = this.context.createAnalyser();
@@ -463,7 +498,7 @@ export class Player {
       fader.connect(guard).connect(makeup).connect(pan);
       fader.connect(send).connect(reverb);
       pan.connect(meter);
-      return { input, fader, preMeter, pan, send, meter };
+      return { input, fader, preMeter, pan, send, meter, eq };
     } else {
       guard.threshold.value = -3;
       guard.ratio.value = 8;
@@ -474,7 +509,7 @@ export class Player {
     fader.connect(guard).connect(pan);
     fader.connect(send).connect(reverb);
     pan.connect(meter);
-    return { input, fader, preMeter, pan, send, meter };
+    return { input, fader, preMeter, pan, send, meter, eq };
   }
 
   /** Vintage direct preamp for Wurlitzer/Rhodes/Clavinet with reed bite, subtle warmth, velocity LPF, and tremolo. */
@@ -526,6 +561,7 @@ export class Player {
     this.currentFeel = feel;
     const scales: Record<Feel, number> = {
       funk: 0.18,
+      blues: 0.85,
       samba: 0.55,
       afro: 0.55,
       bossa: 0.78,
@@ -641,13 +677,22 @@ export class Player {
     const now = this.context.currentTime;
     const ramp = (param: AudioParam, value: number) => param.setTargetAtTime(value, now, 0.01);
     ramp(this.master.gain, MASTER_GAIN * faderGain(mix.master));
+    if (this.reverbGain) ramp(this.reverbGain.gain, (mix.reverbLevel / 100) * 0.72);
+    if (this.reverbConv && mix.reverbDecay !== this.lastReverbDecay) {
+      this.lastReverbDecay = mix.reverbDecay;
+      this.reverbConv.buffer = makePlateImpulse(this.context, mix.reverbDecay);
+    }
     for (const { id } of CHANNELS) {
       const strip = this.strips[id];
       if (!strip) continue;
-      const { pan, reverb } = mix.channels[id];
+      const { pan, reverb, eq } = mix.channels[id];
       const gain = channelGain(mix, id);
       ramp(strip.fader.gain, gain);
       ramp(strip.pan.pan, pan / 100);
+      ramp(strip.eq.hpf.frequency, Math.max(10, eq.hpf));
+      ramp(strip.eq.low.gain, eq.low);
+      ramp(strip.eq.mid.gain, eq.mid);
+      ramp(strip.eq.high.gain, eq.high);
       // A drum part's reverb also follows the drum channel it feeds and style dryness.
       ramp(strip.send.gain, (reverb / 200) * this.reverbStyleScale * (isDrumPart(id) ? channelGain(mix, "drums") : 1));
     }

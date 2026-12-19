@@ -63,6 +63,7 @@ const FEELS: [Feel, string][] = [
   ["samba", "samba"],
   ["afro", "afro-cuban"],
   ["funk", "jazz-funk"],
+  ["blues", "blues shuffle"],
 ];
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text = "", className = "") =>

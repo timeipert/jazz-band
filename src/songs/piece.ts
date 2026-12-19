@@ -33,7 +33,7 @@ export interface Piece {
 
 const MAX_BARS = 256;
 const MAX_CHORUSES = 24;
-const FEELS: Feel[] = ["swing", "halftime", "bossa", "samba", "ballad", "afro", "funk"];
+const FEELS: Feel[] = ["swing", "halftime", "bossa", "samba", "ballad", "afro", "funk", "blues"];
 
 const TIME = /^\d+\/\d+$/;
 

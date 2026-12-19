@@ -10,7 +10,7 @@ import type { Phrasing } from "./bassPhrasing";
 import { defaultOrnamentSettings, deriveRun, readOrnamentSettings } from "./bassOrnaments";
 import type { OrnamentKind, OrnamentSettings } from "./bassOrnaments";
 
-export type BassPatternStyle = "funk" | "bossa" | "samba" | "afro" | "halftime" | "ballad";
+export type BassPatternStyle = "funk" | "bossa" | "samba" | "afro" | "halftime" | "ballad" | "blues";
 
 /**
  * A note of a pattern, as an interval above the root of the chord. "3", "5" and "b7" are the third, fifth
@@ -58,6 +58,8 @@ export interface BassPattern {
   tags?: string[];
   /** Where the pattern comes from, for a person to read: a record, a transcription, a book. */
   source?: string;
+  /** The player whose way of playing the pattern follows or is written after; the library can be browsed by it. */
+  player?: string;
 }
 
 export const MAX_PATTERN_BARS = 8;
@@ -74,6 +76,13 @@ export function patternTags(p: BassPattern): string[] {
   if (p.notes.some((n) => n.degree === "b2" || n.degree === "#4" || n.shift)) tags.add("chromatic");
   for (const tag of p.tags ?? []) tags.add(tag);
   return [...tags];
+}
+
+/** The players the library has patterns of, the ones with most patterns first. */
+export function playersOf(patterns: BassPattern[]): string[] {
+  const count = new Map<string, number>();
+  for (const p of patterns) if (p.player) count.set(p.player, (count.get(p.player) ?? 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
 }
 
 /** All patterns of the library: the built-in ones, then the user's own. */
@@ -102,6 +111,11 @@ export function cycleNotes(p: BassPattern): CycleNote[] {
 
 export interface BassPatternSettings {
   weights: Record<string, number>;
+  /**
+   * How strongly the band leans toward a player: a factor on the weight of every pattern of that player,
+   * 0 (never) to 3, 1 where it is not set. This is the quick way to push the groove toward Jamerson or Cole.
+   */
+  playerLean: Record<string, number>;
   own: BassPattern[];
   evolution: BassEvolution;
   /** How much the player does with the notes: slides, falls, ghost and dead notes, note lengths. */
@@ -121,6 +135,7 @@ export const BASS_PATTERNS: BassPattern[] = [
     // the bassline in sixteenths. Each chord is led into by three chromatic eighth notes on the last half
     // of beat 3 and on beat 4; those before bar 1 are the pickup and are played again at the end of each run.
     id: "funk-chameleon",
+    player: "Paul Jackson",
     tags: ["hancock", "classic", "riff"],
     source: "Herbie Hancock, Chameleon (1973), the line of Paul Jackson, after a transcription",
     name: "Chameleon Riff (2-bar, pickup)",
@@ -150,6 +165,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-jb-box",
+    player: "James Brown band",
     tags: ["james brown", "one-bar", "groove"],
     name: "JB / Cold Sweat Box",
     style: "funk",
@@ -168,6 +184,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-vulf-16",
+    player: "Vulfpeck",
     tags: ["pocket", "groove"],
     name: "Vulf 16th Pocket",
     style: "funk",
@@ -182,115 +199,6 @@ export const BASS_PATTERNS: BassPattern[] = [
       { step: 10, len: 2, degree: "5", octave: -1 },
       { step: 12, len: 1, degree: "x" },
       { step: 14, len: 2, degree: "b7", octave: -1 },
-    ],
-  },
-  {
-    id: "funk-louis-cole",
-    tags: ["pocket", "modern"],
-    name: "Louis Cole 16th Pocket (2-bar)",
-    style: "funk",
-    bars: 2,
-    stepsPerBar: 16,
-    evolution: "exact-then-vary",
-    notes: [
-      { step: 0, len: 2, degree: "1", accent: true },
-      { step: 2, len: 1, degree: "x" },
-      { step: 3, len: 2, degree: "8", accent: true },
-      { step: 6, len: 1, degree: "x" },
-      { step: 7, len: 2, degree: "1" },
-      { step: 10, len: 2, degree: "5", octave: -1 },
-      { step: 12, len: 1, degree: "x" },
-      { step: 14, len: 1, degree: "7", octave: -1 },
-      { step: 15, len: 1, degree: "1", accent: true },
-      { step: 18, len: 1, degree: "x" },
-      { step: 19, len: 2, degree: "8", accent: true },
-      { step: 22, len: 2, degree: "b7", octave: -1 },
-      { step: 24, len: 2, degree: "1" },
-      { step: 27, len: 1, degree: "x" },
-      { step: 28, len: 2, degree: "5", octave: -1 },
-      { step: 30, len: 1, degree: "b7", octave: -1 },
-      { step: 31, len: 1, degree: "8", accent: true },
-    ],
-  },
-  {
-    id: "funk-f-it-up",
-    tags: ["rake", "modern"],
-    name: "F It Up 16th Rake (2-bar)",
-    style: "funk",
-    bars: 2,
-    stepsPerBar: 16,
-    evolution: "exact-then-vary",
-    notes: [
-      { step: 0, len: 1, degree: "1", accent: true },
-      { step: 1, len: 1, degree: "x" },
-      { step: 2, len: 2, degree: "1" },
-      { step: 4, len: 1, degree: "x" },
-      { step: 5, len: 1, degree: "8", accent: true },
-      { step: 6, len: 2, degree: "b7", octave: -1 },
-      { step: 8, len: 2, degree: "1", accent: true },
-      { step: 10, len: 1, degree: "x" },
-      { step: 11, len: 1, degree: "5", octave: -1 },
-      { step: 12, len: 2, degree: "b7", octave: -1 },
-      { step: 14, len: 1, degree: "7", octave: -1 },
-      { step: 15, len: 1, degree: "1", accent: true },
-      { step: 16, len: 2, degree: "1", accent: true },
-      { step: 18, len: 1, degree: "x" },
-      { step: 19, len: 2, degree: "8", accent: true },
-      { step: 22, len: 1, degree: "x" },
-      { step: 23, len: 2, degree: "5", octave: -1 },
-      { step: 26, len: 2, degree: "4" },
-      { step: 28, len: 1, degree: "b3" },
-      { step: 29, len: 1, degree: "x" },
-      { step: 30, len: 2, degree: "b7", octave: -1 },
-    ],
-  },
-  {
-    id: "funk-overtime-wilkes",
-    tags: ["run", "modern"],
-    name: "Sam Wilkes 16th Run (2-bar)",
-    style: "funk",
-    bars: 2,
-    stepsPerBar: 16,
-    evolution: "exact-then-vary",
-    notes: [
-      { step: 0, len: 2, degree: "1", accent: true },
-      { step: 2, len: 1, degree: "1" },
-      { step: 3, len: 1, degree: "x" },
-      { step: 4, len: 2, degree: "5", octave: -1 },
-      { step: 6, len: 2, degree: "b7", octave: -1 },
-      { step: 8, len: 2, degree: "1", accent: true },
-      { step: 10, len: 1, degree: "x" },
-      { step: 11, len: 1, degree: "8", accent: true },
-      { step: 12, len: 2, degree: "b7" },
-      { step: 14, len: 2, degree: "5" },
-      { step: 16, len: 2, degree: "1", accent: true },
-      { step: 18, len: 1, degree: "x" },
-      { step: 19, len: 2, degree: "8", accent: true },
-      { step: 22, len: 1, degree: "b7", octave: -1 },
-      { step: 23, len: 1, degree: "1" },
-      { step: 24, len: 1, degree: "8", accent: true },
-      { step: 25, len: 1, degree: "b7" },
-      { step: 26, len: 1, degree: "5" },
-      { step: 27, len: 1, degree: "4" },
-      { step: 28, len: 2, degree: "b3" },
-      { step: 30, len: 2, degree: "1" },
-    ],
-  },
-  {
-    id: "funk-weird-night",
-    tags: ["bounce", "modern"],
-    name: "Weird Night Octave Bounce",
-    style: "funk",
-    bars: 1,
-    stepsPerBar: 16,
-    notes: [
-      { step: 0, len: 2, degree: "1", accent: true },
-      { step: 3, len: 2, degree: "8", accent: true },
-      { step: 6, len: 2, degree: "5", octave: -1 },
-      { step: 8, len: 2, degree: "1" },
-      { step: 10, len: 1, degree: "x" },
-      { step: 11, len: 2, degree: "2" },
-      { step: 14, len: 2, degree: "5", octave: -1 },
     ],
   },
   {
@@ -311,6 +219,100 @@ export const BASS_PATTERNS: BassPattern[] = [
       { step: 24, len: 2, degree: "b7", octave: -1 },
       { step: 27, len: 2, degree: "5", octave: -1 },
       { step: 30, len: 2, degree: "b7", octave: -1 },
+    ],
+  },
+
+  // --- Blues and soul (8th grid, the eighths are swung: a shuffle) --------------------------------
+  {
+    id: "blues-boogie",
+    source: "The traditional boogie-woogie figure, set down as a pattern",
+    tags: ["boogie", "shuffle", "classic", "twelve-bar"],
+    name: "Boogie Walk",
+    style: "blues",
+    bars: 1,
+    stepsPerBar: 8,
+    notes: [
+      { step: 0, len: 1, degree: "1", accent: true },
+      { step: 1, len: 1, degree: "3" },
+      { step: 2, len: 1, degree: "5" },
+      { step: 3, len: 1, degree: "6" },
+      { step: 4, len: 1, degree: "b7", accent: true },
+      { step: 5, len: 1, degree: "6" },
+      { step: 6, len: 1, degree: "5" },
+      { step: 7, len: 1, degree: "3" },
+    ],
+  },
+  {
+    id: "blues-chicago-shuffle",
+    source: "The traditional Chicago shuffle figure (root, fifth, sixth, seventh in pairs), set down as a pattern",
+    tags: ["shuffle", "classic", "twelve-bar"],
+    name: "Chicago Shuffle",
+    style: "blues",
+    bars: 1,
+    stepsPerBar: 8,
+    notes: [
+      { step: 0, len: 1, degree: "1", accent: true },
+      { step: 1, len: 1, degree: "1" },
+      { step: 2, len: 1, degree: "5" },
+      { step: 3, len: 1, degree: "5" },
+      { step: 4, len: 1, degree: "6", accent: true },
+      { step: 5, len: 1, degree: "6" },
+      { step: 6, len: 1, degree: "b7" },
+      { step: 7, len: 1, degree: "6" },
+    ],
+  },
+  {
+    id: "blues-walking",
+    tags: ["walking", "slow", "twelve-bar"],
+    name: "Walking Blues (2-bar)",
+    style: "blues",
+    bars: 2,
+    stepsPerBar: 8,
+    notes: [
+      { step: 0, len: 2, degree: "1", accent: true },
+      { step: 2, len: 2, degree: "3" },
+      { step: 4, len: 2, degree: "5" },
+      { step: 6, len: 2, degree: "6" },
+      { step: 8, len: 2, degree: "b7", accent: true },
+      { step: 10, len: 2, degree: "6" },
+      { step: 12, len: 2, degree: "5" },
+      { step: 14, len: 2, degree: "3" },
+    ],
+  },
+  {
+    id: "blues-stop-time",
+    tags: ["stop-time", "space", "texas"],
+    name: "Stop-time Lick",
+    style: "blues",
+    bars: 1,
+    stepsPerBar: 8,
+    notes: [
+      { step: 0, len: 3, degree: "1", accent: true },
+      { step: 3, len: 1, degree: "x" },
+      { step: 6, len: 1, degree: "b7", octave: -1 },
+      { step: 7, len: 1, degree: "x" },
+    ],
+  },
+  {
+    id: "blues-minor-vamp",
+    tags: ["minor", "vamp", "twelve-bar"],
+    name: "Minor Blues Vamp (2-bar)",
+    style: "blues",
+    bars: 2,
+    stepsPerBar: 8,
+    notes: [
+      { step: 0, len: 2, degree: "1", accent: true },
+      { step: 3, len: 1, degree: "5", octave: -1 },
+      { step: 4, len: 1, degree: "b7", octave: -1 },
+      { step: 5, len: 1, degree: "1" },
+      { step: 6, len: 1, degree: "3" },
+      { step: 7, len: 1, degree: "5" },
+      { step: 8, len: 2, degree: "1", accent: true },
+      { step: 10, len: 1, degree: "x" },
+      { step: 11, len: 1, degree: "5" },
+      { step: 12, len: 2, degree: "b7" },
+      { step: 14, len: 1, degree: "5" },
+      { step: 15, len: 1, degree: "3" },
     ],
   },
 
@@ -442,6 +444,7 @@ export const BASS_PATTERNS: BassPattern[] = [
 
 export const defaultBassPatternSettings = (): BassPatternSettings => ({
   weights: {},
+  playerLean: {},
   own: [],
   evolution: "exact-then-vary",
   phrasing: "normal",
@@ -453,6 +456,11 @@ export function patternsOfStyle(settings: BassPatternSettings | undefined, style
   return [...BASS_PATTERNS.filter((p) => p.style === style), ...own];
 }
 
+/** How likely a pattern is chosen: its own weight times the lean toward its player. */
+export function patternWeight(settings: BassPatternSettings | undefined, p: BassPattern): number {
+  return (settings?.weights[p.id] ?? 1) * (p.player ? (settings?.playerLean?.[p.player] ?? 1) : 1);
+}
+
 export function chooseBassPattern(
   settings: BassPatternSettings | undefined,
   style: BassPatternStyle,
@@ -461,11 +469,11 @@ export function chooseBassPattern(
   maxBars = MAX_PATTERN_BARS,
 ): BassPattern | undefined {
   const all = patternsOfStyle(settings, style);
-  const weights = settings?.weights ?? {};
-  const enabled = all.filter((p) => (weights[p.id] ?? 1) > 0);
+  const weight = (p: BassPattern) => patternWeight(settings, p);
+  const enabled = all.filter((p) => weight(p) > 0);
   if (enabled.length === 0) return undefined;
   const fitting = enabled.filter((p) => p.bars <= maxBars);
-  return rng.weighted(fitting.length ? fitting : enabled, (p) => weights[p.id] ?? 1);
+  return rng.weighted(fitting.length ? fitting : enabled, weight);
 }
 
 /** The interval above the root that a degree has over `chord`; 3, 5 and b7 are the ones this chord has. */
@@ -559,7 +567,7 @@ export function convertGrid(notes: BassStep[], from: 8 | 16, to: 8 | 16): BassSt
 }
 
 const isStyle = (s: unknown): s is BassPatternStyle =>
-  s === "funk" || s === "bossa" || s === "samba" || s === "afro" || s === "halftime" || s === "ballad";
+  s === "funk" || s === "bossa" || s === "samba" || s === "afro" || s === "halftime" || s === "ballad" || s === "blues";
 
 /** Whether stored or imported data is a pattern the engine can play. */
 export function isValidPattern(p: unknown): p is BassPattern {
@@ -595,18 +603,24 @@ export function isValidPattern(p: unknown): p is BassPattern {
 
 /** A valid pattern with its free text cleaned: tags are trimmed, unique and few, the source is a short text. */
 function cleanPattern(p: BassPattern): BassPattern {
-  const { tags, source, ...rest } = p as BassPattern & { tags?: unknown; source?: unknown };
+  const { tags, source, player, ...rest } = p as BassPattern & { tags?: unknown; source?: unknown; player?: unknown };
   const cleanTags = Array.isArray(tags)
     ? [...new Set(tags.filter((t): t is string => typeof t === "string").map((t) => t.trim().toLowerCase()).filter((t) => t.length > 0 && t.length <= 24))].slice(0, 12)
     : [];
-  return { ...rest, ...(cleanTags.length ? { tags: cleanTags } : {}), ...(typeof source === "string" && source.trim() ? { source: source.trim().slice(0, 160) } : {}) };
+  return { ...rest, ...(cleanTags.length ? { tags: cleanTags } : {}), ...(typeof source === "string" && source.trim() ? { source: source.trim().slice(0, 160) } : {}),
+    ...(typeof player === "string" && player.trim() ? { player: player.trim().slice(0, 40) } : {}),
+  };
 }
 
 const PACK_FORMAT = "jazz-band-bass-patterns";
 
 /** The patterns as a file a person can keep or hand on: JSON, readable and one pattern after the other. */
 export function exportPatterns(patterns: BassPattern[]): string {
-  return JSON.stringify({ format: PACK_FORMAT, version: 1, patterns }, null, 2);
+  // Patterns of one player are written as a pack: the header names the player, the patterns need not.
+  const names = new Set(patterns.map((p) => p.player));
+  const name = names.size === 1 ? [...names][0] : undefined;
+  if (!name) return JSON.stringify({ format: PACK_FORMAT, version: 1, patterns }, null, 2);
+  return JSON.stringify({ format: PACK_FORMAT, version: 1, player: PLAYERS[name] ?? { name }, patterns: patterns.map(({ player: _player, ...rest }) => rest) }, null, 2);
 }
 
 /**
@@ -624,6 +638,7 @@ export function importPatterns(text: string, taken: Set<string>): { patterns: Ba
   }
   const list = Array.isArray(raw) ? raw : (raw as { patterns?: unknown } | null)?.patterns;
   if (!Array.isArray(list)) return { patterns: [], skipped: 0 };
+  const headerPlayer = playerOfHeader(raw);
   const used = new Set(taken);
   const patterns: BassPattern[] = [];
   let skipped = 0;
@@ -635,7 +650,8 @@ export function importPatterns(text: string, taken: Set<string>): { patterns: Ba
     let id = entry.id;
     for (let n = 2; used.has(id); n++) id = `${entry.id}-${n}`;
     used.add(id);
-    patterns.push({ ...cleanPattern(entry), id });
+    const clean = cleanPattern(entry);
+    patterns.push({ ...clean, id, ...(!clean.player && headerPlayer ? { player: headerPlayer.name } : {}) });
   }
   return { patterns, skipped };
 }
@@ -656,8 +672,74 @@ export function readBassPatterns(stored: string | null): BassPatternSettings {
         : "exact-then-vary";
     const phrasing: Phrasing =
       raw.phrasing === "off" || raw.phrasing === "light" || raw.phrasing === "normal" || raw.phrasing === "rich" ? raw.phrasing : "normal";
-    return { weights, own, evolution, phrasing, ornaments: readOrnamentSettings(raw.ornaments) };
+    const playerLean: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw.playerLean ?? {})) {
+      if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 3) playerLean[k] = v;
+    }
+    return { weights, playerLean, own, evolution, phrasing, ornaments: readOrnamentSettings(raw.ornaments) };
   } catch {
     return defaults;
+  }
+}
+
+// --- player packs: one file per player, loaded when the app starts ----------------------------------
+
+/** What is known about a player of the library, for a person to read. */
+export interface PlayerInfo {
+  name: string;
+  description?: string;
+  years?: string;
+  instrument?: string;
+}
+
+/** The players the pack files describe, by name. */
+export const PLAYERS: Record<string, PlayerInfo> = {};
+
+/** The player named in the header of a pack (or of an exported file), if it has a usable one. */
+function playerOfHeader(raw: unknown): PlayerInfo | undefined {
+  const head = (raw as { player?: Partial<Record<keyof PlayerInfo, unknown>> } | null)?.player;
+  if (!head || typeof head.name !== "string" || !head.name.trim()) return undefined;
+  const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+  return {
+    name: head.name.trim().slice(0, 40),
+    ...(text(head.description, 400) ? { description: text(head.description, 400) } : {}),
+    ...(text(head.years, 40) ? { years: text(head.years, 40) } : {}),
+    ...(text(head.instrument, 60) ? { instrument: text(head.instrument, 60) } : {}),
+  };
+}
+
+/**
+ * Reads one pack file: `{ format, version: 1, player: { name, description?, years?, instrument? }, patterns: [...] }`.
+ * The patterns take the player of the header where they name none. A pattern that is not valid, or whose id is taken,
+ * is left out and counted.
+ * @param taken the ids that exist in the library; the ids of the pack are added to it
+ */
+export function readPack(raw: unknown, taken: Set<string>): { player?: PlayerInfo; patterns: BassPattern[]; skipped: number } {
+  const pack = raw as { format?: unknown; version?: unknown; patterns?: unknown } | null;
+  if (!pack || pack.format !== PACK_FORMAT || pack.version !== 1 || !Array.isArray(pack.patterns)) return { patterns: [], skipped: 0 };
+  const player = playerOfHeader(raw);
+  const patterns: BassPattern[] = [];
+  let skipped = 0;
+  for (const entry of pack.patterns) {
+    if (!isValidPattern(entry) || taken.has(entry.id)) {
+      skipped++;
+      continue;
+    }
+    taken.add(entry.id);
+    const clean = cleanPattern(entry);
+    patterns.push(!clean.player && player ? { ...clean, player: player.name } : clean);
+  }
+  return { ...(player ? { player } : {}), patterns, skipped };
+}
+
+// Every JSON file in ./packs is a pack. Vite reads them at build time, so adding a file adds a player.
+const PACK_FILES = import.meta.glob("./packs/*.json", { eager: true, import: "default" }) as Record<string, unknown>;
+{
+  const taken = new Set(BASS_PATTERNS.map((p) => p.id));
+  for (const file of Object.keys(PACK_FILES).sort()) {
+    const { player, patterns, skipped } = readPack(PACK_FILES[file], taken);
+    if (skipped) console.warn(`${file}: ${skipped} pattern(s) left out because they are not valid or their id is taken`);
+    if (player) PLAYERS[player.name] = player;
+    BASS_PATTERNS.push(...patterns);
   }
 }

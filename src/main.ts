@@ -113,6 +113,7 @@ const FEEL_NAMES: Record<Feel, string> = {
   ballad: "ballad",
   afro: "afro-cuban",
   funk: "funk",
+  blues: "blues shuffle",
 };
 
 // The plan of the session: the feel of each chorus and the style curves over all bars.
@@ -1164,7 +1165,7 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
       perf = current();
     } else {
       const feel = choruses[0]?.bass;
-      if (feel === "funk" || feel === "bossa" || feel === "samba" || feel === "afro" || feel === "halftime" || feel === "ballad") {
+      if (feel === "funk" || feel === "bossa" || feel === "samba" || feel === "afro" || feel === "halftime" || feel === "ballad" || feel === "blues") {
         for (const p of patternsOfStyle(bassPatterns, feel)) delete bassPatterns.weights[p.id];
         perf = current();
       }

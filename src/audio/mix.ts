@@ -21,6 +21,17 @@ export const CHANNELS: { id: ChannelId; label: string }[] = [
 
 export const isDrumPart = (id: ChannelId): id is DrumChannel => (DRUM_CHANNELS as readonly string[]).includes(id);
 
+export interface ChannelEq {
+  /** High-pass cutoff in Hz (0 = off, 20–500). */
+  hpf: number;
+  /** Low-shelf gain in dB (-12..+12). */
+  low: number;
+  /** Mid peaking gain in dB (-12..+12). */
+  mid: number;
+  /** High-shelf gain in dB (-12..+12). */
+  high: number;
+}
+
 export interface ChannelSettings {
   /** Fader in percent of the built-in level, 0–150. */
   volume: number;
@@ -28,6 +39,7 @@ export interface ChannelSettings {
   pan: number;
   /** Reverb send, 0–100. */
   reverb: number;
+  eq: ChannelEq;
   mute: boolean;
   solo: boolean;
 }
@@ -35,17 +47,34 @@ export interface ChannelSettings {
 export interface MixSettings {
   master: number;
   autoGain: boolean;
+  /** Global reverb return level, 0–100 (default 45). */
+  reverbLevel: number;
+  /** Global reverb decay/length, 15–100 (default 40 = tight studio room/plate). */
+  reverbDecay: number;
   channels: Record<ChannelId, ChannelSettings>;
 }
 
+export const DEFAULT_EQ: Record<ChannelId, ChannelEq> = {
+  melody: { hpf: 160, low: -2, mid: 1.5, high: 1.5 },
+  you: { hpf: 140, low: 0, mid: 1, high: 1 },
+  chords: { hpf: 150, low: -3, mid: -2, high: 0 },
+  bass: { hpf: 42, low: 2, mid: -2.5, high: -1.5 },
+  drums: { hpf: 35, low: 0.5, mid: -1, high: 1 },
+  kick: { hpf: 38, low: 2, mid: -3.5, high: 1 },
+  snare: { hpf: 160, low: -1, mid: -1, high: 2 },
+  hihat: { hpf: 480, low: -4, mid: -2, high: -1 },
+  ride: { hpf: 380, low: -3, mid: -2.5, high: -2 },
+  crash: { hpf: 300, low: -3, mid: -1, high: -2 },
+};
+
 const REVERB: Partial<Record<ChannelId, number>> = {
-  melody: 24,
-  you: 10,
-  chords: 22,
-  bass: 6,
-  ride: 18,
-  snare: 14,
-  crash: 18,
+  melody: 14,
+  you: 8,
+  chords: 10,
+  bass: 0,
+  ride: 10,
+  snare: 8,
+  crash: 12,
 };
 
 const PAN: Partial<Record<ChannelId, number>> = {
@@ -58,18 +87,29 @@ const PAN: Partial<Record<ChannelId, number>> = {
 
 export function defaultMix(): MixSettings {
   const channels = Object.fromEntries(
-    CHANNELS.map(({ id }) => [id, { volume: 100, pan: PAN[id] ?? 0, reverb: REVERB[id] ?? 0, mute: false, solo: false }]),
+    CHANNELS.map(({ id }) => [
+      id,
+      { volume: 100, pan: PAN[id] ?? 0, reverb: REVERB[id] ?? 0, eq: { ...DEFAULT_EQ[id] }, mute: false, solo: false },
+    ]),
   ) as Record<ChannelId, ChannelSettings>;
-  return { master: 100, autoGain: true, channels };
+  return { master: 100, autoGain: true, reverbLevel: 45, reverbDecay: 40, channels };
 }
 
 /** Reads stored settings; anything missing or out of range keeps the default. */
 export function readMix(data: unknown): MixSettings {
   const mix = defaultMix();
-  const stored = (data ?? {}) as { master?: unknown; autoGain?: unknown; channels?: Record<string, Partial<ChannelSettings>> };
+  const stored = (data ?? {}) as {
+    master?: unknown;
+    autoGain?: unknown;
+    reverbLevel?: unknown;
+    reverbDecay?: unknown;
+    channels?: Record<string, Partial<ChannelSettings>>;
+  };
   const number = (value: unknown, min: number, max: number, fallback: number) =>
     typeof value === "number" && value >= min && value <= max ? value : fallback;
   mix.master = number(stored.master, 0, 150, mix.master);
+  mix.reverbLevel = number(stored.reverbLevel, 0, 100, mix.reverbLevel);
+  mix.reverbDecay = number(stored.reverbDecay, 15, 100, mix.reverbDecay);
   if (typeof stored.autoGain === "boolean") mix.autoGain = stored.autoGain;
   for (const { id } of CHANNELS) {
     const from = stored.channels?.[id];
@@ -78,6 +118,12 @@ export function readMix(data: unknown): MixSettings {
     to.volume = number(from.volume, 0, 150, to.volume);
     to.pan = number(from.pan, -100, 100, to.pan);
     to.reverb = number(from.reverb, 0, 100, to.reverb);
+    if (from.eq) {
+      to.eq.hpf = number(from.eq.hpf, 0, 500, to.eq.hpf);
+      to.eq.low = number(from.eq.low, -12, 12, to.eq.low);
+      to.eq.mid = number(from.eq.mid, -12, 12, to.eq.mid);
+      to.eq.high = number(from.eq.high, -12, 12, to.eq.high);
+    }
     to.mute = from.mute === true;
     to.solo = from.solo === true;
   }
