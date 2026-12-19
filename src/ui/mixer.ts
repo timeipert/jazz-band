@@ -448,7 +448,9 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
     masterStrip.append(mHead, mCol, mDb, mAuto);
     const masterGroup = renderGroup("Output", "master-group", [masterStrip]);
 
-    container.replaceChildren(leadGroup, rhythmGroup, drumsGroup, masterGroup, makeEqInspector(fallback));
+    const stripsRow = element("div", "mixer-strips");
+    stripsRow.append(leadGroup, rhythmGroup, drumsGroup, masterGroup);
+    container.replaceChildren(stripsRow, makeEqInspector(fallback));
   }
 
   function syncFaders() {
