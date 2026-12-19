@@ -13,21 +13,25 @@ export interface MasteringSettings {
 }
 
 export const MASTERING_PRESETS = {
+  "funk-pump": {
+    label: "Funk Pump (Dry & Tight)",
+    values: { glue: 85, tape: 55, warmth: 1.8, air: 2.0, width: 92, room: 6, drumPunch: 92 },
+  },
   "jazz-club": {
     label: "Jazz Club (Warm)",
-    values: { glue: 50, tape: 42, warmth: 1.5, air: 1, width: 108, room: 45, drumPunch: 40 },
+    values: { glue: 52, tape: 44, warmth: 1.5, air: 1, width: 106, room: 42, drumPunch: 42 },
   },
   "studio-tape": {
     label: "Studio Tape",
-    values: { glue: 62, tape: 68, warmth: 2.5, air: -0.5, width: 96, room: 35, drumPunch: 55 },
+    values: { glue: 66, tape: 70, warmth: 2.5, air: -0.5, width: 96, room: 28, drumPunch: 60 },
   },
   "modern-punch": {
     label: "Modern Punch",
-    values: { glue: 68, tape: 30, warmth: 1, air: 2.5, width: 120, room: 65, drumPunch: 80 },
+    values: { glue: 76, tape: 35, warmth: 1.2, air: 2.2, width: 112, room: 24, drumPunch: 88 },
   },
   transparent: {
     label: "Transparent",
-    values: { glue: 0, tape: 0, warmth: 0, air: 0, width: 100, room: 20, drumPunch: 0 },
+    values: { glue: 0, tape: 0, warmth: 0, air: 0, width: 100, room: 12, drumPunch: 0 },
   },
 } as const;
 export type MasteringPreset = keyof typeof MASTERING_PRESETS;
@@ -175,9 +179,10 @@ export class MasteringChain {
     ramp(this.sideGain.gain, settings.width / 100);
 
     const g = settings.glue / 100;
-    ramp(this.glueComp.threshold, g <= 0.01 ? 0 : -10 - g * 14); // 0 to -24 dB
-    ramp(this.glueComp.ratio, g <= 0.01 ? 1 : 1.6 + g * 2.0);   // 1:1 to 3.6:1
-    ramp(this.glueMakeup.gain, 1 + g * 0.22);
+    ramp(this.glueComp.threshold, g <= 0.01 ? 0 : -10 - g * 18); // 0 to -28 dB
+    ramp(this.glueComp.ratio, g <= 0.01 ? 1 : 1.6 + g * 3.4);   // 1:1 to 5.0:1
+    ramp(this.glueComp.release, 0.22 - g * 0.12);               // tighter pumping release at high glue
+    ramp(this.glueMakeup.gain, 1 + g * 0.34);
 
     const t = settings.tape / 100;
     this.tapeShaper.curve = makeTapeCurve(settings.tape);

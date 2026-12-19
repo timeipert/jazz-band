@@ -580,20 +580,29 @@ export class Player {
     const now = this.context.currentTime;
     const feel = this.currentFeel;
     const roomPct = this.masteringSettings.room / 100;
-    const styleRoom = feel === "funk" ? 0.62 : feel === "ballad" ? 0.36 : 0.48;
+    const styleRoom =
+      feel === "funk"
+        ? 0.08
+        : feel === "samba" || feel === "afro"
+          ? 0.22
+          : feel === "bossa"
+            ? 0.30
+            : feel === "ballad"
+              ? 0.44
+              : 0.48;
     if (this.roomGain) {
       this.roomGain.gain.setTargetAtTime(roomPct * styleRoom, now, 0.03);
     }
     const punch = this.masteringSettings.drumPunch / 100;
     if (this.drumsComp && this.drumsMakeup) {
-      const baseThresh = feel === "funk" ? -16 : -12;
-      const baseRatio = feel === "funk" ? 2.6 : 2.0;
-      this.drumsComp.threshold.setTargetAtTime(baseThresh - punch * 11, now, 0.03);
-      this.drumsComp.ratio.setTargetAtTime(baseRatio + punch * 3.0, now, 0.03);
-      this.drumsComp.knee.setTargetAtTime(feel === "funk" ? 5 : 6, now, 0.03);
-      this.drumsComp.attack.setTargetAtTime(feel === "funk" ? 0.008 : 0.012, now, 0.03);
-      this.drumsComp.release.setTargetAtTime(feel === "funk" ? 0.065 : 0.11, now, 0.03);
-      this.drumsMakeup.gain.setTargetAtTime(1 + punch * (feel === "funk" ? 0.32 : 0.2), now, 0.03);
+      const baseThresh = feel === "funk" ? -22 : -12;
+      const baseRatio = feel === "funk" ? 4.5 : 2.0;
+      this.drumsComp.threshold.setTargetAtTime(baseThresh - punch * (feel === "funk" ? 14 : 10), now, 0.03);
+      this.drumsComp.ratio.setTargetAtTime(baseRatio + punch * (feel === "funk" ? 4.5 : 2.8), now, 0.03);
+      this.drumsComp.knee.setTargetAtTime(feel === "funk" ? 3 : 6, now, 0.03);
+      this.drumsComp.attack.setTargetAtTime(feel === "funk" ? 0.005 : 0.012, now, 0.03);
+      this.drumsComp.release.setTargetAtTime(feel === "funk" ? 0.055 : 0.11, now, 0.03);
+      this.drumsMakeup.gain.setTargetAtTime(1 + (feel === "funk" ? 0.25 : 0) + punch * (feel === "funk" ? 0.55 : 0.22), now, 0.03);
     }
   }
 
