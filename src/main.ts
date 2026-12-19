@@ -178,7 +178,7 @@ const bassPatterns = readBassPatterns(storedBassPatterns);
 
 function current() {
   const arrangement = { ...defaultArrangement(scheme), choruses, curves, hits, melody, edits, alternatives: useAlt };
-  return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp(), rules: activeRules(), rhythm, bassPatterns });
+  return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp(), rules: activeRules(), rhythm, bassPatterns, slap: bassChoice() === "slap" });
 }
 
 /** Whether the alternative chords of the piece are played and shown instead of the main ones. */
@@ -1332,6 +1332,8 @@ compSelect.addEventListener("change", async () => {
   await prepareSound();
 });
 bassSoundSelect.addEventListener("change", async () => {
+  // The slap bass is played with another technique, so the notes are made again.
+  refresh();
   await prepareSound();
 });
 
@@ -2410,6 +2412,7 @@ const rhythmbook = createRhythmbook($<HTMLDivElement>("rhythmBook"), rhythm, () 
   scheduleRefresh();
 });
 
+let bassPreviewTimers: number[] = [];
 bassbook = createBassbook(
   $<HTMLDivElement>("bassBook"),
   bassPatterns,
@@ -2422,20 +2425,31 @@ bassbook = createBassbook(
     scheduleRefresh();
   },
   (pattern) => {
+    for (const id of bassPreviewTimers) window.clearTimeout(id);
+    bassPreviewTimers = [];
     void ensureLoaded().then(async (p) => {
       await p.context.resume();
-      const chord = perf.timeline.chordAt(0);
-      const stepMs = (60 / (timing().tempo || 100)) * (4 / pattern.stepsPerBar) * 1000;
+      const stepBeats = 4 / pattern.stepsPerBar;
+      const stepMs = (60 / (timing().tempo || 100)) * stepBeats * 1000;
       const lead = pattern.pickup ?? 0;
-      for (const n of pattern.notes) {
-        if (n.degree === "x") continue;
-        setTimeout(() => {
-          const midi = resolveDegreeMidi(n.degree, chord, n.octave ?? 0, 28, 60, 38) + (n.shift ?? 0);
-          p.preview("bass", [midi]);
-        }, (n.step + lead) * stepMs);
+      const passes = pattern.bars === 1 ? [0, 1] : [0];
+      for (const pass of passes) {
+        const barOffset = pass * pattern.stepsPerBar;
+        for (const n of pattern.notes) {
+          if (n.degree === "x") continue;
+          const stepPos = n.step + barOffset;
+          const beat = Math.max(0, stepPos * stepBeats);
+          const chord = perf.timeline.chordAt(beat);
+          const id = window.setTimeout(() => {
+            const midi = resolveDegreeMidi(n.degree, chord, n.octave ?? 0, 28, 60, 38) + (n.shift ?? 0);
+            p.preview("bass", [midi]);
+          }, (stepPos + lead) * stepMs);
+          bassPreviewTimers.push(id);
+        }
       }
     });
   },
+  () => perf.timeline.bars.slice(0, 4).map((b) => b.slots[0].chord.symbol),
 );
 
 let shownRhythm = "";
