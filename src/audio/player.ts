@@ -86,7 +86,30 @@ export function resolveBassSound(choice: BassChoice, feel: Feel): BassSound {
   return feel === "funk" ? "electric" : "upright";
 }
 
-const MASTER_GAIN = 0.45;
+const MASTER_GAIN = 0.64;
+
+/** Builds a short 140 ms stereo early-reflection studio room impulse (no long hall tail). */
+function makeRoomImpulse(ctx: AudioContext): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const len = Math.round(sr * 0.14);
+  const buf = ctx.createBuffer(2, len, sr);
+  const tapsL = [[0.009, 0.55], [0.017, -0.42], [0.024, 0.34], [0.033, -0.25], [0.044, 0.18], [0.058, -0.11]] as const;
+  const tapsR = [[0.011, 0.52], [0.019, 0.40], [0.027, -0.32], [0.036, 0.24], [0.047, -0.16], [0.061, 0.10]] as const;
+  for (const [ch, taps] of [[0, tapsL], [1, tapsR]] as const) {
+    const data = buf.getChannelData(ch);
+    for (const [sec, amp] of taps) {
+      const idx = Math.min(len - 1, Math.round(sec * sr));
+      data[idx] += amp;
+    }
+    let seed = 4242 + ch * 17;
+    for (let i = Math.round(0.012 * sr); i < len; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const t = i / sr;
+      data[i] += ((seed / 0xffffffff) * 2 - 1) * 0.045 * Math.exp(-t * 28);
+    }
+  }
+  return buf;
+}
 
 /** The audio nodes of one mixer channel: input → EQ → fader → safety → pan → bus. */
 interface Strip {
@@ -204,6 +227,9 @@ export class Player {
   private keysDynamicLpf?: BiquadFilterNode;
   private tremoloDepth?: GainNode;
   private hihatDynamicLpf?: BiquadFilterNode;
+  private snareSnapEq?: BiquadFilterNode;
+  private kickPunchEq?: BiquadFilterNode;
+  private roomGain?: GainNode;
   private drumsComp?: DynamicsCompressorNode;
   private drumsMakeup?: GainNode;
   private acousticDest?: AudioNode;
@@ -281,9 +307,25 @@ export class Player {
       master,
     );
     reverb.connect(reverbReturn);
+    const roomIn = this.context.createGain();
+    const roomGain = this.context.createGain();
+    roomGain.gain.value = 0.22;
+    const roomConv = this.context.createConvolver();
+    roomConv.buffer = makeRoomImpulse(this.context);
+    const roomReturn = this.filterChain(
+      [
+        { type: "highpass", frequency: 240, q: 0.7 },
+        { type: "lowpass", frequency: 6500, q: 0.7 },
+      ],
+      master,
+    );
+    roomIn.connect(roomConv).connect(roomGain).connect(roomReturn);
+    this.roomGain = roomGain;
+
     for (const { id } of CHANNELS) this.strips[id] = this.createStrip(id, reverb.input);
     // The parts of the drum kit feed the drum channel, the other channels the master.
     for (const { id } of CHANNELS) this.strips[id]!.pan.connect(isDrumPart(id) ? this.strips.drums!.input : master);
+    for (const id of ["drums", "chords", "melody"] as const) this.strips[id]!.pan.connect(roomIn);
     this.setMix(this.mix);
 
     onStatus("Loading piano, bass and drum samples …");
@@ -326,6 +368,24 @@ export class Player {
         hhLpf.connect(to(channel));
         this.hihatDynamicLpf = hhLpf;
         drumDest = hhLpf;
+      } else if (channel === "snare") {
+        const snap = this.context.createBiquadFilter();
+        snap.type = "peaking";
+        snap.frequency.value = 3200;
+        snap.Q.value = 1.1;
+        snap.gain.value = 0;
+        snap.connect(to(channel));
+        this.snareSnapEq = snap;
+        drumDest = snap;
+      } else if (channel === "kick") {
+        const punch = this.context.createBiquadFilter();
+        punch.type = "peaking";
+        punch.frequency.value = 2200;
+        punch.Q.value = 1.2;
+        punch.gain.value = 0;
+        punch.connect(to(channel));
+        this.kickPunchEq = punch;
+        drumDest = punch;
       }
       this.kits[channel] = Versilian(this.context, {
         instrument: DRUM_SAMPLES[channel],
@@ -470,6 +530,9 @@ export class Player {
     };
     this.reverbStyleScale = scales[feel];
     const now = this.context.currentTime;
+    if (this.roomGain) {
+      this.roomGain.gain.setTargetAtTime(feel === "funk" ? 0.32 : feel === "ballad" ? 0.16 : 0.22, now, 0.03);
+    }
     if (this.drumsComp && this.drumsMakeup) {
       if (feel === "funk") {
         this.drumsComp.threshold.setTargetAtTime(-22, now, 0.03);
@@ -727,7 +790,14 @@ export class Player {
 
   private async ensureMutedGuitar(): Promise<void> {
     if (this.mutedGuitar) return;
-    const dest = this.guitarRig?.input ?? this.strips.chords!.input;
+    const baseDest = this.guitarRig?.input ?? this.strips.chords!.input;
+    const dest = this.filterChain(
+      [
+        { type: "highpass", frequency: 320, q: 0.7 },
+        { type: "peaking", frequency: 2400, q: 1.1, gain: 3 },
+      ],
+      baseDest,
+    );
     const muted = Soundfont(this.context, { kit: "FluidR3_GM", instrument: "electric_guitar_muted", destination: dest, storage: this.storage });
     try {
       await muted.ready;
@@ -1065,6 +1135,12 @@ export class Player {
         }
         const velJitter = 0.96 + ((Math.round(time * 733) % 9) / 100);
         velocity = Math.max(1, Math.min(127, Math.round(velocity * velJitter)));
+      } else if ((piece === "snare" || piece === "snareGhost") && this.snareSnapEq) {
+        const norm = Math.max(0, Math.min(1, (e.velocity - 24) / 76));
+        this.snareSnapEq.gain.setTargetAtTime(-2 + norm * 6.5, Math.max(this.context.currentTime, time), 0.003);
+      } else if (piece === "kick" && this.kickPunchEq) {
+        const norm = Math.max(0, Math.min(1, (e.velocity - 40) / 60));
+        this.kickPunchEq.gain.setTargetAtTime(-1 + norm * 4.5, Math.max(this.context.currentTime, time), 0.003);
       }
 
       if (straight && this.currentFeel === "funk") {
@@ -1106,8 +1182,7 @@ export class Player {
       this.guitarRig?.triggerWah(time, e.velocity);
       const isFunkChuck =
         (this.currentCompSound === "funk-guitar" || (this.currentCompSound === "guitar" && this.currentFeel === "funk")) &&
-        e.tag === "approach" &&
-        e.duration <= 0.2 &&
+        (e.tag === "chuck" || (e.tag === "approach" && e.duration <= 0.2)) &&
         this.mutedGuitar;
       if (this.keysDynamicLpf && (this.currentCompSound === "epiano" || this.currentCompSound === "rhodes" || this.currentCompSound === "clavinet" || this.currentCompSound === "cp80" || this.currentCompSound === "organ")) {
         const norm = Math.max(0, Math.min(1, (e.velocity - 32) / 68));

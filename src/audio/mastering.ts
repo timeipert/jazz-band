@@ -171,9 +171,9 @@ export class MasteringChain {
     ramp(this.sideGain.gain, settings.width / 100);
 
     const g = settings.glue / 100;
-    ramp(this.glueComp.threshold, g <= 0.01 ? 0 : -5 - g * 14); // 0 to -19 dB
-    ramp(this.glueComp.ratio, g <= 0.01 ? 1 : 1.4 + g * 1.4);  // 1:1 to 2.8:1
-    ramp(this.glueMakeup.gain, 1 + g * 0.16);
+    ramp(this.glueComp.threshold, g <= 0.01 ? 0 : -10 - g * 14); // 0 to -24 dB
+    ramp(this.glueComp.ratio, g <= 0.01 ? 1 : 1.6 + g * 2.0);   // 1:1 to 3.6:1
+    ramp(this.glueMakeup.gain, 1 + g * 0.22);
 
     const t = settings.tape / 100;
     this.tapeShaper.curve = makeTapeCurve(settings.tape);

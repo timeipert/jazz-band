@@ -276,6 +276,45 @@ export function generateComping(
         guitar && s.beat % 1 !== 0 && s.duration <= 0.65,
       );
     });
+
+    // Funk guitar 16th-note "chicken-scratch" motor: fills open 16th gaps with dead-string muted chucks.
+    if (guitar && isFunk && strokes.length > 0) {
+      const spanStart = timeline.barAt(strokes[0].beat).start;
+      const spanEnd = timeline.barAt(strokes[strokes.length - 1].beat).start + timeline.barAt(strokes[strokes.length - 1].beat).beats;
+      let b = spanStart;
+      while (b < spanEnd - 1e-6) {
+        const bar = timeline.barAt(b);
+        if (!bar.isEnding && bar.beats === 4) {
+          const { density, ornaments, intensity } = bar.expression;
+          const prob = 0.25 + density * 0.35 + ornaments * 0.25;
+          const nearestStrokeIdx = (beat: number) => {
+            let best = 0;
+            let bestDist = Infinity;
+            for (let k = 0; k < strokes.length; k++) {
+              const d = Math.abs(strokes[k].beat - beat);
+              if (d < bestDist) {
+                bestDist = d;
+                best = k;
+              }
+            }
+            return best;
+          };
+          for (let s = 1; s < bar.beats * 4; s++) {
+            const beat = bar.start + s / 4;
+            if (nearHit(beat)) continue;
+            const busy = strokes.some((st) => beat >= st.beat - 0.16 && beat <= st.beat + Math.max(0.2, st.duration) + 0.08);
+            if (busy || !rng.chance(prob)) continue;
+            const idx = nearestStrokeIdx(beat);
+            const chuckNotes = played[idx].notes.slice(-3);
+            const down = s % 2 === 0;
+            const vel = (down ? 36 : 26) + intensity * 14 + rng.range(-3, 3);
+            emit(beat, 0.14, vel, chuckNotes, "chuck", feel, !down);
+          }
+        }
+        b += bar.beats;
+      }
+    }
+
     previous = voiced[voiced.length - 1];
   };
 

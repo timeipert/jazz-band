@@ -131,5 +131,12 @@ describe("sound options and comping instruments", () => {
     expect(compSound("rhodes", false)).toBe("rhodes");
     expect(compSound("clavinet", false)).toBe("clavinet");
     expect(compSound("funk-guitar", false)).toBe("funk-guitar");
+
+    // Funk guitar generates a 16th-note dead-string "chuck" motor between chord stabs.
+    const funk = SCHEMES.find((s) => s.id === "funk")!;
+    const fg = perform(funk, defaultArrangement(funk), 3, { comp: "funk-guitar" });
+    const chucks = fg.events.filter((e) => e.instrument === "piano" && e.tag === "chuck");
+    expect(chucks.length).toBeGreaterThan(20);
+    expect(chucks.every((e) => e.duration <= 0.16 && e.midi! >= 46 && e.midi! <= 84)).toBe(true);
   });
 });

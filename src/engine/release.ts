@@ -8,11 +8,11 @@ const GAP = 0.08;
 /** Before a change of harmony the chord ends a little earlier: the piano sample still rings for its release time. */
 const GAP_BEFORE_CHANGE = 0.16;
 
-/** `events` use song beats (count-in excluded). Hits and the ending keep their length. */
+/** `events` use song beats (count-in excluded). Hits, ending, and muted chucks keep their length. */
 export function releaseChords(events: NoteEvent[], timeline: Timeline): NoteEvent[] {
-  const onsets = [...new Set(events.map((e) => e.beat))].sort((a, b) => a - b);
+  const onsets = [...new Set(events.filter((e) => e.tag !== "chuck").map((e) => e.beat))].sort((a, b) => a - b);
   return events.map((e) => {
-    if (e.tag === "hit" || e.tag === "ending") return e;
+    if (e.tag === "hit" || e.tag === "ending" || e.tag === "chuck") return e;
     // Offbeat chords (8th on .5 or 16th on .75) anticipate the harmony of the following beat.
     const frac = e.beat - Math.floor(e.beat);
     const chordBeat = Math.abs(frac - 0.5) < 1e-6 ? e.beat + 0.5 : Math.abs(frac - 0.75) < 1e-6 ? e.beat + 0.25 : e.beat;
