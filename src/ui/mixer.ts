@@ -39,6 +39,7 @@ const formatAutoBadge = (id: ChannelId | "master", enabled: boolean, state: { db
 export interface MixerCallbacks {
   onFaderReset?: (id: ChannelId | "master") => void;
   onResetAll?: () => void;
+  onAutoEq?: () => number;
 }
 
 export function createMixer(container: HTMLElement, mix: MixSettings, onChange: () => void, callbacks?: MixerCallbacks) {
@@ -47,6 +48,7 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
   const faders = new Map<ChannelId | "master", { input: HTMLInputElement; output: HTMLOutputElement; get: () => number; dragging: boolean }>();
   let showParts = true;
   let selected: ChannelId = "chords";
+  let eqStatusText = "";
 
   const eqCurveSvg = (eq: ChannelSettings["eq"]) => {
     const svgNS = "http://www.w3.org/2000/svg";
@@ -208,14 +210,27 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
     const eqBlock = element("div", "mix-inspector-eq");
     const eqHead = element("div", "mix-inspector-head");
     const title = element("strong", "", `${label} EQ`);
+    const eqBtns = element("div", "eq-head-actions");
+    const eqNote = element("span", "hint eq-status", eqStatusText);
+    const autoEq = element("button", "eq-reset", "Auto EQ");
+    autoEq.type = "button";
+    autoEq.title = "Analyze live channel spectra (or apply optimal style defaults) to remove mud";
+    autoEq.addEventListener("click", () => {
+      const count = callbacks?.onAutoEq?.() ?? 0;
+      eqStatusText = count > 0 ? `Auto EQ: ${count} ch analyzed` : "Auto EQ: style preset";
+      render();
+      onChange();
+    });
     const resetEq = element("button", "eq-reset", "Reset EQ");
     resetEq.type = "button";
     resetEq.addEventListener("click", () => {
       channel.eq = { ...fb.eq };
+      eqStatusText = "";
       render();
       onChange();
     });
-    eqHead.append(title, resetEq);
+    eqBtns.append(eqNote, autoEq, resetEq);
+    eqHead.append(title, eqBtns);
 
     let curveHolder = element("div", "eq-curve-wrap");
     const refreshCurve = () => curveHolder.replaceChildren(eqCurveSvg(channel.eq));

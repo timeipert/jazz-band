@@ -13,8 +13,8 @@ import { defaultGuitarRig, extractGuitarArtifacts, GUITAR_PACKS, GuitarRig } fro
 import type { GuitarArtifact, GuitarRigSettings, GuitarSamplePack } from "./guitarAmp";
 import { defaultMastering, MasteringChain } from "./mastering";
 import type { MasteringSettings } from "./mastering";
-import { AUTO_BOUNDS, AUTO_TARGETS, CHANNELS, channelGain, dbToFader, defaultMix, DRUM_CHANNELS, faderDb, faderGain, isDrumPart, stepFaderAuto, stepMasterGuard } from "./mix";
-import type { ChannelId, DrumChannel, MixSettings } from "./mix";
+import { AUTO_BOUNDS, AUTO_TARGETS, CHANNELS, channelGain, computeAutoEq, dbToFader, defaultMix, DRUM_CHANNELS, faderDb, faderGain, isDrumPart, stepFaderAuto, stepMasterGuard } from "./mix";
+import type { ChannelId, DrumChannel, MixSettings, SpectralBands } from "./mix";
 
 const VCSL = {
   cymbal: "Idiophones/Struck Idiophones/Suspended Cymbal 1",
@@ -272,6 +272,7 @@ export class Player {
   private lastAutoGain = true;
   private autoVolumes: Partial<Record<ChannelId, number>> = {};
   private autoMasterVol = 100;
+  private autoRmsAccum: Partial<Record<ChannelId, number>> = {};
   private masterCeilingVol = 100;
   private masterGuardDb = 0;
   private channelBiasDb: Partial<Record<ChannelId, number>> = {};
@@ -724,10 +725,23 @@ export class Player {
         continue;
       }
       const { rms } = this.measureAnalyser(strip.preMeter);
+      // Integrate energy over ~4 measures so auto-leveling balances songs smoothly without pumping individual hits.
+      const windowSec = Math.max(4, Math.min(12, (16 * 60) / Math.max(60, this.tempo)));
+      let smoothedRms = rms;
+      if (rms >= 0.01) {
+        const prevSq = this.autoRmsAccum[id] ?? rms * rms;
+        const alpha = 1 - Math.exp(-dtSec / (windowSec * 0.5));
+        const nextSq = prevSq + (rms * rms - prevSq) * alpha;
+        this.autoRmsAccum[id] = nextSq;
+        smoothedRms = Math.sqrt(nextSq);
+      } else {
+        this.activeAuto[id] = false;
+        continue;
+      }
       const currVol = this.mix.channels[id].volume;
       const bounds = AUTO_BOUNDS[id] ?? ([-8, 6] as const);
-      const downTau = id === "hihat" || id === "ride" || id === "crash" ? 0.85 : 1.4;
-      const nextVol = stepFaderAuto(currVol, rms, targetDb, this.channelBiasDb[id] ?? 0, dtSec, bounds, downTau);
+      const downTau = id === "hihat" || id === "ride" || id === "crash" ? 3.2 : 5.5;
+      const nextVol = stepFaderAuto(currVol, smoothedRms, targetDb, this.channelBiasDb[id] ?? 0, dtSec, bounds, downTau);
       if (Math.abs(nextVol - currVol) >= 0.01) {
         this.mix.channels[id].volume = nextVol;
         this.autoVolumes[id] = nextVol;
@@ -763,6 +777,47 @@ export class Player {
         this.master.gain.setTargetAtTime(MASTER_GAIN * faderGain(nextVol), now, 0.04);
       }
     }
+  }
+
+  /** Measures each channel's live FFT spectrum (if playing) and applies clean anti-mud Auto-EQ. */
+  autoBalanceEq(mix: MixSettings): number {
+    let analyzed = 0;
+    const nyquist = this.context.sampleRate / 2;
+    for (const { id } of CHANNELS) {
+      const strip = this.strips[id];
+      let bands: SpectralBands | undefined;
+      if (strip?.preMeter && this.playing) {
+        const bins = new Float32Array(strip.preMeter.frequencyBinCount);
+        strip.preMeter.getFloatFrequencyData(bins);
+        const avgBand = (loHz: number, hiHz: number) => {
+          const i0 = Math.max(0, Math.floor((loHz / nyquist) * bins.length));
+          const i1 = Math.min(bins.length - 1, Math.ceil((hiHz / nyquist) * bins.length));
+          let sum = 0;
+          let count = 0;
+          for (let i = i0; i <= i1; i++) {
+            const v = bins[i];
+            if (Number.isFinite(v) && v > -120) {
+              sum += Math.pow(10, v / 10);
+              count++;
+            }
+          }
+          return count > 0 && sum > 0 ? 10 * Math.log10(sum / count) : -90;
+        };
+        const body = avgBand(480, 2500);
+        if (body > -72) {
+          bands = {
+            sub: avgBand(25, 150),
+            mud: avgBand(150, 480),
+            body,
+            high: avgBand(2500, 12000),
+          };
+          analyzed++;
+        }
+      }
+      mix.channels[id].eq = computeAutoEq(id, bands, this.currentFeel);
+    }
+    this.setMix(mix);
+    return analyzed;
   }
 
   /** Live auto-mix status for a bus: bias/guard dB offset and whether the fader is actively riding. */

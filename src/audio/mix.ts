@@ -193,14 +193,74 @@ function smoothAutoDb(
   minDb: number,
   maxDb: number,
   dtSec: number,
-  downTau = 1.4,
+  downTau = 5.5,
 ): number {
   const errorDb = wantedDb - levelDb;
-  if (Math.abs(errorDb) < 1.2) return currDb;
+  if (Math.abs(errorDb) < 1.5) return currDb;
   const desired = Math.max(minDb, Math.min(maxDb, currDb + errorDb));
-  const tau = errorDb < 0 ? downTau : 3.2;
+  const tau = errorDb < 0 ? downTau : 9.0;
   const alpha = 1 - Math.exp(-dtSec / tau);
   return Math.max(minDb, Math.min(maxDb, currDb + (desired - currDb) * alpha));
+}
+
+export interface SpectralBands {
+  /** Mean energy below 150 Hz (dBFS). */
+  sub: number;
+  /** Mean energy 150–480 Hz (dBFS, the mud / boxiness zone). */
+  mud: number;
+  /** Mean energy 480–2500 Hz (dBFS, body / midrange). */
+  body: number;
+  /** Mean energy above 2500 Hz (dBFS, presence / air / harshness). */
+  high: number;
+}
+
+/**
+ * Computes a clean, anti-mud EQ setting for a channel based on measured spectral energy
+ * (when playing) and the active style feel. All values stay strictly bounded and musical.
+ */
+export function computeAutoEq(
+  id: ChannelId,
+  bands: SpectralBands | undefined,
+  feel: string,
+): ChannelEq {
+  const base = { ...DEFAULT_EQ[id] };
+  const isTightStyle = feel === "funk" || feel === "samba" || feel === "afro";
+
+  if (id === "chords") {
+    base.hpf = isTightStyle ? 170 : 140;
+    base.low = isTightStyle ? -4 : -2.5;
+    base.mid = isTightStyle ? -2.5 : -1.5;
+  } else if (id === "bass") {
+    base.hpf = isTightStyle ? 45 : 38;
+    base.low = isTightStyle ? 2.5 : 1.5;
+    base.mid = isTightStyle ? -3 : -2;
+  } else if (id === "kick") {
+    base.hpf = isTightStyle ? 42 : 36;
+    base.mid = isTightStyle ? -4 : -3;
+  }
+
+  if (!bands || !Number.isFinite(bands.mud) || !Number.isFinite(bands.body) || bands.body < -75) {
+    return base;
+  }
+
+  const clamp = (v: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)) * 2) / 2;
+  const mudExcess = bands.mud - bands.body;
+  const subExcess = bands.sub - bands.body;
+  const highExcess = bands.high - bands.body;
+
+  if (id === "chords" || id === "melody" || id === "you" || id === "snare") {
+    if (subExcess > 2) base.hpf = Math.min(260, Math.round((base.hpf + 30) / 10) * 10);
+    if (mudExcess > 1.5) base.mid = clamp(base.mid - Math.min(4, mudExcess * 0.65), -8, 6);
+    if (id === "chords" && mudExcess > 2) base.low = clamp(base.low - Math.min(3, mudExcess * 0.5), -8, 4);
+  } else if (id === "bass" || id === "kick") {
+    if (mudExcess > 3) base.mid = clamp(base.mid - Math.min(3.5, (mudExcess - 2) * 0.6), -8, 4);
+  } else if (id === "hihat" || id === "ride" || id === "crash") {
+    if (highExcess > 4) base.high = clamp(base.high - Math.min(3.5, (highExcess - 3) * 0.5), -8, 4);
+    if (mudExcess > 0) base.hpf = Math.min(500, Math.round((base.hpf + 40) / 10) * 10);
+  }
+
+  if (id === "melody" && highExcess < -6) base.high = clamp(base.high + 1.5, -6, 6);
+  return base;
 }
 
 /**

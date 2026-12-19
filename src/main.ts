@@ -66,7 +66,7 @@ import { normalizeBassRig } from "./audio/bassAmp";
 import { createTabs, createTheme } from "./ui/views";
 import { normalizeGuitarRig } from "./audio/guitarAmp";
 import { normalizeMastering } from "./audio/mastering";
-import { readMix } from "./audio/mix";
+import { computeAutoEq, readMix } from "./audio/mix";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const tempoInput = $<HTMLInputElement>("tempo");
@@ -523,6 +523,14 @@ const mixer = createMixer(
   {
     onFaderReset: (id) => player?.resetAutoTracking(id),
     onResetAll: () => player?.resetAutoTracking(),
+    onAutoEq: () => {
+      if (player) return player.autoBalanceEq(mix);
+      const feel = choruses[0]?.drums ?? "swing";
+      for (const ch of Object.keys(mix.channels) as (keyof typeof mix.channels)[]) {
+        mix.channels[ch].eq = computeAutoEq(ch, undefined, feel);
+      }
+      return 0;
+    },
   },
 );
 const toggleAutoGain = $<HTMLButtonElement>("toggleAutoGain");
