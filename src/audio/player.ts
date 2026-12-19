@@ -612,7 +612,7 @@ export class Player {
       const strip = this.strips[id];
       if (!strip) continue;
       const { reverb } = this.mix.channels[id];
-      const drumScale = isDrumPart(id) ? channelGain(this.mix, "drums") : 1;
+      const drumScale = isDrumPart(id) ? (this.currentFeel === "funk" ? 0 : channelGain(this.mix, "drums")) : 1;
       strip.send.gain.setTargetAtTime((reverb / 200) * this.reverbStyleScale * drumScale, now, 0.02);
     }
   }
@@ -704,7 +704,7 @@ export class Player {
       ramp(strip.eq.mid.gain, eq.mid);
       ramp(strip.eq.high.gain, eq.high);
       // A drum part's reverb also follows the drum channel it feeds and style dryness.
-      ramp(strip.send.gain, (reverb / 200) * this.reverbStyleScale * (isDrumPart(id) ? channelGain(mix, "drums") : 1));
+      ramp(strip.send.gain, (reverb / 200) * this.reverbStyleScale * (isDrumPart(id) ? (this.currentFeel === "funk" ? 0 : channelGain(mix, "drums")) : 1));
     }
   }
 
@@ -758,11 +758,11 @@ export class Player {
         strip.fader.gain.setTargetAtTime(g, now, 0.08);
         this.activeAuto[id] = true;
         if (isDrumPart(id)) {
-          const drumGain = channelGain(this.mix, "drums");
+          const drumGain = this.currentFeel === "funk" ? 0 : channelGain(this.mix, "drums");
           strip.send.gain.setTargetAtTime((this.mix.channels[id].reverb / 200) * this.reverbStyleScale * drumGain, now, 0.08);
         }
         if (id === "drums") {
-          const drumGain = channelGain(this.mix, "drums");
+          const drumGain = this.currentFeel === "funk" ? 0 : channelGain(this.mix, "drums");
           for (const part of DRUM_CHANNELS) {
             const pStrip = this.strips[part];
             if (pStrip) pStrip.send.gain.setTargetAtTime((this.mix.channels[part].reverb / 200) * this.reverbStyleScale * drumGain, now, 0.08);
@@ -1301,12 +1301,16 @@ export class Player {
       }
 
       if (straight && this.currentFeel === "funk") {
-        // Tight 70s towel-damped kick, wallet-on-snare crack, and crisp closed 16th hat vs choked bark.
-        if (piece === "hihat") drumDuration = e.duration >= 0.35 ? 0.38 : 0.13;
-        else if (piece === "hihatFoot") drumDuration = 0.09;
-        else if (piece === "kick") drumDuration = 0.26;
-        else if (piece === "snare") drumDuration = e.tag === "hit" ? 0.36 : 0.22;
-        else if (piece === "snareGhost") drumDuration = 0.11;
+        // Tight dead-dry funk kit: choke baked-in VCSL room tails on cymbals, hat, snare, and kick
+        // so heavy drum-bus compression pumps the attack instead of lifting hall ambience.
+        if (piece === "hihat") drumDuration = e.duration >= 0.35 ? 0.26 : 0.075;
+        else if (piece === "hihatFoot") drumDuration = 0.06;
+        else if (piece === "ride") drumDuration = 0.35;
+        else if (piece === "rideBell") drumDuration = 0.28;
+        else if (piece === "crash") drumDuration = 0.75;
+        else if (piece === "kick") drumDuration = 0.2;
+        else if (piece === "snare") drumDuration = e.tag === "hit" ? 0.28 : 0.16;
+        else if (piece === "snareGhost") drumDuration = 0.075;
       } else if (straight) {
         if (piece === "hihat") drumDuration = this.currentFeel === "samba" ? 0.12 : 0.16;
         else if (piece === "snareGhost") drumDuration = 0.14;
