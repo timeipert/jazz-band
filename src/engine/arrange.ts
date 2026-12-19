@@ -1,6 +1,7 @@
 // Entry point of the engine: lead sheet + arrangement + seed → list of notes.
 
 import { generateBass } from "./bass";
+import type { BassPatternSettings } from "./bassPatterns";
 import { generateDrums } from "./drums";
 import { generateComping } from "./comping";
 import type { Voicing } from "./comping";
@@ -36,13 +37,15 @@ export interface PerformOptions {
   rules?: RuleWeights;
   /** The pianist's figures and articulation (figures.ts). */
   rhythm?: RhythmSettings;
+  /** Custom and weighted bass patterns for non-walking styles (bassPatterns.ts). */
+  bassPatterns?: BassPatternSettings;
 }
 
 export function perform(song: Song, arrangement: Arrangement, seed: number, options: PerformOptions = {}): Performance {
   const timeline = buildTimeline(song, arrangement);
   const phrases = planPhrases(timeline, createRng(streamSeed(seed, "plan")), options.rhythm);
   const edits = arrangement.edits ?? emptyEdits();
-  const bass = applyEdits(generateBass(timeline, createRng(streamSeed(seed, "bass")), phrases), edits.bass, "bass", timeline.bars);
+  const bass = applyEdits(generateBass(timeline, createRng(streamSeed(seed, "bass")), phrases, options.bassPatterns), edits.bass, "bass", timeline.bars);
   const songStart = arrangement.countInBars * timeline.bars[0].beats;
   const tune: NoteEvent[] = !arrangement.melody
     ? []

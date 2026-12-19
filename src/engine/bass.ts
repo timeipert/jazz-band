@@ -15,6 +15,8 @@ import type { Timeline } from "./timeline";
 import type { Rng } from "./rng";
 import type { Phrase } from "./plan";
 import { groupStarts } from "./meter";
+import { chooseBassPattern, resolveDegreeMidi } from "./bassPatterns";
+import type { BassPattern, BassPatternSettings, BassPatternStyle } from "./bassPatterns";
 import { isBusy } from "./types";
 import type { Chord, NoteEvent } from "./types";
 
@@ -39,7 +41,7 @@ const APPROACHES: [offset: number, weight: number][] = [
   [2, 4], // whole step from above
 ];
 
-export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): NoteEvent[] {
+export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[], bassPatterns?: BassPatternSettings): NoteEvent[] {
   const events: NoteEvent[] = [];
   let prev = 41; // F2: a central starting point
   /** When a figure was aimed at a note, the next downbeat plays exactly that note. */
@@ -141,6 +143,24 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
 
   let funkPhraseStart = -1;
   let funkPocket = 0;
+  let patternPhraseStart = -1;
+  let patternStyle: BassPatternStyle | undefined;
+  let activePattern: BassPattern | undefined;
+
+  const isPatternStyle = (s: string): s is BassPatternStyle =>
+    s === "funk" || s === "bossa" || s === "samba" || s === "afro" || s === "ballad" || s === "halftime";
+
+  const pickPatternForBar = (bar: (typeof timeline.bars)[number]): BassPattern | undefined => {
+    if (!bassPatterns || bar.meter.sig !== "4/4" || !isPatternStyle(bar.plan.bass)) return undefined;
+    const phrase = phraseOf(bar.start);
+    const pStart = phrase?.startBar ?? bar.index;
+    if (pStart !== patternPhraseStart || bar.plan.bass !== patternStyle) {
+      patternPhraseStart = pStart;
+      patternStyle = bar.plan.bass;
+      activePattern = chooseBassPattern(bassPatterns, bar.plan.bass, rng);
+    }
+    return activePattern;
+  };
 
   for (const bar of timeline.bars) {
     const start = bar.start;
@@ -153,7 +173,11 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
       continue;
     }
 
-    if (isBusy(bar) && (bar.plan.bass !== "swing" || bar.meter.compound)) {
+    const chosenPattern = !isBusy(bar) && !bar.meter.compound ? pickPatternForBar(bar) : undefined;
+    if (chosenPattern) {
+      flushWalk();
+      patternBar(bar, chosenPattern, patternPhraseStart);
+    } else if (isBusy(bar) && (bar.plan.bass !== "swing" || bar.meter.compound)) {
       flushWalk();
       busyBar(bar);
     } else if (bar.meter.compound) {
@@ -272,6 +296,80 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
         ? rootNote(chord)
         : nearest((chord.root + chordTones(chord)[2]) % 12, prev, BASS_LO, BASS_HI);
       add(beat, note, hitWithin(beat + 0.25, beat + 1.5) ? 0.45 : bar.meter.groups[i] - 0.1, rng.range(84, 92) + strength(beat));
+    }
+  }
+
+  function patternBar(bar: (typeof timeline.bars)[number], pattern: BassPattern, phraseStart: number) {
+    const start = bar.start;
+    const phrase = phraseOf(start);
+    const { intensity, ornaments } = bar.expression;
+    const evolution = bassPatterns?.evolution ?? pattern.evolution ?? "exact-then-vary";
+    const varyAmount =
+      evolution === "strict"
+        ? 0
+        : evolution === "exact-then-vary" && bar.chorus === 0
+          ? 0
+          : Math.min(1, 0.24 + ornaments * 0.58 + intensity * 0.22);
+
+    const barOffset = Math.max(0, bar.index - phraseStart) % pattern.bars;
+    const stepSize = 4 / pattern.stepsPerBar;
+    const stepStart = barOffset * pattern.stepsPerBar;
+    const stepEnd = stepStart + pattern.stepsPerBar;
+    const isLastPhraseBar = !!phrase && bar.index === phrase.startBar + phrase.bars.length - 1;
+    const doTurnaroundFill =
+      varyAmount > 0.2 &&
+      !hitWithin(start + 3, start + 4) &&
+      (bassFills(start + 3) || (isLastPhraseBar && rng.chance(0.35 + varyAmount * 0.45)));
+
+    const steps = pattern.notes.filter((n) => n.step >= stepStart && n.step < stepEnd);
+    const cutoffBeat = doTurnaroundFill ? start + 3 : start + 4;
+
+    for (const s of steps) {
+      const localStep = s.step - stepStart;
+      const beat = start + localStep * stepSize;
+      if (beat >= cutoffBeat - 1e-9) continue;
+      if (silent(beat) || timeline.hits.some((h) => h.beat === beat)) continue;
+
+      const chord = timeline.chordAt(beat);
+      const anchor = nearest(low(chord), 36, BASS_LO, BASS_HI - 8);
+      if (s.degree === "x") {
+        add(beat, Math.max(BASS_LO, Math.min(BASS_HI, prev)), stepSize * 0.45, 48 + strength(beat) * 0.3, "skip");
+        continue;
+      }
+
+      let midi = resolveDegreeMidi(s.degree, chord, s.octave ?? 0, BASS_LO, BASS_HI, anchor);
+      // Musical octave pop variation on syncopated notes after the first statement.
+      if (varyAmount > 0 && localStep > 0 && s.degree !== "8" && rng.chance(varyAmount * 0.2) && midi + 12 <= BASS_HI) {
+        midi += 12;
+      }
+      const rawDur = Math.min(s.len * stepSize, cutoffBeat - beat);
+      const crisp = pattern.style === "funk" ? 0.78 : 0.9;
+      const dur = hitWithin(beat + stepSize * 0.5, beat + rawDur) ? Math.min(rawDur, 0.38) : Math.max(0.12, rawDur * crisp);
+      const vel = rng.range(84, 92) + (s.accent ? 8 : 0) + strength(beat);
+      add(beat, midi, dur, vel);
+    }
+
+    // Subtle ghost-note pocket ornament on an open 16th in funk/samba when varying.
+    if (varyAmount > 0.25 && pattern.stepsPerBar === 16 && !doTurnaroundFill && rng.chance(varyAmount * 0.35)) {
+      const ghostStep = 11;
+      const ghostBeat = start + ghostStep * 0.25;
+      if (!steps.some((s) => s.step - stepStart === ghostStep) && !silent(ghostBeat) && !hitWithin(ghostBeat, ghostBeat + 0.25)) {
+        add(ghostBeat, Math.max(BASS_LO, Math.min(BASS_HI, prev)), 0.11, 46 + strength(ghostBeat) * 0.25, "skip");
+      }
+    }
+
+    if (doTurnaroundFill) {
+      const nextChord = timeline.chordAt(start + 4);
+      const target = nearest(low(nextChord), 36, BASS_LO, BASS_HI - 6);
+      const approach = target - 1 >= BASS_LO ? target - 1 : target + 2;
+      const fifth = nearest((timeline.chordAt(start + 3).root + 7) % 12, target + 5, BASS_LO, BASS_HI);
+      const step = pattern.stepsPerBar === 16 ? 0.25 : 0.5;
+      if (!silent(start + 3)) add(start + 3, fifth, step * 0.85, 86 + strength(start + 3), "fill");
+      if (!silent(start + 3 + step)) add(start + 3 + step, approach, step * 0.85, 82 + strength(start + 3), "fill");
+      if (step === 0.25 && !silent(start + 3.5)) {
+        add(start + 3.5, target, 0.22, 84 + strength(start + 3), "fill");
+        if (!silent(start + 3.75)) add(start + 3.75, approach, 0.2, 80 + strength(start + 3), "fill");
+      }
     }
   }
 

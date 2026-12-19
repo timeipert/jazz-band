@@ -43,6 +43,8 @@ import { createForm, MAX_CHORUSES } from "./ui/form";
 import { createSheet } from "./ui/sheet";
 import { createRoll } from "./ui/roll";
 import { createRhythmbook } from "./ui/rhythmbook";
+import { createBassbook } from "./ui/bassbook";
+import { readBassPatterns, resolveDegreeMidi } from "./engine/bassPatterns";
 import { barSymbols, prettyChord } from "./ui/symbols";
 import { readRhythm } from "./engine/figures";
 import type { Stab } from "./engine/figures";
@@ -164,10 +166,18 @@ try {
   // Unreadable settings: the built-in figures apply.
 }
 const rhythm = readRhythm(storedRhythm);
+const BASS_PATTERNS_KEY = "jazz-band-bass-patterns";
+let storedBassPatterns: string | null = null;
+try {
+  storedBassPatterns = localStorage.getItem(BASS_PATTERNS_KEY);
+} catch {
+  // Remembering is optional.
+}
+const bassPatterns = readBassPatterns(storedBassPatterns);
 
 function current() {
   const arrangement = { ...defaultArrangement(scheme), choruses, curves, hits, melody, edits, alternatives: useAlt };
-  return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp(), rules: activeRules(), rhythm });
+  return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp(), rules: activeRules(), rhythm, bassPatterns });
 }
 
 /** Whether the alternative chords of the piece are played and shown instead of the main ones. */
@@ -2359,6 +2369,32 @@ const rhythmbook = createRhythmbook($<HTMLDivElement>("rhythmBook"), rhythm, () 
   scheduleRefresh();
 });
 
+const bassbook = createBassbook(
+  $<HTMLDivElement>("bassBook"),
+  bassPatterns,
+  () => {
+    try {
+      localStorage.setItem(BASS_PATTERNS_KEY, JSON.stringify(bassPatterns));
+    } catch {
+      // Saving is optional.
+    }
+    scheduleRefresh();
+  },
+  (pattern) => {
+    void ensureLoaded().then(async (p) => {
+      await p.context.resume();
+      const chord = perf.timeline.chordAt(0);
+      const stepMs = (60 / (timing().tempo || 100)) * (4 / pattern.stepsPerBar) * 1000;
+      for (const n of pattern.notes) {
+        setTimeout(() => {
+          const midi = resolveDegreeMidi(n.degree, chord, n.octave ?? 0, 28, 60, 38);
+          p.preview("bass", [midi]);
+        }, n.step * stepMs);
+      }
+    });
+  },
+);
+
 let shownRhythm = "";
 let nowStrip: ReturnType<typeof strokeStrip> | undefined;
 /** The sounding chord, the next one, and what the chord instrument plays in these two bars. */
@@ -2493,6 +2529,7 @@ const tabs = createTabs($("tabs"), (view) => {
     drawScore();
   }
   if (view === "rhythm") rhythmbook.render();
+  if (view === "bass") bassbook.render();
   if (view === "voicings") showLens();
   if (view === "mixer") drawMeters();
   if (view === "solo") void refreshSolo();
