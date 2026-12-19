@@ -59,7 +59,7 @@ export interface OrnamentSettings {
 
 export const defaultOrnamentSettings = (): OrnamentSettings => ({
   detail: 3,
-  plainAnswer: 0.75,
+  plainAnswer: 0.4,
   amounts: Object.fromEntries(ORNAMENT_KINDS.map((k) => [k, 1])) as Record<OrnamentKind, number>,
 });
 
@@ -176,20 +176,23 @@ export function deriveRun(
   sorted.forEach((n, index) => {
     const isFixed = anchor(n);
     const note = { ...n };
-    const gate = isFixed ? Math.min(0.35, a * 0.3) : Math.min(0.7, a * 0.55);
+    // Head-anchor, tail-vary: keep the opening hook recognizable and concentrate variations in the back half.
+    const posRatio = n.pos / Math.max(1, length);
+    const placeWeight = posRatio < 0.25 ? 0.45 : posRatio >= 0.5 ? 1.4 : 0.9;
+    const gate = (isFixed ? Math.min(0.32, a * 0.28) : Math.min(0.82, a * 0.65)) * placeWeight;
     if (budget > 0 && n.degree !== "x" && rng.chance(gate)) {
       const next = sorted[index + 1];
       const options: { kind: OrnamentKind; weight: number }[] = [];
       const offer = (kind: OrnamentKind, weight: number, possible: boolean) => {
         if (possible && mult[kind] > 0 && ORNAMENT_INFO[kind].level <= detail) options.push({ kind, weight: weight * mult[kind] });
       };
-      offer("octave", 1, !isFixed && (n.octave ?? 0) < 1 && n.degree !== "8");
-      offer("short", 2, !isFixed && n.len > 1);
-      offer("gap", 1, !isFixed && n.len <= Math.max(1, perBar / 8) && !n.pickup);
-      offer("neighbour", 1, !isFixed && n.len >= 2);
-      offer("approach", 1.2, free(n.pos - 1));
-      offer("passing", 0.8, !!next && next.degree !== "x" && free(n.pos + n.len) && next.pos > n.pos + n.len && interval(n, next) >= 3);
-      offer("repeat", 0.8, n.len <= 2 && free(n.pos + n.len));
+      offer("octave", 1.35, !isFixed && (n.octave ?? 0) < 1 && n.degree !== "8");
+      offer("short", 1.6, !isFixed && n.len > 1);
+      offer("gap", 0.9, !isFixed && n.len <= Math.max(1, perBar / 8) && !n.pickup);
+      offer("neighbour", 0.8, !isFixed && n.len >= 3);
+      offer("approach", 1.4, free(n.pos - 1));
+      offer("passing", 0.9, !!next && next.degree !== "x" && free(n.pos + n.len) && next.pos > n.pos + n.len && interval(n, next) >= 3);
+      offer("repeat", 0.85, n.len <= 2 && free(n.pos + n.len));
       const kind = options.length ? rng.weighted(options, (o) => o.weight).kind : undefined;
       const parent = { parentPos: n.pos, parentDegree: n.degree };
       if (kind === "octave") {

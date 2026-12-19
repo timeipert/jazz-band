@@ -354,7 +354,7 @@ describe("ornament tree of a riff", () => {
     expect(readBassPatterns(JSON.stringify(settings)).ornaments).toEqual(settings.ornaments);
     const broken = readOrnamentSettings({ detail: 9, plainAnswer: -1, amounts: { approach: 7, octave: "x", gap: 0.5 } });
     expect(broken.detail).toBe(3);
-    expect(broken.plainAnswer).toBe(0.75);
+    expect(broken.plainAnswer).toBe(0.4);
     expect(broken.amounts.approach).toBe(1);
     expect(broken.amounts.octave).toBe(1);
     expect(broken.amounts.gap).toBe(0.5);
@@ -618,19 +618,37 @@ describe("lean toward a player", () => {
     return seen;
   };
 
-  it("moves the choice toward the player with more lean and leaves a player at 0% out", () => {
-    const even = count();
+  it("moves the choice toward the player with more lean and leaves a player at 0% out (legacy playerLean)", () => {
+    const even = count({ ...defaultBassPatternSettings(), activePlayer: undefined });
     const cole = defaultBassPatternSettings();
+    cole.activePlayer = undefined;
     cole.playerLean["Louis Cole"] = 3;
     cole.playerLean["James Jamerson"] = 0;
     const pushed = count(cole);
     expect(pushed["James Jamerson"] ?? 0).toBe(0);
     expect(pushed["Louis Cole"]).toBeGreaterThan(even["Louis Cole"]);
     const jamerson = defaultBassPatternSettings();
+    jamerson.activePlayer = undefined;
     jamerson.playerLean["James Jamerson"] = 3;
     jamerson.playerLean["Louis Cole"] = 0;
     expect(count(jamerson)["Louis Cole"] ?? 0).toBe(0);
     expect(count(jamerson)["James Jamerson"]).toBeGreaterThan(even["James Jamerson"]);
+  });
+
+  it("enriches neutral patterns with ONLY the selected activePlayer (never mixes musicians)", () => {
+    const neutral = defaultBassPatternSettings();
+    neutral.activePlayer = "neutral";
+    const neutralSeen = count(neutral);
+    expect(neutralSeen["Louis Cole"] ?? 0).toBe(0);
+    expect(neutralSeen["James Jamerson"] ?? 0).toBe(0);
+
+    const cole = defaultBassPatternSettings();
+    cole.activePlayer = "Louis Cole";
+    cole.playerMix = 0.5;
+    const coleSeen = count(cole);
+    expect(coleSeen["Louis Cole"]).toBeGreaterThan(0);
+    expect(coleSeen["James Jamerson"] ?? 0).toBe(0);
+    expect(coleSeen["Paul Jackson"] ?? 0).toBe(0);
   });
 
   it("is stored and read again, and out-of-range values are dropped", () => {

@@ -820,53 +820,48 @@ export function createBassbook(
     return bar;
   }
 
-  /** One slider per player: how strongly the band leans toward the patterns of that player. */
+  /** Single bass player chair: neutral style classics alone, or enriched with ONE chosen musician (never a blender). */
   function leanPanel(): HTMLElement | undefined {
     const players = playersOf(library());
     if (!players.length) return undefined;
-    const box = el("details", "blib-lean");
-    // Open while it is in use, or while there are only a few players.
-    box.open = players.length <= 4 || players.some((n) => (settings.playerLean[n] ?? 1) !== 1);
-    box.append(el("summary", "", `Lean toward a player · ${players.length} players`));
-    const head = el("div", "blib-lean-head");
-    head.append(el("span", "hint", "Pushes the band's choice of patterns; 100% is neutral, 0% leaves a player out."));
-    const even = el("button", "", "All equal");
-    even.type = "button";
-    even.disabled = players.every((n) => (settings.playerLean[n] ?? 1) === 1);
-    even.addEventListener("click", () => {
-      settings.playerLean = {};
+    const box = el("div", "blib-lean-bar");
+    const active = settings.activePlayer ?? "neutral";
+    const label = el("label", "blib-lean-pick");
+    label.append(el("span", "", "Bass player"));
+    const select = el("select");
+    select.setAttribute("aria-label", "Choose bass player focus");
+    select.add(new Option("Neutral (style classics only)", "neutral"));
+    for (const name of players) select.add(new Option(`+ ${name}`, name));
+    select.value = active === "neutral" || players.includes(active) ? active : "neutral";
+    select.addEventListener("change", () => {
+      settings.activePlayer = select.value;
       changed();
     });
-    head.append(even);
-    box.append(head);
-    const sliders = el("div", "blib-lean-sliders");
-    for (const name of players) {
-      const row = el("label", "blib-lean-row");
-      const lean = settings.playerLean[name] ?? 1;
+    label.append(select);
+    box.append(label);
+
+    if (active !== "neutral" && players.includes(active)) {
+      const mix = Math.round((settings.playerMix ?? 0.5) * 100);
+      const sliderWrap = el("label", "blib-lean-mix");
+      sliderWrap.title = `0% = only neutral patterns, 50% = neutral enriched with ${active}, 100% = only ${active}`;
+      sliderWrap.append(el("span", "hint", "Influence"));
       const input = el("input");
       input.type = "range";
       input.min = "0";
-      input.max = "300";
-      input.step = "10";
-      input.value = String(Math.round(lean * 100));
-      const shown = el("output", "", `${Math.round(lean * 100)}%`);
+      input.max = "100";
+      input.step = "5";
+      input.value = String(mix);
+      const shown = el("output", "", `${mix}%`);
       input.addEventListener("input", () => {
         shown.textContent = `${input.value}%`;
-        settings.playerLean[name] = Number(input.value) / 100;
+        settings.playerMix = Number(input.value) / 100;
       });
       input.addEventListener("change", () => changed());
-      const only = el("button", "", "only");
-      only.type = "button";
-      only.title = `Play only the patterns of ${name} where there are some (the others go to 0%)`;
-      only.addEventListener("click", (event) => {
-        event.preventDefault();
-        for (const other of players) settings.playerLean[other] = other === name ? 1 : 0;
-        changed();
-      });
-      row.append(el("span", "", name), input, shown, only);
-      sliders.append(row);
+      sliderWrap.append(input, shown);
+      box.append(sliderWrap);
+    } else {
+      box.append(el("span", "hint", "Plays neutral style grooves only. Pick a musician to enrich them without mixing players."));
     }
-    box.append(sliders);
     return box;
   }
 

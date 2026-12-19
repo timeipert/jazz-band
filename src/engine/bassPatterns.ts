@@ -113,9 +113,16 @@ export interface BassPatternSettings {
   weights: Record<string, number>;
   /**
    * How strongly the band leans toward a player: a factor on the weight of every pattern of that player,
-   * 0 (never) to 3, 1 where it is not set. This is the quick way to push the groove toward Jamerson or Cole.
+   * 0 (never) to 3, 1 where it is not set. Used when `activePlayer` is unset.
    */
   playerLean: Record<string, number>;
+  /**
+   * Single-player focus mode: "neutral" plays only style classics, a player name plays neutral
+   * patterns enriched with ONLY that player's riffs (no musician blender).
+   */
+  activePlayer?: string;
+  /** Blend between neutral style patterns (0) and the active player's riffs (1). Default 0.5. */
+  playerMix?: number;
   own: BassPattern[];
   evolution: BassEvolution;
   /** How much the player does with the notes: slides, falls, ghost and dead notes, note lengths. */
@@ -445,6 +452,8 @@ export const BASS_PATTERNS: BassPattern[] = [
 export const defaultBassPatternSettings = (): BassPatternSettings => ({
   weights: {},
   playerLean: {},
+  activePlayer: "neutral",
+  playerMix: 0.5,
   own: [],
   evolution: "exact-then-vary",
   phrasing: "normal",
@@ -456,9 +465,23 @@ export function patternsOfStyle(settings: BassPatternSettings | undefined, style
   return [...BASS_PATTERNS.filter((p) => p.style === style), ...own];
 }
 
-/** How likely a pattern is chosen: its own weight times the lean toward its player. */
+/**
+ * How likely a pattern is chosen.
+ * - When `activePlayer === "neutral"`: only neutral style patterns (`!p.player`).
+ * - When `activePlayer` is a player name: neutral patterns enriched with THAT player's riffs (0 for other musicians).
+ * - When `activePlayer` is undefined: falls back to legacy `playerLean` weights.
+ */
 export function patternWeight(settings: BassPatternSettings | undefined, p: BassPattern): number {
-  return (settings?.weights[p.id] ?? 1) * (p.player ? (settings?.playerLean?.[p.player] ?? 1) : 1);
+  const base = settings?.weights[p.id] ?? 1;
+  if (base <= 0) return 0;
+  const active = settings?.activePlayer;
+  if (active === "neutral") return p.player ? 0 : base;
+  if (active) {
+    const mix = Math.max(0, Math.min(1, settings?.playerMix ?? 0.5));
+    if (!p.player) return base * Math.max(0, 1 - mix);
+    return p.player === active ? base * (mix * 2) : 0;
+  }
+  return base * (p.player ? (settings?.playerLean?.[p.player] ?? 1) : 1);
 }
 
 export function chooseBassPattern(
@@ -470,7 +493,14 @@ export function chooseBassPattern(
 ): BassPattern | undefined {
   const all = patternsOfStyle(settings, style);
   const weight = (p: BassPattern) => patternWeight(settings, p);
-  const enabled = all.filter((p) => weight(p) > 0);
+  let enabled = all.filter((p) => weight(p) > 0);
+  // If a style has no neutral patterns yet, fall back to any pattern explicitly enabled by base weight.
+  if (enabled.length === 0 && settings?.activePlayer) {
+    enabled = all.filter((p) => (settings.weights[p.id] ?? 1) > 0);
+    if (enabled.length === 0) return undefined;
+    const fittingFallback = enabled.filter((p) => p.bars <= maxBars);
+    return rng.weighted(fittingFallback.length ? fittingFallback : enabled, (p) => settings.weights[p.id] ?? 1);
+  }
   if (enabled.length === 0) return undefined;
   const fitting = enabled.filter((p) => p.bars <= maxBars);
   return rng.weighted(fitting.length ? fitting : enabled, weight);
@@ -676,7 +706,9 @@ export function readBassPatterns(stored: string | null): BassPatternSettings {
     for (const [k, v] of Object.entries(raw.playerLean ?? {})) {
       if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 3) playerLean[k] = v;
     }
-    return { weights, playerLean, own, evolution, phrasing, ornaments: readOrnamentSettings(raw.ornaments) };
+    const activePlayer = typeof raw.activePlayer === "string" && raw.activePlayer.trim() ? raw.activePlayer.trim() : "neutral";
+    const playerMix = typeof raw.playerMix === "number" && Number.isFinite(raw.playerMix) && raw.playerMix >= 0 && raw.playerMix <= 1 ? raw.playerMix : 0.5;
+    return { weights, playerLean, activePlayer, playerMix, own, evolution, phrasing, ornaments: readOrnamentSettings(raw.ornaments) };
   } catch {
     return defaults;
   }

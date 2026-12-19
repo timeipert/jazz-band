@@ -980,6 +980,10 @@ ul.plain, ol.plain { padding-left: 1.2rem; margin: 0.4rem 0; }
 .blib-section { margin: 0; padding: 0.35rem 0.6rem; font-size: 0.74rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted); background: color-mix(in srgb, var(--fg) 6%, transparent); position: sticky; top: 0; z-index: 1; }
 .blib-group { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .blib-player { border: 0; background: transparent; padding: 0; font-size: 0.9rem; font-weight: 600; text-decoration: underline dotted; cursor: pointer; text-align: left; }
+.blib-lean-bar { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; padding: 0.55rem 0.85rem; margin: 0.25rem 0 0.5rem; border: 1px solid var(--faint); border-radius: 10px; background: var(--surface); }
+.blib-lean-pick, .blib-lean-mix { display: inline-flex; gap: 0.5rem; align-items: center; font-size: 0.85rem; font-weight: 600; }
+.blib-lean-mix input { width: 9rem; }
+.blib-lean-mix output { min-width: 2.6rem; font-variant-numeric: tabular-nums; font-weight: 600; }
 .blib-lean { border: 1px solid var(--faint); border-radius: 10px; padding: 0.5rem 0.75rem; background: var(--surface); margin: 0.25rem 0 0.5rem; display: grid; gap: 0.4rem; }
 .blib-lean-head { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: baseline; }
 .blib-lean-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.3rem 1rem; }
