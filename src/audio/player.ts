@@ -6,7 +6,9 @@ import type { Smplr, Storage } from "smplr";
 import { buildTempoMap, eventTime, unwarpBeat, warpBeat } from "../engine/timing";
 import type { TimingOptions } from "../engine/timing";
 import type { CompInstrument, DrumPiece, Feel, NoteEvent } from "../engine/types";
-import { ElectricBassRig } from "./bassAmp";
+import { ElectricBassRig, defaultBassRig } from "./bassAmp";
+import type { BassRigSettings } from "./bassAmp";
+import { bassArticulation } from "../engine/bassPhrasing";
 import { defaultGuitarRig, extractGuitarArtifacts, GUITAR_PACKS, GuitarRig } from "./guitarAmp";
 import type { GuitarArtifact, GuitarRigSettings, GuitarSamplePack } from "./guitarAmp";
 import { defaultMastering, MasteringChain } from "./mastering";
@@ -220,6 +222,7 @@ export class Player {
   private guitarPacks: Partial<Record<GuitarSamplePack, Smplr>> = {};
   private guitarRig?: GuitarRig;
   private bassRig?: ElectricBassRig;
+  private bassRigSettings: BassRigSettings = defaultBassRig();
   private mutedGuitar?: Smplr;
   private keysBus?: GainNode;
   private keysAmp?: GainNode;
@@ -333,6 +336,7 @@ export class Player {
     const to = (id: ChannelId) => this.strips[id]!.input;
     this.guitarRig = new GuitarRig(this.context, to("chords"), this.guitarSettings);
     this.bassRig = new ElectricBassRig(this.context, to("bass"));
+    this.bassRig.apply(this.bassRigSettings);
     this.keysBus = this.context.createGain();
     this.keysAmp = this.context.createGain();
     this.keysDry = this.context.createGain();
@@ -775,6 +779,12 @@ export class Player {
     this.syncKeysRoute();
   }
 
+  /** Updates the electric bass amp live. */
+  setBassRig(settings: BassRigSettings): void {
+    this.bassRigSettings = settings;
+    this.bassRig?.apply(settings);
+  }
+
   /** Updates master bus glue, tape warmth, M/S width, room mic, drum punch, and tone live. */
   setMastering(settings: MasteringSettings): void {
     this.masteringSettings = settings;
@@ -967,6 +977,20 @@ export class Player {
     const time = this.context.currentTime + 0.02;
     const target = part === "melody" ? this.soloist : part === "bass" ? this.bass : this.piano;
     for (const note of notes) target?.start({ note, velocity: 76, time, duration: 0.6 });
+  }
+
+  /**
+   * Plays bass notes through the same path as the performance, so that a preview sounds as it does in the
+   * band: with the articulations, the muted strokes and, on the slap bass, the slap and the pop.
+   * @param events the notes, with beats counted from 0
+   * @param tempo beats per minute
+   */
+  previewBass(events: NoteEvent[], tempo: number): void {
+    void this.context.resume();
+    if (!this.playing) this.tempo = tempo;
+    const start = this.context.currentTime + 0.05;
+    const seconds = 60 / tempo;
+    for (const e of events) this.schedule(e, start + e.beat * seconds, e.duration * seconds);
   }
 
   /** Plays one chord on the chord instrument, to compare voicings. */
@@ -1195,10 +1219,29 @@ export class Player {
     }
 
     if (e.instrument === "bass") {
-      if (this.bassRig && this.currentBassSound !== "upright" && this.currentBassSound !== "arco") {
-        this.bassRig.shapeNote(time, e.velocity, duration, e.tag === "skip" || e.velocity < 66);
+      // A muted stroke is made by the rig itself: a quiet note of the sampled bass would sound hollow.
+      if (this.bassRig && e.midi !== undefined && (e.tag === "skip" || e.art === "dead")) {
+        this.bassRig.playDead(time, e.midi, e.velocity);
+        return;
       }
-      this.bass?.start({ note: e.midi!, velocity: e.velocity, time, duration });
+      // Slap bass: the thumb and the finger strike with a sound of their own, laid over the sampled note.
+      if (this.bassRig && e.midi !== undefined && this.currentBassSound === "slap" && (e.art === "slap" || e.art === "pop")) {
+        this.bassRig.playSnap(time, e.midi, e.velocity, e.art);
+      }
+      if (this.bassRig && this.currentBassSound !== "upright" && this.currentBassSound !== "arco") {
+        this.bassRig.shapeNote(time, e.velocity, duration, e.tag === "skip" || e.velocity < 66 || e.art === "dead" || e.art === "ghost", e.art === "pop" ? 2.4 : e.art === "slap" ? 1.7 : 1);
+      }
+      // The phrasing (bassPhrasing.ts): how the note is damped and how dull it sounds.
+      const voice = bassArticulation(e.art);
+      const length = voice.maxBeats === undefined ? duration : Math.min(duration, voice.maxBeats * (60 / this.tempo));
+      this.bass?.start({
+        note: e.midi!,
+        velocity: e.velocity,
+        time,
+        duration: length,
+        ...(voice.lpfCutoffHz !== undefined ? { lpfCutoffHz: voice.lpfCutoffHz } : {}),
+        ...(voice.ampRelease !== undefined ? { ampRelease: voice.ampRelease } : {}),
+      });
       return;
     }
 

@@ -8,6 +8,8 @@ import {
   GUITAR_PRESETS,
 } from "../audio/guitarAmp";
 import type { GuitarAmpPreset, GuitarCabinet, GuitarRigSettings, GuitarSamplePack } from "../audio/guitarAmp";
+import { defaultBassRig } from "../audio/bassAmp";
+import type { BassRigSettings } from "../audio/bassAmp";
 import { defaultMastering, MASTERING_PRESETS } from "../audio/mastering";
 import type { MasteringPreset, MasteringSettings } from "../audio/mastering";
 
@@ -271,6 +273,51 @@ export function createMasteringPanel(
     container.replaceChildren(card);
   }
 
+  render();
+  return { render };
+}
+
+const BASS_SECTIONS: { title: string; knobs: KnobSpec<keyof BassRigSettings>[] }[] = [
+  {
+    title: "Amp & Cabinet",
+    knobs: [
+      { key: "punch", label: "Low punch", min: -6, max: 9, unit: " dB", help: "The weight around 105 Hz" },
+      { key: "growl", label: "Growl", min: -6, max: 9, unit: " dB", help: "The bite around 780 Hz" },
+      { key: "drive", label: "Tube drive", min: 0, max: 100, unit: "%" },
+      { key: "cabinet", label: "Cabinet top end", min: 1800, max: 6500, step: 100, unit: " Hz", help: "Lower is rounder and darker" },
+    ],
+  },
+  {
+    title: "Playing Detail",
+    knobs: [
+      { key: "pluck", label: "Pluck brightness", min: 50, max: 150, unit: "%", help: "How bright a plucked note starts; softer notes stay darker" },
+      { key: "thump", label: "Finger thump", min: 0, max: 200, unit: "%", help: "The knock of the finger at the start of a note" },
+      { key: "snap", label: "Slap & pop snap", min: 0, max: 250, unit: "%", help: "The knock of the thumb and the crack of the pulled string on slap bass" },
+      { key: "dead", label: "Dead notes", min: 0, max: 250, unit: "%", help: "Level of the muted strokes (\"tk\") that ghost notes are played as; 0 leaves them out" },
+    ],
+  },
+];
+
+/** The knobs of the electric bass (Electric, Pick and Fretless sounds; the upright has none). */
+export function createBassAmpPanel(container: HTMLElement, settings: BassRigSettings, onChange: () => void) {
+  function render() {
+    const card = element("div", "card amp-rack");
+    card.style.borderTopColor = "var(--bass-accent)";
+    const head = element("div", "amp-head");
+    head.append(element("h3", "", "Bass Amp"));
+    const reset = element("button", "preset-chip", "Reset");
+    reset.type = "button";
+    reset.addEventListener("click", () => {
+      Object.assign(settings, defaultBassRig());
+      render();
+      onChange();
+    });
+    head.append(reset);
+    const sections = buildSections(BASS_SECTIONS, settings, defaultBassRig(), onChange);
+    const hint = element("p", "hint", "Shapes the electric bass sounds (Electric, Pick, Fretless, Slap, Acoustic); the upright is left as it is. Double-click a knob to reset it.");
+    card.append(head, sections, hint);
+    container.replaceChildren(card);
+  }
   render();
   return { render };
 }

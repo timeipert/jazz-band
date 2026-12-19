@@ -39,7 +39,7 @@ export interface BassStep {
   shift?: number;
 }
 
-export const ARTICULATIONS: Articulation[] = ["stac", "ten", "ghost", "dead", "slide", "pop"];
+export const ARTICULATIONS: Articulation[] = ["stac", "ten", "ghost", "dead", "slide", "pop", "slap"];
 
 export interface BassPattern {
   id: string;
@@ -54,9 +54,32 @@ export interface BassPattern {
   evolution?: BassEvolution;
   /** The chord of each bar the pattern is written over, for showing it as notation. Playing does not use it: there the chord of the piece decides. */
   chords?: string[];
+  /** Words the library can be searched and filtered by (a mood, a player, a song); the library adds some of its own, see `patternTags`. */
+  tags?: string[];
+  /** Where the pattern comes from, for a person to read: a record, a transcription, a book. */
+  source?: string;
 }
 
 export const MAX_PATTERN_BARS = 8;
+
+/** The words a pattern is found by: its own tags and the ones the library reads from its notes. */
+export function patternTags(p: BassPattern): string[] {
+  const tags = new Set<string>();
+  tags.add(`${p.bars} ${p.bars === 1 ? "bar" : "bars"}`);
+  if (p.pickup) tags.add("pickup");
+  tags.add(p.stepsPerBar === 16 ? "sixteenths" : "eighths");
+  if (p.notes.some((n) => n.degree === "x" || n.art === "ghost" || n.art === "dead")) tags.add("ghost notes");
+  if (p.notes.some((n) => n.art === "slap" || n.art === "pop")) tags.add("slap");
+  if (p.notes.some((n) => n.octave === 1 || n.degree === "8")) tags.add("octaves");
+  if (p.notes.some((n) => n.degree === "b2" || n.degree === "#4" || n.shift)) tags.add("chromatic");
+  for (const tag of p.tags ?? []) tags.add(tag);
+  return [...tags];
+}
+
+/** All patterns of the library: the built-in ones, then the user's own. */
+export function allPatterns(settings: BassPatternSettings | undefined): BassPattern[] {
+  return [...BASS_PATTERNS, ...(settings?.own ?? [])];
+}
 
 /** Steps of one run through the pattern, pickup not counted. */
 export const cycleLength = (p: Pick<BassPattern, "bars" | "stepsPerBar">) => p.bars * p.stepsPerBar;
@@ -98,6 +121,8 @@ export const BASS_PATTERNS: BassPattern[] = [
     // the bassline in sixteenths. Each chord is led into by three chromatic eighth notes on the last half
     // of beat 3 and on beat 4; those before bar 1 are the pickup and are played again at the end of each run.
     id: "funk-chameleon",
+    tags: ["hancock", "classic", "riff"],
+    source: "Herbie Hancock, Chameleon (1973), the line of Paul Jackson, after a transcription",
     name: "Chameleon Riff (2-bar, pickup)",
     style: "funk",
     bars: 2,
@@ -125,6 +150,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-jb-box",
+    tags: ["james brown", "one-bar", "groove"],
     name: "JB / Cold Sweat Box",
     style: "funk",
     bars: 1,
@@ -142,6 +168,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-vulf-16",
+    tags: ["pocket", "groove"],
     name: "Vulf 16th Pocket",
     style: "funk",
     bars: 1,
@@ -159,6 +186,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-louis-cole",
+    tags: ["pocket", "modern"],
     name: "Louis Cole 16th Pocket (2-bar)",
     style: "funk",
     bars: 2,
@@ -186,6 +214,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-f-it-up",
+    tags: ["rake", "modern"],
     name: "F It Up 16th Rake (2-bar)",
     style: "funk",
     bars: 2,
@@ -217,6 +246,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-overtime-wilkes",
+    tags: ["run", "modern"],
     name: "Sam Wilkes 16th Run (2-bar)",
     style: "funk",
     bars: 2,
@@ -248,6 +278,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-weird-night",
+    tags: ["bounce", "modern"],
     name: "Weird Night Octave Bounce",
     style: "funk",
     bars: 1,
@@ -264,6 +295,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "funk-push-2",
+    tags: ["syncopated", "push"],
     name: "Syncopated Push (2-bar)",
     style: "funk",
     bars: 2,
@@ -285,6 +317,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   // --- Bossa Nova (8th grid) ------------------------------------------------
   {
     id: "bossa-classic",
+    tags: ["root-fifth", "classic"],
     name: "Classic Bossa 1–5",
     style: "bossa",
     bars: 1,
@@ -298,6 +331,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "bossa-sway",
+    tags: ["sway", "classic"],
     name: "Two-Bar Bossa Sway",
     style: "bossa",
     bars: 2,
@@ -317,6 +351,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   // --- Samba (16th grid) ----------------------------------------------------
   {
     id: "samba-surdo",
+    tags: ["surdo", "classic"],
     name: "Surdo Bounce",
     style: "samba",
     bars: 1,
@@ -330,6 +365,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "samba-partido",
+    tags: ["partido alto"],
     name: "Partido Alto (2-bar)",
     style: "samba",
     bars: 2,
@@ -350,6 +386,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   // --- Afro-Cuban (8th grid) ------------------------------------------------
   {
     id: "afro-tumbao",
+    tags: ["son", "tumbao", "classic"],
     name: "Son Tumbao",
     style: "afro",
     bars: 1,
@@ -362,6 +399,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "afro-songo",
+    tags: ["songo", "tumbao"],
     name: "Songo Tumbao (2-bar)",
     style: "afro",
     bars: 2,
@@ -378,6 +416,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   // --- Two-Feel / Ballad (8th grid) -----------------------------------------
   {
     id: "halftime-anchor",
+    tags: ["two-feel", "root-fifth", "classic"],
     name: "Two-Feel 1–5",
     style: "halftime",
     bars: 1,
@@ -389,6 +428,7 @@ export const BASS_PATTERNS: BassPattern[] = [
   },
   {
     id: "ballad-warm",
+    tags: ["sustain", "root-fifth"],
     name: "Warm Sustain 1–5",
     style: "ballad",
     bars: 1,
@@ -428,16 +468,8 @@ export function chooseBassPattern(
   return rng.weighted(fitting.length ? fitting : enabled, (p) => weights[p.id] ?? 1);
 }
 
-/** Resolves a pattern degree against `chord` into a MIDI pitch within `[lo, hi]`: the interval above the root nearest to `anchor`, plus the octaves. */
-export function resolveDegreeMidi(
-  degree: BassDegree,
-  chord: Chord,
-  octaveShift: number,
-  lo: number,
-  hi: number,
-  anchor = 38,
-): number {
-  if (degree === "x") return Math.max(lo, Math.min(hi, anchor));
+/** The interval above the root that a degree has over `chord`; 3, 5 and b7 are the ones this chord has. */
+export function degreeSemitones(degree: Exclude<BassDegree, "x">, chord: Chord): number {
   const tones = chordTones(chord);
   const semitones: Record<Exclude<BassDegree, "x">, number> = {
     "1": 0,
@@ -456,13 +488,47 @@ export function resolveDegreeMidi(
     "7": 11,
     "8": 12,
   };
+  return semitones[degree];
+}
+
+/** Resolves a pattern degree against `chord` into a MIDI pitch within `[lo, hi]`: the interval above the root nearest to `anchor`, plus the octaves. */
+export function resolveDegreeMidi(
+  degree: BassDegree,
+  chord: Chord,
+  octaveShift: number,
+  lo: number,
+  hi: number,
+  anchor = 38,
+): number {
+  if (degree === "x") return Math.max(lo, Math.min(hi, anchor));
   // The root next to the anchor; the notes lie above it, an octave lower or higher where the pattern says so.
-  const effectiveRoot = degree === "1" && chord.bass !== undefined ? chord.bass : chord.root;
-  const root = anchor + ((((effectiveRoot - anchor) % 12) + 18) % 12) - 6;
-  let midi = root + semitones[degree] + 12 * octaveShift;
+  const root = anchor + ((((chord.root - anchor) % 12) + 18) % 12) - 6;
+  let midi = root + degreeSemitones(degree, chord) + 12 * octaveShift;
   while (midi > hi) midi -= 12;
   while (midi < lo) midi += 12;
   return midi;
+}
+
+/**
+ * The octave in which a pattern is played over a chord. A pattern reaches from below its root (a fifth
+ * under it) to an octave above it; for some roots that does not fit between `lo` and `hi`, and the notes
+ * that stick out would be folded an octave, so that "octave" lands on the root again. Of the places the
+ * root can take, the one that folds the fewest notes is chosen, the one nearest the middle of the bass range among equals.
+ * Pass the result as the anchor of `resolveDegreeMidi`.
+ */
+export function chooseRoot(chord: Chord, notes: Pick<BassStep, "degree" | "octave">[], lo: number, hi: number): number {
+  const offsets = notes.filter((n) => n.degree !== "x").map((n) => degreeSemitones(n.degree as Exclude<BassDegree, "x">, chord) + 12 * (n.octave ?? 0));
+  let best = lo + ((((chord.root - lo) % 12) + 12) % 12);
+  let bestCost = Infinity;
+  for (let root = lo + ((((chord.root - lo) % 12) + 12) % 12); root <= hi; root += 12) {
+    // A note that sticks out is folded an octave, which costs more than any distance by which it sticks out.
+    const cost = offsets.reduce((sum, o) => (root + o < lo || root + o > hi ? sum + 12 + Math.max(lo - (root + o), root + o - hi) : sum), 0);
+    if (cost < bestCost || (cost === bestCost && Math.abs(root - 34) < Math.abs(best - 34))) {
+      best = root;
+      bestCost = cost;
+    }
+  }
+  return best;
 }
 
 /**
@@ -492,6 +558,88 @@ export function convertGrid(notes: BassStep[], from: 8 | 16, to: 8 | 16): BassSt
   return notes.map((n) => ({ ...n, step: Math.floor(n.step * k), len: Math.max(1, Math.round(n.len * k)) }));
 }
 
+const isStyle = (s: unknown): s is BassPatternStyle =>
+  s === "funk" || s === "bossa" || s === "samba" || s === "afro" || s === "halftime" || s === "ballad";
+
+/** Whether stored or imported data is a pattern the engine can play. */
+export function isValidPattern(p: unknown): p is BassPattern {
+  const q = p as BassPattern | null | undefined;
+  return (
+    !!q &&
+    typeof q.id === "string" &&
+    typeof q.name === "string" &&
+    isStyle(q.style) &&
+    Number.isInteger(q.bars) &&
+    q.bars >= 1 &&
+    q.bars <= MAX_PATTERN_BARS &&
+    (q.stepsPerBar === 8 || q.stepsPerBar === 16) &&
+    (q.pickup === undefined || (Number.isInteger(q.pickup) && q.pickup >= 0 && q.pickup <= q.stepsPerBar)) &&
+    (q.chords === undefined || (Array.isArray(q.chords) && q.chords.every((c) => typeof c === "string"))) &&
+    Array.isArray(q.notes) &&
+    q.notes.length > 0 &&
+    q.notes.every(
+      (n) =>
+        !!n &&
+        Number.isInteger(n.step) &&
+        n.step >= -(q.pickup ?? 0) &&
+        n.step < q.bars * q.stepsPerBar &&
+        Number.isInteger(n.len) &&
+        n.len >= 1 &&
+        n.len <= 32 &&
+        (n.art === undefined || ARTICULATIONS.includes(n.art)) &&
+        (n.shift === undefined || (Number.isInteger(n.shift) && Math.abs(n.shift) <= 12)) &&
+        BASS_DEGREES.includes(n.degree),
+    )
+  );
+}
+
+/** A valid pattern with its free text cleaned: tags are trimmed, unique and few, the source is a short text. */
+function cleanPattern(p: BassPattern): BassPattern {
+  const { tags, source, ...rest } = p as BassPattern & { tags?: unknown; source?: unknown };
+  const cleanTags = Array.isArray(tags)
+    ? [...new Set(tags.filter((t): t is string => typeof t === "string").map((t) => t.trim().toLowerCase()).filter((t) => t.length > 0 && t.length <= 24))].slice(0, 12)
+    : [];
+  return { ...rest, ...(cleanTags.length ? { tags: cleanTags } : {}), ...(typeof source === "string" && source.trim() ? { source: source.trim().slice(0, 160) } : {}) };
+}
+
+const PACK_FORMAT = "jazz-band-bass-patterns";
+
+/** The patterns as a file a person can keep or hand on: JSON, readable and one pattern after the other. */
+export function exportPatterns(patterns: BassPattern[]): string {
+  return JSON.stringify({ format: PACK_FORMAT, version: 1, patterns }, null, 2);
+}
+
+/**
+ * Reads patterns from the text of a file made by `exportPatterns` (or a bare list of patterns).
+ * An id that is taken already gets a new one, so that nothing in the library is overwritten.
+ * @param taken the ids that exist in the library
+ * @returns the patterns to add, and how many entries of the file were not valid patterns
+ */
+export function importPatterns(text: string, taken: Set<string>): { patterns: BassPattern[]; skipped: number } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { patterns: [], skipped: 0 };
+  }
+  const list = Array.isArray(raw) ? raw : (raw as { patterns?: unknown } | null)?.patterns;
+  if (!Array.isArray(list)) return { patterns: [], skipped: 0 };
+  const used = new Set(taken);
+  const patterns: BassPattern[] = [];
+  let skipped = 0;
+  for (const entry of list) {
+    if (!isValidPattern(entry)) {
+      skipped++;
+      continue;
+    }
+    let id = entry.id;
+    for (let n = 2; used.has(id); n++) id = `${entry.id}-${n}`;
+    used.add(id);
+    patterns.push({ ...cleanPattern(entry), id });
+  }
+  return { patterns, skipped };
+}
+
 export function readBassPatterns(stored: string | null): BassPatternSettings {
   const defaults = defaultBassPatternSettings();
   if (!stored) return defaults;
@@ -501,35 +649,7 @@ export function readBassPatterns(stored: string | null): BassPatternSettings {
     for (const [k, v] of Object.entries(raw.weights ?? {})) {
       if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 5) weights[k] = v;
     }
-    const validStyle = (s: unknown): s is BassPatternStyle =>
-      s === "funk" || s === "bossa" || s === "samba" || s === "afro" || s === "halftime" || s === "ballad";
-    const own = (raw.own ?? []).filter(
-      (p): p is BassPattern =>
-        !!p &&
-        typeof p.id === "string" &&
-        typeof p.name === "string" &&
-        validStyle(p.style) &&
-        Number.isInteger(p.bars) &&
-        p.bars >= 1 &&
-        p.bars <= MAX_PATTERN_BARS &&
-        (p.stepsPerBar === 8 || p.stepsPerBar === 16) &&
-        (p.pickup === undefined || (Number.isInteger(p.pickup) && p.pickup >= 0 && p.pickup <= p.stepsPerBar)) &&
-        (p.chords === undefined || (Array.isArray(p.chords) && p.chords.every((c) => typeof c === "string"))) &&
-        Array.isArray(p.notes) &&
-        p.notes.every(
-          (n) =>
-            !!n &&
-            Number.isInteger(n.step) &&
-            n.step >= -(p.pickup ?? 0) &&
-            n.step < p.bars * p.stepsPerBar &&
-            Number.isInteger(n.len) &&
-            n.len >= 1 &&
-            n.len <= 32 &&
-            (n.art === undefined || ARTICULATIONS.includes(n.art)) &&
-            (n.shift === undefined || (Number.isInteger(n.shift) && Math.abs(n.shift) <= 12)) &&
-            BASS_DEGREES.includes(n.degree),
-        ),
-    );
+    const own = (raw.own ?? []).filter(isValidPattern).map(cleanPattern);
     const evolution: BassEvolution =
       raw.evolution === "strict" || raw.evolution === "free" || raw.evolution === "exact-then-vary"
         ? raw.evolution

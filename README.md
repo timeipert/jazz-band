@@ -32,7 +32,7 @@ In the page: **Load sounds** (fetches samples, see below), then **Play**.
 
 The header selects the chord scheme, the chord instrument and the theme (light, dark, or following the
 system). The bar at the bottom holds load, play, stop and tempo (60–320 beats per minute, also while
-playing). Number keys switch the views, the space bar starts and stops.
+playing). Number keys switch the views (1 Play to 0 Voicings; Solo has no key), the space bar starts and stops.
 
 | View | Content |
 |---|---|
@@ -42,9 +42,22 @@ playing). Number keys switch the views, the space bar starts and stops.
 | 4 Song | own pieces (editor, save, link), MIDI export, sample credits |
 | 5 Score | melody, chords and bass as notes, with editing and MusicXML import |
 | 6 Rhythm | the pianist's two-bar figures: switch, weigh, hear alone, draw own ones; chord length |
-| 7 Style | swing, one slider per style value, style curves |
-| 8 Mixer | melody, chords, bass, drums and the five drum parts (ride, hi-hat, snare, bass drum, crash), master |
-| 9 Voicings | voicing rules and chord lens |
+| 7 Bass | the bass pattern library (see below), the variation tree, the bass amp |
+| 8 Style | swing, one slider per style value, style curves |
+| 9 Mixer | melody, chords, bass, drums and the five drum parts (ride, hi-hat, snare, bass drum, crash), master |
+| 0 Voicings | voicing rules and chord lens |
+
+**Bass library.** The Bass view lists every bass pattern of the styled grooves (funk, bossa, samba,
+Afro-Cuban, two-feel, ballad). The list on the left has a search (name, tag, chord, source), filters
+by style and tag, a mini picture of each pattern, a dot to take a pattern in or out of the band, and a
+▶ to hear it. The chosen pattern is shown on the right as notation (optionally with tablature) or as a
+grid, over the chords it is written over, the chords of the piece or chords typed in; the same chords are
+used when it is heard. "Edit a copy" opens a built-in pattern in the editor; own patterns are changed in
+place. Tags and a source can be written down for every pattern. "Export mine" saves the own patterns
+as a JSON file and "Import" adds the patterns of such a file (ids that exist already get a new one).
+The patterns of one file are one `jazz-band-bass-patterns` document: `{ "format", "version": 1, "patterns": [...] }`,
+each pattern with `id`, `name`, `style`, `bars`, `stepsPerBar`, optional `pickup`, `chords`, `tags`, `source`,
+and `notes` (`step`, `len`, `degree`, optional `octave`, `accent`, `art`, `shift`).
 
 **Take (seed)** in the transport bar: the seed fixes every chance decision of the band, so the same
 number plays the same again. "New" draws one at random, "Earlier takes" lists the last 20 (stored in

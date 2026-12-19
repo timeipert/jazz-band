@@ -9,7 +9,7 @@ import {
   normalizeGuitarRig,
 } from "../src/audio/guitarAmp";
 import { defaultMastering, MASTERING_PRESETS, normalizeMastering } from "../src/audio/mastering";
-import { bassPluckCutoffHz } from "../src/audio/bassAmp";
+import { bassPluckCutoffHz, defaultBassRig, normalizeBassRig } from "../src/audio/bassAmp";
 import { AUTO_BOUNDS, AUTO_TARGETS, dbToFader, defaultMix, faderDb, readMix, stepAutoGain, stepFaderAuto, stepMasterGuard } from "../src/audio/mix";
 import { perform } from "../src/engine/arrange";
 import { parseChord } from "../src/engine/chords";
@@ -198,5 +198,21 @@ describe("guitar fretboard and voicings", () => {
     // Electric bass pluck LPF darkens ghost notes and opens on accented pops.
     expect(bassPluckCutoffHz(50, true)).toBeLessThan(1000);
     expect(bassPluckCutoffHz(105, false)).toBeGreaterThan(2200);
+  });
+});
+
+describe("bass amp settings", () => {
+  it("falls back to the defaults and keeps every value inside its range", () => {
+    expect(normalizeBassRig(null)).toEqual(defaultBassRig());
+    expect(normalizeBassRig("x")).toEqual(defaultBassRig());
+    const odd = normalizeBassRig({ punch: 99, growl: -99, drive: "high", cabinet: 100, pluck: 120.4, thump: Number.NaN, snap: 999, dead: -5 });
+    expect(odd.snap).toBe(250);
+    expect(odd.dead).toBe(0);
+    expect(odd.punch).toBe(9);
+    expect(odd.growl).toBe(-6);
+    expect(odd.drive).toBe(defaultBassRig().drive);
+    expect(odd.cabinet).toBe(1800);
+    expect(odd.pluck).toBe(120);
+    expect(odd.thump).toBe(defaultBassRig().thump);
   });
 });

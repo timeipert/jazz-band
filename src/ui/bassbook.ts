@@ -2,7 +2,7 @@
 // custom degree-based basslines for every non-walking style (Funk, Bossa,
 // Samba, Afro-Cuban, Two-feel, Ballad), with faithful-first evolution & fills.
 
-import { bassStaff, OVER_CHORDS, patternSpec } from "./bassStaff";
+import { bassStaff, chordsFor, OVER_CHORDS, parseChordList, patternSpec } from "./bassStaff";
 import type { StaffView } from "./bassStaff";
 import { createTreePanel } from "./bassTree";
 import type { TreeView } from "./bassTree";
@@ -13,8 +13,11 @@ import {
   ARTICULATIONS,
   BASS_DEGREES,
   MAX_PATTERN_BARS,
+  allPatterns,
   convertGrid,
-  patternsOfStyle,
+  exportPatterns,
+  importPatterns,
+  patternTags,
   stepsPerBarOf,
 } from "../engine/bassPatterns";
 import type {
@@ -140,14 +143,44 @@ const rowOf = (n: BassStep): number => {
   return found >= 0 ? found : ROLL_ROWS.findIndex((r) => r.degree === n.degree && r.octave === 0);
 };
 
+const VIEW_KEY = "jazz-band-bass-view";
+
+/** The chords the Bass tab was last set to show patterns over. */
+function readView(): Partial<StaffView> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "null") as { over?: unknown; custom?: unknown } | null;
+    return {
+      ...(typeof raw?.over === "string" ? { over: raw.over } : {}),
+      ...(typeof raw?.custom === "string" ? { custom: raw.custom } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
 export function createBassbook(
   container: HTMLElement,
   settings: BassPatternSettings,
   onChange: () => void,
-  onPreview?: (pattern: BassPattern) => void,
+  onPreviewOver?: (pattern: BassPattern, chords: string[]) => void,
   getSongChords?: () => string[],
 ) {
+  /** The style of the pattern being written. */
   let style: BassPatternStyle = "funk";
+  // What the library shows: a search text, a style, tags that all have to match, and whether only the patterns in use.
+  let query = "";
+  let filterStyle: BassPatternStyle | "all" = "all";
+  const activeTags = new Set<string>();
+  let inBandOnly = false;
+  /** The pattern shown on the right, and which of its tabs. */
+  let selectedId = "";
+  let detailTab: "pattern" | "edit" | "tree" = "pattern";
+  /** What the last import or export did, for a person to read. */
+  let notice = "";
+  /** The own pattern the editor changes in place; none when the editor writes a new pattern. */
+  let editingId: string | undefined;
+  let draftTags = "";
+  let draftSource = "";
   let draftBars = 2;
   let draftGrid: 8 | 16 = stepsPerBarOf("funk");
   let draftPickup = 0;
@@ -158,10 +191,21 @@ export function createBassbook(
   let draftOctave: -1 | 0 | 1 = 0;
   let draft: BassStep[] = [];
   let draftName = "";
+  /** The chords the pattern being written is expected over: symbols separated by spaces, one per bar. */
+  let draftChords = "";
   const treeView: TreeView = { patternId: "", runs: 4, seed: 1, strength: 0.8 };
   /** Patterns are shown as notation; the grid of steps is the other way to look at them. */
   let look: "staff" | "grid" = "staff";
-  const staffView: StaffView = { tab: false, over: getSongChords ? "song" : "C7" };
+  const staffView: StaffView = { tab: false, over: "pattern", ...readView() };
+  /** A pattern is heard over the chords it is shown over. */
+  const onPreview = onPreviewOver ? (pattern: BassPattern) => onPreviewOver(pattern, chordsFor(pattern, staffView)) : undefined;
+  const saveView = () => {
+    try {
+      localStorage.setItem(VIEW_KEY, JSON.stringify({ over: staffView.over, custom: staffView.custom ?? "" }));
+    } catch {
+      // Saving is optional.
+    }
+  };
   const picture = (pattern: BassPattern): HTMLElement => {
     if (look === "grid") return patternPicture(pattern);
     const wrap = el("div", "bass-picture");
@@ -170,71 +214,115 @@ export function createBassbook(
   };
 
   const weightOf = (p: BassPattern) => settings.weights[p.id] ?? 1;
-  const all = () => patternsOfStyle(settings, style);
+  const library = () => allPatterns(settings);
+  const styleName = (id: BassPatternStyle) => STYLES.find((x) => x.id === id)?.name ?? id;
+  const haystack = (p: BassPattern) => [p.name, p.source ?? "", styleName(p.style), patternTags(p).join(" "), (p.chords ?? []).join(" ")].join(" ").toLowerCase();
+  /** The patterns the library shows with the search and the filters set. */
+  const visible = () => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return library().filter((p) => {
+      if (filterStyle !== "all" && p.style !== filterStyle) return false;
+      if (inBandOnly && weightOf(p) === 0) return false;
+      const tags = patternTags(p);
+      if ([...activeTags].some((t) => !tags.includes(t))) return false;
+      const text = haystack(p);
+      return words.every((w) => text.includes(w));
+    });
+  };
+  const selected = (): BassPattern | undefined => library().find((p) => p.id === selectedId) ?? visible()[0] ?? library()[0];
 
   function changed() {
     render();
     onChange();
   }
 
+  /** Puts a pattern into the editor: an own pattern is changed in place, a built-in one is copied. */
   function loadIntoDraft(pattern: BassPattern) {
+    const own = settings.own.some((p) => p.id === pattern.id);
     style = pattern.style;
     draftBars = pattern.bars;
     draftGrid = pattern.stepsPerBar;
     draftPickup = pattern.pickup ?? 0;
-    draftName = `${pattern.name} (custom)`;
+    draftName = own ? pattern.name : `${pattern.name} (custom)`;
+    draftChords = (pattern.chords ?? []).join(" ");
+    draftTags = (pattern.tags ?? []).join(", ");
+    draftSource = pattern.source ?? "";
+    editingId = own ? pattern.id : undefined;
     draft = pattern.notes.map((n) => ({ ...n }));
+    detailTab = "edit";
     render();
   }
 
-  function row(pattern: BassPattern) {
-    const line = el("div", "bass-pattern");
-    line.classList.toggle("off", weightOf(pattern) === 0);
+  /** A fresh, empty editor. */
+  function newPattern() {
+    draft = [];
+    draftName = "";
+    draftChords = "";
+    draftTags = "";
+    draftSource = "";
+    draftPickup = 0;
+    draftGrid = stepsPerBarOf(style);
+    editingId = undefined;
+    detailTab = "edit";
+    render();
+  }
 
-    const hear = el("button", "", "▶");
+  /** One pattern as a little strip of cells, to tell patterns apart in a long list. */
+  function miniStrip(pattern: BassPattern): HTMLElement {
+    const pickup = pattern.pickup ?? 0;
+    const from = -pickup;
+    const to = Math.min(pattern.bars, 2) * pattern.stepsPerBar;
+    const strip = el("div", "blib-mini");
+    strip.style.gridTemplateColumns = `repeat(${to - from}, 1fr)`;
+    strip.setAttribute("aria-hidden", "true");
+    for (let i = from; i < to; i++) {
+      const cell = el("span");
+      const hit = pattern.notes.find((n) => n.step === i);
+      if (hit) cell.className = hit.degree === "x" || hit.art === "ghost" || hit.art === "dead" ? "ghost" : hit.accent ? "on accent" : "on";
+      else if (pattern.notes.some((n) => i > n.step && i < n.step + n.len)) cell.className = "held";
+      if (i === 0 && pickup > 0) cell.classList.add("start");
+      else if (i > 0 && i % pattern.stepsPerBar === 0) cell.classList.add("bar");
+      strip.append(cell);
+    }
+    return strip;
+  }
+
+  /** A row of the library list. */
+  function libraryRow(pattern: BassPattern, currentId: string | undefined): HTMLElement {
+    const line = el("div", "blib-row");
+    const used = weightOf(pattern) > 0;
+    line.classList.toggle("off", !used);
+    line.classList.toggle("current", pattern.id === currentId);
+
+    const use = el("button", "blib-use", used ? "●" : "○");
+    use.type = "button";
+    use.setAttribute("aria-pressed", String(used));
+    use.setAttribute("aria-label", `The band plays ${pattern.name}`);
+    use.title = used ? "The band plays this pattern; click to leave it out" : "The band leaves this pattern out; click to use it";
+    use.addEventListener("click", () => {
+      settings.weights[pattern.id] = used ? 0 : 1;
+      changed();
+    });
+
+    const main = el("button", "blib-main");
+    main.type = "button";
+    main.append(el("b", "", pattern.name));
+    main.append(el("small", "", `${styleName(pattern.style)} · ${pattern.bars} ${pattern.bars === 1 ? "bar" : "bars"}${pattern.pickup ? " · pickup" : ""}${settings.own.includes(pattern) ? " · mine" : ""}`));
+    main.append(miniStrip(pattern));
+    main.addEventListener("click", () => {
+      selectedId = pattern.id;
+      treeView.patternId = pattern.id;
+      render();
+    });
+
+    const hear = el("button", "blib-hear", "▶");
     hear.type = "button";
-    hear.title = "Hear this pattern over the first bars of the current song";
+    hear.title = "Hear this pattern over the chords set in “over”";
+    hear.setAttribute("aria-label", `Hear ${pattern.name}`);
     hear.disabled = !onPreview;
     hear.addEventListener("click", () => onPreview?.(pattern));
 
-    const select = el("select");
-    select.setAttribute("aria-label", `How often: ${pattern.name}`);
-    for (const [value, label] of [[0, "never"], [0.4, "rarely"], [1, "normal"], [3, "often"]] as const) {
-      select.add(new Option(label, String(value)));
-    }
-    select.value = String(weightOf(pattern));
-    select.addEventListener("change", () => {
-      settings.weights[pattern.id] = Number(select.value);
-      changed();
-    });
-
-    const alone = el("button", "", "only");
-    alone.type = "button";
-    alone.title = "Play only this bass pattern for this style";
-    alone.addEventListener("click", () => {
-      for (const p of all()) settings.weights[p.id] = p.id === pattern.id ? 1 : 0;
-      changed();
-    });
-
-    const edit = el("button", "", "edit");
-    edit.type = "button";
-    edit.title = "Load into editor to customize";
-    edit.addEventListener("click", () => loadIntoDraft(pattern));
-
-    const actions = el("div", "bass-actions");
-    actions.append(hear, select, alone, edit);
-    if (settings.own.includes(pattern)) {
-      const remove = el("button", "", "delete");
-      remove.type = "button";
-      remove.addEventListener("click", () => {
-        settings.own.splice(settings.own.indexOf(pattern), 1);
-        delete settings.weights[pattern.id];
-        changed();
-      });
-      actions.append(remove);
-    }
-
-    line.append(el("span", "figure-name", pattern.name), picture(pattern), actions);
+    line.append(use, main, hear);
     return line;
   }
 
@@ -256,6 +344,15 @@ export function createBassbook(
 
     const setup = el("div", "controls");
     setup.append(
+      choose(
+        "Style",
+        STYLES.map((x) => [x.id, x.name] as [string, string]),
+        style,
+        (v) => {
+          style = v as BassPatternStyle;
+          render();
+        },
+      ),
       choose(
         "Length",
         Array.from({ length: MAX_PATTERN_BARS }, (_, i) => [String(i + 1), `${i + 1} ${i ? "bars" : "bar"}`] as [string, string]),
@@ -471,6 +568,7 @@ export function createBassbook(
     name.value = draftName;
     name.addEventListener("input", () => (draftName = name.value));
 
+    const draftTagList = () => [...new Set(draftTags.split(/[,;]+/).map((t) => t.trim().toLowerCase()).filter((t) => t && t.length <= 24))].slice(0, 12);
     const current = (): BassPattern => ({
       id: "preview",
       name: draftName || "Preview",
@@ -478,6 +576,9 @@ export function createBassbook(
       bars: draftBars,
       stepsPerBar: perBar,
       ...(draftPickup ? { pickup: draftPickup } : {}),
+      ...(parseChordList(draftChords).length ? { chords: parseChordList(draftChords) } : {}),
+      ...(draftTagList().length ? { tags: draftTagList() } : {}),
+      ...(draftSource.trim() ? { source: draftSource.trim() } : {}),
       notes: draft.map((n) => ({ ...n })),
     });
 
@@ -501,22 +602,33 @@ export function createBassbook(
       render();
     });
 
-    const add = el("button", "", "Save pattern");
+    const add = el("button", "", editingId ? "Save changes" : "Save pattern");
     add.type = "button";
     add.disabled = draft.length === 0;
     add.addEventListener("click", () => {
       if (draft.length === 0) return;
+      const place = editingId ? settings.own.findIndex((p) => p.id === editingId) : -1;
       const pattern: BassPattern = {
         ...current(),
-        id: `bass-own-${Date.now().toString(36)}`,
+        id: place >= 0 ? editingId! : `bass-own-${Date.now().toString(36)}`,
         name: draftName.trim() || `Custom ${style} (${settings.own.length + 1})`,
         evolution: settings.evolution,
       };
-      settings.own.push(pattern);
-      settings.weights[pattern.id] = 1;
+      if (place >= 0) settings.own[place] = pattern;
+      else {
+        settings.own.push(pattern);
+        settings.weights[pattern.id] = 1;
+      }
+      selectedId = pattern.id;
+      treeView.patternId = pattern.id;
       draft = [];
       draftName = "";
+      draftChords = "";
+      draftTags = "";
+      draftSource = "";
       draftPickup = 0;
+      editingId = undefined;
+      detailTab = "pattern";
       changed();
     });
 
@@ -528,9 +640,36 @@ export function createBassbook(
       render();
     });
 
+    const chordsField = el("input");
+    chordsField.type = "text";
+    chordsField.placeholder = "Chords, one per bar: Bbm7 Eb7";
+    chordsField.title = "The chords this pattern is written over and expected on; the notation and the preview use them (with “over: Pattern's chords”)";
+    chordsField.setAttribute("aria-label", "Chords of the pattern");
+    chordsField.value = draftChords;
+    chordsField.addEventListener("change", () => {
+      draftChords = chordsField.value;
+      render();
+    });
+
+    const tagsField = el("input");
+    tagsField.type = "text";
+    tagsField.placeholder = "Tags: groove, hancock";
+    tagsField.title = "Words the library can be searched and filtered by, separated by commas";
+    tagsField.setAttribute("aria-label", "Tags of the pattern");
+    tagsField.value = draftTags;
+    tagsField.addEventListener("change", () => (draftTags = tagsField.value));
+    const sourceField = el("input");
+    sourceField.type = "text";
+    sourceField.placeholder = "Source: record, transcription, book …";
+    sourceField.setAttribute("aria-label", "Source of the pattern");
+    sourceField.value = draftSource;
+    sourceField.addEventListener("change", () => (draftSource = sourceField.value));
+
+    const meta = el("div", "controls");
+    meta.append(chordsField, tagsField, sourceField);
     controls.append(name, preview, repeat, add, clear);
     box.append(
-      el("h3", "", "Write a bassline / pattern"),
+      el("h3", "", editingId ? "Edit your pattern" : "Write a bassline / pattern"),
       el(
         "p",
         "hint",
@@ -539,6 +678,7 @@ export function createBassbook(
           "In later choruses a run changes only a few notes and leaves downbeats and accents alone.",
       ),
       setup,
+      meta,
       artBox,
       notation,
       scroller,
@@ -547,23 +687,108 @@ export function createBassbook(
     return box;
   }
 
-  function render() {
-    staffView.songChords = getSongChords?.();
-    const bar = el("div", "controls");
-    const styleTabs = el("div", "styles");
-    for (const s of STYLES) {
-      const btn = el("button", "", s.name);
+  /** The search box stays the same element, so that it keeps the cursor while the list changes under it. */
+  const search = el("input");
+  search.type = "search";
+  search.placeholder = "Search name, tag, chord, source …";
+  search.setAttribute("aria-label", "Search the pattern library");
+  const count = el("span", "hint");
+  const listBox = el("div", "blib-list");
+  search.addEventListener("input", () => {
+    query = search.value;
+    refreshList();
+  });
+
+  function refreshList() {
+    const shown = visible();
+    const total = library().length;
+    count.textContent = shown.length === total ? `${total} patterns` : `${shown.length} of ${total} patterns`;
+    const currentId = selected()?.id;
+    listBox.replaceChildren(...(shown.length ? shown.map((p) => libraryRow(p, currentId)) : [el("p", "hint", "No pattern matches. Clear the search or a filter.")]));
+  }
+
+  function chips(label: string, values: [string, string][], isOn: (v: string) => boolean, toggle: (v: string) => void): HTMLElement {
+    const box = el("div", "blib-chips");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", label);
+    for (const [value, text] of values) {
+      const btn = el("button", "", text);
       btn.type = "button";
-      btn.setAttribute("aria-pressed", String(s.id === style));
+      btn.setAttribute("aria-pressed", String(isOn(value)));
       btn.addEventListener("click", () => {
-        style = s.id;
-        draftGrid = stepsPerBarOf(s.id);
-        draftPickup = 0;
-        draft = [];
+        toggle(value);
         render();
       });
-      styleTabs.append(btn);
+      box.append(btn);
     }
+    return box;
+  }
+
+  /** Download of text the user asked for: a file made in the browser, nothing is sent anywhere. */
+  function saveFile(name: string, text: string) {
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const link = el("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function toolbar(): HTMLElement {
+    const bar = el("div", "blib-tools");
+    const create = el("button", "", "+ New pattern");
+    create.type = "button";
+    create.addEventListener("click", newPattern);
+
+    const file = el("input");
+    file.type = "file";
+    file.accept = "application/json,.json";
+    file.hidden = true;
+    file.addEventListener("change", async () => {
+      const text = await file.files?.[0]?.text();
+      file.value = "";
+      if (text === undefined) return;
+      const { patterns, skipped } = importPatterns(text, new Set(library().map((p) => p.id)));
+      for (const p of patterns) {
+        settings.own.push(p);
+        settings.weights[p.id] = 1;
+      }
+      notice = patterns.length
+        ? `Imported ${patterns.length} pattern${patterns.length === 1 ? "" : "s"}${skipped ? `, ${skipped} skipped because they are not valid` : ""}.`
+        : "Nothing imported: the file holds no valid pattern.";
+      if (patterns[0]) {
+        selectedId = patterns[0].id;
+        treeView.patternId = selectedId;
+        detailTab = "pattern";
+      }
+      changed();
+    });
+    const load = el("button", "", "Import …");
+    load.type = "button";
+    load.title = "Add patterns from a file made by “Export”";
+    load.addEventListener("click", () => file.click());
+
+    const save = el("button", "", "Export mine");
+    save.type = "button";
+    save.title = "Save your own patterns as a file, to keep or to hand on";
+    save.disabled = settings.own.length === 0;
+    save.addEventListener("click", () => {
+      saveFile("jazz-band-bass-patterns.json", exportPatterns(settings.own));
+      notice = `Exported ${settings.own.length} pattern${settings.own.length === 1 ? "" : "s"}.`;
+      render();
+    });
+
+    bar.append(create, load, save, file);
+    if (notice) bar.append(el("span", "hint", notice));
+    return bar;
+  }
+
+  /** How the band plays the patterns: the settings that hold for all of them. */
+  function bandSettings(): HTMLElement {
+    const box = el("details", "blib-band");
+    const label = EVOLUTION_OPTIONS.find((o) => o.value === settings.evolution)?.label ?? "";
+    box.append(el("summary", "", `How the band plays patterns · ${label} · phrasing ${settings.phrasing}`));
+    const row = el("div", "controls");
 
     const evoSelect = el("select");
     evoSelect.setAttribute("aria-label", "Pattern variation across choruses");
@@ -578,13 +803,6 @@ export function createBassbook(
       changed();
     });
 
-    const reset = el("button", "", "Reset weights");
-    reset.type = "button";
-    reset.addEventListener("click", () => {
-      for (const p of all()) delete settings.weights[p.id];
-      changed();
-    });
-
     const phrasing = el("select");
     phrasing.setAttribute("aria-label", "Phrasing of the bass");
     phrasing.title = "What the bass player does with the notes: note lengths, ghost and dead notes, slides, drop-offs";
@@ -595,13 +813,35 @@ export function createBassbook(
       changed();
     });
 
+    const reset = el("button", "", "Use all patterns again");
+    reset.type = "button";
+    reset.title = "Back to the standard weights of all patterns";
+    reset.addEventListener("click", () => {
+      settings.weights = {};
+      changed();
+    });
+
     // How much the bass does over the course of a song (fills, leaps, space) is drawn as curves in the Style view.
     const curves = el("button", "", "Bass curves in Style →");
     curves.type = "button";
     curves.title = "Fills, leaps and space of the bass over the song are set as curves in the Style view";
     curves.addEventListener("click", () => document.querySelector<HTMLButtonElement>('#tabs button[data-view="style"]')?.click());
 
-    // How the patterns are shown: as notation (with or without tablature) or as the grid of steps.
+    row.append(evoSelect, phrasing, reset, curves);
+    box.append(
+      row,
+      el(
+        "p",
+        "hint",
+        "The band picks among the patterns marked ● for the style of each chorus. “Exact first, then vary & fill” states a riff like Chameleon cleanly in Chorus 1, then evolves it with ghost notes, octave pops and fills.",
+      ),
+    );
+    return box;
+  }
+
+  /** How the chosen pattern is shown and over which chords it is shown and heard. */
+  function viewBar(): HTMLElement {
+    const showBar = el("div", "controls");
     const looks = el("div", "otree-tabs");
     looks.setAttribute("role", "tablist");
     looks.setAttribute("aria-label", "Show patterns as");
@@ -626,32 +866,184 @@ export function createBassbook(
     });
     tab.append(tabBox, " Tab");
     tab.title = "Add a four-string tablature under the staff";
+
     const over = el("select");
-    over.setAttribute("aria-label", "Chord the patterns are written over");
-    over.title = "The chord a pattern is shown over, where it names none of its own: the third, fifth and seventh follow it";
-    if (staffView.songChords?.length) {
-      const previewLabel = staffView.songChords.slice(0, 2).join(" | ");
-      over.add(new Option(`Current song (${previewLabel})`, "song"));
-    }
-    for (const c of OVER_CHORDS) over.add(new Option(`over ${c}`, c));
+    over.setAttribute("aria-label", "Chords the patterns are shown and heard over");
+    over.title = "The chords the patterns are shown and heard over: the third, fifth and seventh follow them";
+    over.add(new Option("over: Pattern's chords", "pattern"));
+    if (staffView.songChords?.length) over.add(new Option(`over: Piece (${staffView.songChords.slice(0, 4).join(" | ")})`, "song"));
+    over.add(new Option("over: My chords …", "custom"));
+    for (const c of OVER_CHORDS) over.add(new Option(`over: ${c}`, c));
+    if (![...over.options].some((o) => o.value === staffView.over)) staffView.over = "pattern";
     over.value = staffView.over;
     over.addEventListener("change", () => {
       staffView.over = over.value;
+      saveView();
       render();
     });
+    const mine = el("input");
+    mine.type = "text";
+    mine.placeholder = "Bbm7 Eb7 | one chord per bar";
+    mine.value = staffView.custom ?? "";
+    mine.hidden = staffView.over !== "custom";
+    mine.setAttribute("aria-label", "Your chords, one per bar");
+    mine.title = "Chord symbols separated by spaces, one per bar, e.g. Dm7 G7 Cmaj7";
+    mine.addEventListener("change", () => {
+      staffView.custom = mine.value;
+      saveView();
+      render();
+    });
+    showBar.append(looks, tab, over, mine);
+    return showBar;
+  }
 
-    bar.append(styleTabs, evoSelect, phrasing, reset, curves);
-    const showBar = el("div", "controls");
-    showBar.append(el("span", "hint", "Show as"), looks, tab, over);
-    const list = el("div", "bass-list");
-    list.append(...all().map(row));
+  /** The right-hand side: the chosen pattern, its editor and its variation tree. */
+  function detail(): HTMLElement {
+    const box = el("section", "blib-detail");
+    const pattern = selected();
+    const tabsBar = el("div", "otree-tabs");
+    tabsBar.setAttribute("role", "tablist");
+    tabsBar.setAttribute("aria-label", "Pattern, editor or variations");
+    for (const [value, text] of [["pattern", "Pattern"], ["edit", "Edit"], ["tree", "Variations"]] as const) {
+      const btn = el("button", "", text);
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(detailTab === value));
+      btn.disabled = value === "tree" && !pattern;
+      btn.addEventListener("click", () => {
+        detailTab = value;
+        render();
+      });
+      tabsBar.append(btn);
+    }
+    box.append(tabsBar);
 
-    const hint = el(
-      "p",
-      "hint",
-      "Non-walking bass grooves (Funk, Bossa, Samba, Afro-Cuban, Two-feel, Ballad). Use “Exact first, then vary & fill” to state a riff like Chameleon cleanly in Chorus 1, then evolve with ghost notes, octave pops, and fills.",
+    if (detailTab === "edit") {
+      box.append(editor());
+      return box;
+    }
+    if (!pattern) {
+      box.append(el("p", "hint", "The library is empty. Write a pattern in “Edit”, or import a file."));
+      return box;
+    }
+    treeView.patternId = pattern.id;
+    if (detailTab === "tree") {
+      box.append(createTreePanel(settings, [pattern], treeView, staffView, onChange, render, onPreview));
+      return box;
+    }
+
+    // --- the pattern ---
+    const own = settings.own.includes(pattern);
+    const head = el("div", "blib-head");
+    head.append(el("h3", "", pattern.name));
+    const meta = el("p", "hint");
+    meta.textContent = `${styleName(pattern.style)} · ${pattern.bars} ${pattern.bars === 1 ? "bar" : "bars"} of ${pattern.stepsPerBar === 16 ? "sixteenths" : "eighths"}${pattern.pickup ? ` · pickup of ${pattern.pickup} steps` : ""}${pattern.chords?.length ? ` · written over ${pattern.chords.join(" ")}` : ""}`;
+    head.append(meta);
+    if (pattern.source) head.append(el("p", "blib-source", pattern.source));
+    const tagRow = el("div", "blib-tags");
+    for (const tag of patternTags(pattern)) {
+      const pill = el("button", "blib-tag", tag);
+      pill.type = "button";
+      pill.title = `Show only patterns tagged “${tag}”`;
+      pill.addEventListener("click", () => {
+        activeTags.add(tag);
+        render();
+      });
+      tagRow.append(pill);
+    }
+    head.append(tagRow);
+
+    const actions = el("div", "controls");
+    const hear = el("button", "", "▶ Hear");
+    hear.type = "button";
+    hear.disabled = !onPreview;
+    hear.addEventListener("click", () => onPreview?.(pattern));
+    const how = el("select");
+    how.setAttribute("aria-label", `How often: ${pattern.name}`);
+    for (const [value, label] of [[0, "never"], [0.4, "rarely"], [1, "normal"], [3, "often"]] as const) how.add(new Option(`Band plays it: ${label}`, String(value)));
+    how.value = String(weightOf(pattern));
+    how.addEventListener("change", () => {
+      settings.weights[pattern.id] = Number(how.value);
+      changed();
+    });
+    const alone = el("button", "", "Only this one");
+    alone.type = "button";
+    alone.title = "Play only this pattern for its style";
+    alone.addEventListener("click", () => {
+      for (const p of library().filter((q) => q.style === pattern.style)) settings.weights[p.id] = p.id === pattern.id ? 1 : 0;
+      changed();
+    });
+    const edit = el("button", "", own ? "Edit" : "Edit a copy");
+    edit.type = "button";
+    edit.title = own ? "Change this pattern in the editor" : "Built-in patterns stay as they are; this opens a copy in the editor";
+    edit.addEventListener("click", () => loadIntoDraft(pattern));
+    actions.append(hear, how, alone, edit);
+    const share = el("button", "", "Export");
+    share.type = "button";
+    share.title = "Save this pattern as a file";
+    share.addEventListener("click", () => saveFile(`${pattern.id}.json`, exportPatterns([pattern])));
+    actions.append(share);
+    if (own) {
+      const remove = el("button", "", "Delete");
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        settings.own.splice(settings.own.indexOf(pattern), 1);
+        delete settings.weights[pattern.id];
+        selectedId = "";
+        changed();
+      });
+      actions.append(remove);
+    }
+
+    box.append(head, actions, viewBar(), picture(pattern));
+    return box;
+  }
+
+  function render() {
+    staffView.songChords = getSongChords?.();
+    const current = selected();
+    if (current) selectedId = current.id;
+
+    const header = el("div", "blib-header");
+    header.append(el("h2", "", "Bass library"), count);
+
+    const styleChips = chips(
+      "Filter by style",
+      [["all", "All"], ...STYLES.map((x): [string, string] => [x.id, x.name])],
+      (v) => filterStyle === v,
+      (v) => (filterStyle = v as BassPatternStyle | "all"),
     );
-    container.replaceChildren(hint, bar, showBar, list, createTreePanel(settings, all(), treeView, staffView, onChange, render, onPreview), editor());
+    // The tags in use, the most common first; the ones that are on stay visible.
+    const tagCount = new Map<string, number>();
+    for (const p of library()) for (const t of patternTags(p)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
+    const topTags = [...tagCount].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([t]) => t).slice(0, 10);
+    for (const t of activeTags) if (!topTags.includes(t)) topTags.push(t);
+    const tagChips = chips("Filter by tag", topTags.map((t): [string, string] => [t, t]), (v) => activeTags.has(v), (v) => (activeTags.has(v) ? activeTags.delete(v) : activeTags.add(v)));
+
+    const usedOnly = el("label", "check");
+    const usedBox = el("input");
+    usedBox.type = "checkbox";
+    usedBox.checked = inBandOnly;
+    usedBox.addEventListener("change", () => {
+      inBandOnly = usedBox.checked;
+      render();
+    });
+    usedOnly.append(usedBox, " Only those the band plays");
+
+    const filters = el("div", "blib-filters");
+    const tagBox = el("details", "blib-tagbox");
+    tagBox.open = activeTags.size > 0;
+    tagBox.append(el("summary", "", activeTags.size ? `Tags (${activeTags.size} on)` : "Tags"), tagChips);
+    filters.append(search, usedOnly, styleChips, tagBox);
+
+    const side = el("div", "blib-side");
+    side.append(filters, listBox);
+    const layout = el("div", "blib");
+    layout.append(side, detail());
+
+    search.value = query;
+    refreshList();
+    container.replaceChildren(header, toolbar(), bandSettings(), layout);
   }
 
   render();

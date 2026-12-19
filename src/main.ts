@@ -44,7 +44,9 @@ import { createSheet } from "./ui/sheet";
 import { createRoll } from "./ui/roll";
 import { createRhythmbook } from "./ui/rhythmbook";
 import { createBassbook } from "./ui/bassbook";
-import { BASS_PATTERNS, patternsOfStyle, readBassPatterns, resolveDegreeMidi } from "./engine/bassPatterns";
+import { BASS_PATTERNS, patternsOfStyle, readBassPatterns } from "./engine/bassPatterns";
+import { previewBass } from "./engine/bass";
+import { parseChord } from "./engine/chords";
 import { barSymbols, prettyChord } from "./ui/symbols";
 import { readRhythm } from "./engine/figures";
 import type { Stab } from "./engine/figures";
@@ -2412,7 +2414,6 @@ const rhythmbook = createRhythmbook($<HTMLDivElement>("rhythmBook"), rhythm, () 
   scheduleRefresh();
 });
 
-let bassPreviewTimers: number[] = [];
 bassbook = createBassbook(
   $<HTMLDivElement>("bassBook"),
   bassPatterns,
@@ -2424,29 +2425,10 @@ bassbook = createBassbook(
     }
     scheduleRefresh();
   },
-  (pattern) => {
-    for (const id of bassPreviewTimers) window.clearTimeout(id);
-    bassPreviewTimers = [];
+  (pattern, chords) => {
     void ensureLoaded().then(async (p) => {
       await p.context.resume();
-      const stepBeats = 4 / pattern.stepsPerBar;
-      const stepMs = (60 / (timing().tempo || 100)) * stepBeats * 1000;
-      const lead = pattern.pickup ?? 0;
-      const passes = pattern.bars === 1 ? [0, 1] : [0];
-      for (const pass of passes) {
-        const barOffset = pass * pattern.stepsPerBar;
-        for (const n of pattern.notes) {
-          if (n.degree === "x") continue;
-          const stepPos = n.step + barOffset;
-          const beat = Math.max(0, stepPos * stepBeats);
-          const chord = perf.timeline.chordAt(beat);
-          const id = window.setTimeout(() => {
-            const midi = resolveDegreeMidi(n.degree, chord, n.octave ?? 0, 28, 60, 38) + (n.shift ?? 0);
-            p.preview("bass", [midi]);
-          }, (stepPos + lead) * stepMs);
-          bassPreviewTimers.push(id);
-        }
-      }
+      p.previewBass(previewBass(pattern, chords.map(parseChord), bassChoice() === "slap"), timing().tempo || 100);
     });
   },
   () => perf.timeline.bars.slice(0, 4).map((b) => b.slots[0].chord.symbol),

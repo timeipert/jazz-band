@@ -10,8 +10,8 @@
     <header>
       <div class="bar">
         <h1>Jazz band <span class="sub">play-along</span></h1>
-        <label>Chords <select id="scheme"></select></label>
-        <label>Chords <select id="comp">
+        <label title="The piece that is played"><span>Piece</span> <select id="scheme"></select></label>
+        <label title="The instrument that plays the chords"><span>Chord sound</span> <select id="comp">
           <option value="auto" selected>Auto (by style)</option>
           <option value="piano">Grand Piano</option>
           <option value="epiano">Wurlitzer EP200</option>
@@ -25,7 +25,7 @@
           <option value="guitar-four">Jazz Guitar (Four)</option>
           <option value="acoustic-guitar">Acoustic Steel Guitar</option>
         </select></label>
-        <label>Bass <select id="bassSound">
+        <label title="The sound of the bass"><span>Bass</span> <select id="bassSound">
           <option value="auto">Auto (by style)</option>
           <option value="upright">Upright (Pizzicato)</option>
           <option value="arco">Upright (Arco)</option>
@@ -48,11 +48,11 @@
         <button role="tab" data-view="song">Song <kbd>4</kbd></button>
         <button role="tab" data-view="score" class="desk">Score <kbd>5</kbd></button>
         <button role="tab" data-view="rhythm" class="desk">Rhythm <kbd>6</kbd></button>
-        <button role="tab" data-view="bass" class="desk">Bass</button>
-        <button role="tab" data-view="style" class="desk">Style <kbd>7</kbd></button>
-        <button role="tab" data-view="mixer" class="desk">Mixer <kbd>8</kbd></button>
-        <button role="tab" data-view="voicings" class="desk">Voicings <kbd>9</kbd></button>
-        <button role="tab" data-view="solo" class="desk">Solo <kbd>0</kbd></button>
+        <button role="tab" data-view="bass" class="desk">Bass <kbd>7</kbd></button>
+        <button role="tab" data-view="style" class="desk">Style <kbd>8</kbd></button>
+        <button role="tab" data-view="mixer" class="desk">Mixer <kbd>9</kbd></button>
+        <button role="tab" data-view="voicings" class="desk">Voicings <kbd>0</kbd></button>
+        <button role="tab" data-view="solo" class="desk">Solo</button>
         <button id="allViews" class="phone-only" aria-pressed="false">More</button>
       </nav>
     </header>
@@ -332,6 +332,7 @@
         <div id="mixer" class="mixer"></div>
         <div class="mix-racks">
           <div id="guitarAmp"></div>
+          <div id="bassAmp"></div>
           <div id="masteringPanel"></div>
         </div>
       </section>

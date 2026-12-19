@@ -235,14 +235,49 @@ export function bassStaff(spec: StaffSpec): HTMLElement {
   return box;
 }
 
-/** How the Bass tab shows patterns: with or without tablature, and over which chord(s) a pattern without chords of its own is written. */
+/**
+ * How the Bass tab shows and plays patterns: with or without tablature, and over which chords.
+ * `over` is one of:
+ * - "pattern": the chords the pattern is written over (its own `chords`), else those of the piece, else C7;
+ * - "song": the first bars of the piece, whatever the pattern says;
+ * - "custom": the chords typed in `custom`, whatever the pattern says;
+ * - a chord symbol (C7, Cm7, Cmaj7 …): that one chord, whatever the pattern says.
+ */
 export interface StaffView {
   tab: boolean;
   over: string;
+  /** The chords of the piece, one per bar, for the first bars. */
   songChords?: string[];
+  /** The chords typed in by the user: symbols separated by spaces, one per bar. */
+  custom?: string;
 }
 
 export const OVER_CHORDS = ["C7", "Cm7", "Cmaj7"] as const;
+
+/** The chord symbols in a text typed by the user (separated by spaces, bars or commas); symbols the app cannot read are left out. */
+export function parseChordList(text: string): string[] {
+  return text
+    .split(/[\s|,]+/)
+    .filter(Boolean)
+    .filter((symbol) => {
+      try {
+        parseChord(symbol);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+}
+
+/** The chords, one per bar, that a pattern is shown and played over in a view. */
+export function chordsFor(pattern: { chords?: string[] }, view: StaffView): string[] {
+  const song = view.songChords?.length ? view.songChords : undefined;
+  const custom = parseChordList(view.custom ?? "");
+  if (view.over === "custom" && custom.length) return custom;
+  if (view.over === "song" && song) return song;
+  if (view.over === "pattern") return pattern.chords?.length ? pattern.chords : (song ?? ["C7"]);
+  return [view.over === "song" || view.over === "pattern" || view.over === "custom" ? "C7" : view.over];
+}
 
 /** The staff of a pattern, or of the notes a run of it plays. */
 export function patternSpec(
@@ -251,11 +286,7 @@ export function patternSpec(
   notes: StaffStep[] = pattern.notes,
   barWidth?: number,
 ): StaffSpec {
-  const chords = pattern.chords?.length
-    ? pattern.chords
-    : view.over === "song" && view.songChords?.length
-      ? view.songChords
-      : [view.over === "song" ? "C7" : view.over];
+  const chords = chordsFor(pattern, view);
   return {
     notes,
     bars: pattern.bars,

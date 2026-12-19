@@ -39,13 +39,15 @@ export interface PerformOptions {
   rhythm?: RhythmSettings;
   /** Custom and weighted bass patterns for non-walking styles (bassPatterns.ts). */
   bassPatterns?: BassPatternSettings;
+  /** The bass is played slap style: the notes get thumb slaps, pops and dead strokes (bassPhrasing.ts). */
+  slap?: boolean;
 }
 
 export function perform(song: Song, arrangement: Arrangement, seed: number, options: PerformOptions = {}): Performance {
   const timeline = buildTimeline(song, arrangement);
   const phrases = planPhrases(timeline, createRng(streamSeed(seed, "plan")), options.rhythm);
   const edits = arrangement.edits ?? emptyEdits();
-  const bass = applyEdits(generateBass(timeline, createRng(streamSeed(seed, "bass")), phrases, options.bassPatterns), edits.bass, "bass", timeline.bars);
+  const bass = applyEdits(generateBass(timeline, createRng(streamSeed(seed, "bass")), phrases, options.bassPatterns, options.slap), edits.bass, "bass", timeline.bars);
   const songStart = arrangement.countInBars * timeline.bars[0].beats;
   const tune: NoteEvent[] = !arrangement.melody
     ? []

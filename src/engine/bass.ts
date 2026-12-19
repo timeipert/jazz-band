@@ -6,16 +6,21 @@
 //   - Shiga & Kitahara (CMMR 2019 / LNCS 2021), "Generating Walking Bass Lines with HMM"
 //   - Riley & Dixon (ISMIR 2023), "FiloBass" (arXiv:2311.02023)
 
-import { chordTones, nearest } from "./chords";
+import { chordScale, chordTones, nearest } from "./chords";
 import { OPEN_STRINGS, solveWalkingPhrase } from "./bassHmm";
 import type { WalkBeatSpec } from "./bassHmm";
 import { RESPONSE } from "./response";
 import { hitLength } from "./timeline";
 import type { Timeline } from "./timeline";
+import { createRng } from "./rng";
 import type { Rng } from "./rng";
 import type { Phrase } from "./plan";
 import { groupStarts } from "./meter";
-import { chooseBassPattern, resolveDegreeMidi } from "./bassPatterns";
+import { chooseBassPattern, chooseRoot, cycleLength, resolveDegreeMidi, varyCycle } from "./bassPatterns";
+import { defaultOrnamentSettings, fillChance } from "./bassOrnaments";
+import type { CycleNote } from "./bassPatterns";
+import { PHRASING_AMOUNT, phraseBass, slapBass } from "./bassPhrasing";
+import type { Articulation } from "./types";
 import type { BassPattern, BassPatternSettings, BassPatternStyle } from "./bassPatterns";
 import { isBusy } from "./types";
 import type { Chord, NoteEvent } from "./types";
@@ -26,6 +31,8 @@ const low = (chord: Chord) => chord.bass ?? chord.root;
 /** Range of the walking line on an upright bass: E1 to D3. */
 export const BASS_LO = 28;
 export const BASS_HI = 50;
+/** The highest note of a pattern: a riff that climbs an octave above its root needs room above the walking range. */
+const PATTERN_HI = 55;
 /** Triplet drops start higher up on the G string. */
 export const DROP_HI = 58;
 /** The line is pulled towards this note so it does not stay at the bottom or top. */
@@ -41,13 +48,20 @@ const APPROACHES: [offset: number, weight: number][] = [
   [2, 4], // whole step from above
 ];
 
-export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[], bassPatterns?: BassPatternSettings): NoteEvent[] {
+export function generateBass(
+  timeline: Timeline,
+  rng: Rng,
+  phrases: Phrase[],
+  bassPatterns?: BassPatternSettings,
+  /** The bass is played slap style (thumb slaps, finger pops). */
+  slap = false,
+): NoteEvent[] {
   const events: NoteEvent[] = [];
   let prev = 41; // F2: a central starting point
   /** When a figure was aimed at a note, the next downbeat plays exactly that note. */
   let promised: { beat: number; midi: number } | undefined;
 
-  const add = (beat: number, midi: number, duration: number, velocity: number, tag?: string, jitter?: number) => {
+  const add = (beat: number, midi: number, duration: number, velocity: number, tag?: string, jitter?: number, art?: Articulation) => {
     events.push({
       instrument: "bass",
       beat,
@@ -57,6 +71,7 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[], ba
       jitterMs: jitter ?? rng.range(-2.2, 2.2),
       bar: timeline.barAt(Math.max(0, beat)).index,
       tag,
+      ...(art ? { art } : {}),
     });
     prev = midi;
   };
@@ -141,6 +156,10 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[], ba
     pendingWalk = [];
   };
 
+  /** The varied notes of each run through a pattern, so every bar of a run reads the same version. */
+  const runs = new Map<string, CycleNote[]>();
+  const roots = new Map<string, number>();
+
   let funkPhraseStart = -1;
   let funkPocket = 0;
   let patternPhraseStart = -1;
@@ -157,7 +176,7 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[], ba
     if (pStart !== patternPhraseStart || bar.plan.bass !== patternStyle) {
       patternPhraseStart = pStart;
       patternStyle = bar.plan.bass;
-      activePattern = chooseBassPattern(bassPatterns, bar.plan.bass, rng);
+      activePattern = chooseBassPattern(bassPatterns, bar.plan.bass, rng, phrase?.bars.length);
     }
     return activePattern;
   };
@@ -311,59 +330,104 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[], ba
           ? 0
           : Math.min(1, 0.24 + ornaments * 0.58 + intensity * 0.22);
 
-    const barOffset = Math.max(0, bar.index - phraseStart) % pattern.bars;
-    const stepSize = 4 / pattern.stepsPerBar;
-    const stepStart = barOffset * pattern.stepsPerBar;
-    const stepEnd = stepStart + pattern.stepsPerBar;
+    const tree = bassPatterns?.ornaments ?? defaultOrnamentSettings();
+    /** The octave the pattern is played in over a chord, so that its notes do not fold onto each other. */
+    const patternRoot = (chord: Chord) => {
+      const key = `${pattern.id}|${chord.symbol}`;
+      let root = roots.get(key);
+      if (root === undefined) {
+        root = chooseRoot(chord, pattern.notes, BASS_LO, PATTERN_HI);
+        roots.set(key, root);
+      }
+      return root;
+    };
+    const perBar = pattern.stepsPerBar;
+    const length = cycleLength(pattern);
+    const stepSize = 4 / perBar;
+    const barInPhrase = Math.max(0, bar.index - phraseStart);
+    const barOffset = barInPhrase % pattern.bars;
+    const runIndex = Math.floor(barInPhrase / pattern.bars);
+    const stepStart = barOffset * perBar;
+    const stepEnd = stepStart + perBar;
     const isLastPhraseBar = !!phrase && bar.index === phrase.startBar + phrase.bars.length - 1;
     const doTurnaroundFill =
       varyAmount > 0.2 &&
       !hitWithin(start + 3, start + 4) &&
-      (bassFills(start + 3) || (isLastPhraseBar && rng.chance(0.35 + varyAmount * 0.45)));
+      (bassFills(start + 3) || (isLastPhraseBar && rng.chance(fillChance(varyAmount, tree))));
 
-    const steps = pattern.notes.filter((n) => n.step >= stepStart && n.step < stepEnd);
+    const key = `${pattern.id}|${phraseStart}|${bar.chorus}|${runIndex}`;
+    let cycle = runs.get(key);
+    if (!cycle) {
+      cycle = varyCycle(pattern, runIndex, varyAmount, rng, tree, phrase ? Math.ceil(phrase.bars.length / pattern.bars) : undefined);
+      runs.set(key, cycle);
+    }
+    // A pickup note stands at the end of the cycle, ahead of the next run. At the end of the phrase
+    // the next phrase plays its own pickup, so those are left out here.
+    const steps = cycle.filter((n) => n.pos >= stepStart && n.pos < stepEnd && !(n.pickup && isLastPhraseBar));
     const cutoffBeat = doTurnaroundFill ? start + 3 : start + 4;
 
-    for (const s of steps) {
-      const localStep = s.step - stepStart;
-      const beat = start + localStep * stepSize;
-      if (beat >= cutoffBeat - 1e-9) continue;
-      if (silent(beat) || timeline.hits.some((h) => h.beat === beat)) continue;
-
-      const chord = timeline.chordAt(beat);
-      const anchor = nearest(low(chord), 36, BASS_LO, BASS_HI - 8);
-      if (s.degree === "x") {
+    /** @param target the downbeat a pickup note leads into: its degrees are read against the chord there */
+    const put = (n: CycleNote, beat: number, limit: number, target?: number) => {
+      if (beat >= limit - 1e-9) return;
+      if (silent(beat) || timeline.hits.some((h) => h.beat === beat)) return;
+      // A root, fifth or octave on the last step before a chord change anticipates the new chord, as a player pushes it.
+      const change = timeline.nextChangeAfter(beat);
+      const push = change > beat + 1e-9 && change - beat <= stepSize * 1.01 && ["1", "5", "8"].includes(n.degree) && !n.pickup;
+      const chord = timeline.chordAt(target ?? (push ? change : beat));
+      const anchor = patternRoot(chord);
+      if (n.degree === "x") {
         add(beat, Math.max(BASS_LO, Math.min(BASS_HI, prev)), stepSize * 0.45, 48 + strength(beat) * 0.3, "skip");
-        continue;
+        return;
       }
-
-      let midi = resolveDegreeMidi(s.degree, chord, s.octave ?? 0, BASS_LO, BASS_HI, anchor);
-      // Musical octave pop variation on syncopated notes after the first statement.
-      if (varyAmount > 0 && localStep > 0 && s.degree !== "8" && rng.chance(varyAmount * 0.2) && midi + 12 <= BASS_HI) {
-        midi += 12;
+      let midi = resolveDegreeMidi(n.degree, chord, n.octave ?? 0, BASS_LO, PATTERN_HI, anchor);
+      if (n.origin && n.shift) {
+        // An ornament is a note beside a note of the riff, and it has to suit the chord it falls in.
+        const rel = (m: number) => (((m - chord.root) % 12) + 12) % 12;
+        const sign = Math.sign(n.shift);
+        let shift = n.shift;
+        if (n.origin === "approach") {
+          // A semitone into a note leads in only if that note is one the chord has.
+          if (!chordTones(chord).includes(rel(midi))) return;
+        } else if (n.origin === "neighbour" || n.origin === "passing") {
+          // A neighbour or passing note belongs to the scale of the chord.
+          const scale = chordScale(chord);
+          if (!scale.includes(rel(midi + shift))) {
+            const other = [shift + sign, shift - sign].find((s) => s !== 0 && scale.includes(rel(midi + s)));
+            if (other === undefined) return;
+            shift = other;
+          }
+        }
+        midi += shift;
       }
-      const rawDur = Math.min(s.len * stepSize, cutoffBeat - beat);
+      midi = Math.max(BASS_LO, Math.min(PATTERN_HI, midi));
+      // A note does not ring on into the next chord, unless it is the push into it.
+      const end = push || change <= beat + 1e-9 ? limit : Math.min(limit, change);
+      const rawDur = Math.min(n.len * stepSize, end - beat);
       const crisp = pattern.style === "funk" ? 0.78 : 0.9;
       const dur = hitWithin(beat + stepSize * 0.5, beat + rawDur) ? Math.min(rawDur, 0.38) : Math.max(0.12, rawDur * crisp);
-      const vel = rng.range(84, 92) + (s.accent ? 8 : 0) + strength(beat);
-      add(beat, midi, dur, vel);
-    }
+      add(beat, midi, dur, rng.range(84, 92) + (n.accent ? 8 : 0) - (n.origin ? 6 : 0) + strength(beat), undefined, undefined, n.art);
+    };
 
-    // Subtle ghost-note pocket ornament on an open 16th in funk/samba when varying.
-    if (varyAmount > 0.25 && pattern.stepsPerBar === 16 && !doTurnaroundFill && rng.chance(varyAmount * 0.35)) {
-      const ghostStep = 11;
-      const ghostBeat = start + ghostStep * 0.25;
-      if (!steps.some((s) => s.step - stepStart === ghostStep) && !silent(ghostBeat) && !hitWithin(ghostBeat, ghostBeat + 0.25)) {
-        add(ghostBeat, Math.max(BASS_LO, Math.min(BASS_HI, prev)), 0.11, 46 + strength(ghostBeat) * 0.25, "skip");
+    // The pickup of the first run belongs to the bars before the pattern starts: it replaces what was written there.
+    if (barInPhrase === 0 && bar.index > 0 && !bar.isEnding) {
+      const lead = cycle.filter((n) => n.pickup);
+      if (lead.length) {
+        const first = start - (length - Math.min(...lead.map((n) => n.pos))) * stepSize;
+        for (let i = events.length - 1; i >= 0; i--) {
+          const e = events[i];
+          if (e.instrument === "bass" && e.beat >= first - 1e-9 && e.beat < start - 1e-9 && e.tag !== "ending") events.splice(i, 1);
+        }
+        for (const n of lead) put(n, start - (length - n.pos) * stepSize, start, start);
       }
     }
+    for (const n of steps) put(n, start + (n.pos - stepStart) * stepSize, cutoffBeat, n.pickup ? start + bar.beats : undefined);
 
     if (doTurnaroundFill) {
       const nextChord = timeline.chordAt(start + 4);
       const target = nearest(low(nextChord), 36, BASS_LO, BASS_HI - 6);
       const approach = target - 1 >= BASS_LO ? target - 1 : target + 2;
       const fifth = nearest((timeline.chordAt(start + 3).root + 7) % 12, target + 5, BASS_LO, BASS_HI);
-      const step = pattern.stepsPerBar === 16 ? 0.25 : 0.5;
+      const step = perBar === 16 ? 0.25 : 0.5;
       if (!silent(start + 3)) add(start + 3, fifth, step * 0.85, 86 + strength(start + 3), "fill");
       if (!silent(start + 3 + step)) add(start + 3 + step, approach, step * 0.85, 82 + strength(start + 3), "fill");
       if (step === 0.25 && !silent(start + 3.5)) {
@@ -765,5 +829,50 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[], ba
     }
   }
 
+  // The phrasing is part of the pattern settings; without them the notes stay as written.
+  const phrased = phraseBass(events, timeline, rng, bassPatterns?.phrasing ?? "off");
+  if (slap) slapBass(phrased, timeline, rng, PHRASING_AMOUNT[bassPatterns?.phrasing ?? "normal"]);
+  return phrased;
+}
+
+/**
+ * The notes of a pattern over a series of chords, as the player plays them, for listening to a pattern on its own:
+ * with the articulations the pattern writes and, for a slap bass, the technique of the slap pass.
+ * The pattern is played once per bar of the chords it is given (a one-bar pattern over four chords is played four times,
+ * a two-bar pattern over four chords twice); over a single chord a one-bar pattern is played twice.
+ * @param pattern the pattern to play
+ * @param chords one chord per bar; the last chord goes on if a bar has none
+ * @param slap whether the bass is played slap style
+ * @returns the events, beats counted from the start of the first bar (the pickup is moved to start at 0)
+ */
+export function previewBass(pattern: BassPattern, chords: Chord[], slap: boolean): NoteEvent[] {
+  const stepBeats = 4 / pattern.stepsPerBar;
+  const lead = (pattern.pickup ?? 0) * stepBeats;
+  const barBeats = 4;
+  const reps = chords.length > 1 ? Math.ceil(Math.min(chords.length, 4) / pattern.bars) : pattern.bars === 1 ? 2 : 1;
+  const events: NoteEvent[] = [];
+  for (let rep = 0; rep < reps; rep++) {
+    const chordOf = (bar: number) => chords[Math.min(rep * pattern.bars + Math.max(0, bar), chords.length - 1)];
+    let last = BASS_LO;
+    for (const n of [...pattern.notes].sort((a, b) => a.step - b.step)) {
+      // A pickup note belongs to the bar it leads into.
+      const chord = chordOf(Math.floor(n.step / pattern.stepsPerBar));
+      const root = chooseRoot(chord, pattern.notes, BASS_LO, PATTERN_HI);
+      const dead = n.degree === "x";
+      const midi = dead ? last : Math.max(BASS_LO, Math.min(PATTERN_HI, resolveDegreeMidi(n.degree, chord, n.octave ?? 0, BASS_LO, PATTERN_HI, root) + (n.shift ?? 0)));
+      if (!dead) last = midi;
+      events.push({
+        instrument: "bass",
+        beat: n.step * stepBeats + lead + rep * pattern.bars * barBeats,
+        duration: Math.max(0.1, n.len * stepBeats * 0.92),
+        midi,
+        velocity: dead ? 48 : n.accent ? 104 : 88,
+        jitterMs: 0,
+        bar: rep * pattern.bars,
+        ...(dead ? { tag: "skip", art: "dead" as const } : n.art ? { art: n.art } : {}),
+      });
+    }
+  }
+  if (slap) slapBass(events, undefined, createRng(7), 0.6);
   return events;
 }

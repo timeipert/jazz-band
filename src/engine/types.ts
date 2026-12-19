@@ -18,6 +18,13 @@ export type DrumPiece =
   | "crossStick"
   | "kick";
 
+/**
+ * How a note is played. For the bass:
+ * ghost = a soft, short, dull note; dead = a muted click without pitch ring; stac = cut short;
+ * ten = held to the next note (legato); slide = the note is slid into from below; pop = bright and hard.
+ */
+export type Articulation = "ghost" | "dead" | "stac" | "ten" | "slide" | "pop" | "slap";
+
 /** One note played by one musician. All positions are musical, not in seconds. */
 export interface NoteEvent {
   instrument: Instrument;
@@ -42,6 +49,8 @@ export interface NoteEvent {
   straight?: number;
   /** Optional label for debugging, for example "hit" or "fill". */
   tag?: string;
+  /** How the note is played; none is a plain note. */
+  art?: Articulation;
 }
 
 export type ChordQuality = "dom7" | "min7" | "maj7" | "maj6" | "dim7" | "min7b5" | "sus7" | "aug7" | "min6" | "minMaj7";
