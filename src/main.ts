@@ -1235,10 +1235,11 @@ function openFromAddress() {
 window.addEventListener("hashchange", openFromAddress);
 
 let soundReq = 0;
+let soundReady: Promise<void> = Promise.resolve();
 
 /** Loads the sounds that the chosen instruments and feel need, keeping playback uninterrupted until ready. */
-async function prepareSound() {
-  if (!player) return;
+function prepareSound(): Promise<void> {
+  if (!player) return Promise.resolve();
   const req = ++soundReq;
   const bassFeel = choruses[0].bass;
   player.setFeelProfile(choruses[0].drums);
@@ -1246,13 +1247,17 @@ async function prepareSound() {
   const bass = resolveBassSound(bassChoice(), bassFeel);
   const wasStatus = status.textContent;
   status.textContent = "Loading sound …";
-  try {
-    await Promise.all([player.useSound(sound), player.useBassSound(bass), prepareSoloist()]);
-    if (req === soundReq) status.textContent = "Ready.";
-  } catch (err) {
-    if (req === soundReq) status.textContent = `Loading failed: ${String(err)}`;
-    else status.textContent = wasStatus;
-  }
+  const pending = (async () => {
+    try {
+      await Promise.all([player!.useSound(sound), player!.useBassSound(bass), prepareSoloist()]);
+      if (req === soundReq) status.textContent = "Ready.";
+    } catch (err) {
+      if (req === soundReq) status.textContent = `Loading failed: ${String(err)}`;
+      else status.textContent = wasStatus;
+    }
+  })();
+  soundReady = pending;
+  return pending;
 }
 
 schemeSelect.addEventListener("change", chooseScheme);
@@ -2175,16 +2180,15 @@ const playButton = $<HTMLButtonElement>("play");
 
 playButton.addEventListener("click", async () => {
   playWanted = true;
-  if (!player) {
-    playButton.disabled = true;
-    try {
-      await ensureLoaded();
-    } catch {
-      playButton.disabled = false;
-      return;
-    }
+  playButton.disabled = true;
+  try {
+    await ensureLoaded();
+    await soundReady;
+  } catch {
     playButton.disabled = false;
+    return;
   }
+  playButton.disabled = false;
   if (!player || !playWanted) return;
   await player.context.resume();
   barNow = -1;

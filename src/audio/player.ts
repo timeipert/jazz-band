@@ -743,7 +743,12 @@ export class Player {
       const created = create();
       instrument = created.instrument;
       cache[key] = instrument;
-      await instrument.ready;
+      try {
+        await instrument.ready;
+      } catch (err) {
+        if (cache[key] === instrument) delete cache[key];
+        throw err;
+      }
       if (created.volume !== undefined) instrument.output.volume = created.volume;
     }
     await instrument.ready;
@@ -998,6 +1003,7 @@ export class Player {
     const from = (warpBeat(Math.max(0, options?.from ?? 0), this.timingOpts) * 60) / timing.tempo;
     this.startTime = this.context.currentTime + 0.15 - from;
     this.scheduledUntil = from;
+    if (from > 0) this.seekQueue(from);
     this.looped = 0;
     this.jumpAt = -1;
     const track = options?.track;
@@ -1098,19 +1104,28 @@ export class Player {
     const resolved: TimingOptions = { ...timing, tempoMap };
     this.timingOpts = resolved;
     this.queue = events.map((e) => ({ e, ...eventTime(e, resolved) })).sort((a, b) => a.start - b.start);
-    const index = this.queue.findIndex((q) => q.start >= this.scheduledUntil);
-    this.nextIndex = index < 0 ? this.queue.length : index;
-
     this.artifactQueue = extractGuitarArtifacts(events)
       .map((a) => ({ a, start: (warpBeat(a.beat, resolved) * 60) / resolved.tempo }))
       .sort((a, b) => a.start - b.start);
-    const artIdx = this.artifactQueue.findIndex((q) => q.start >= this.scheduledUntil);
+    this.seekQueue(this.scheduledUntil);
+  }
+
+  private seekQueue(seconds: number): void {
+    const index = this.queue.findIndex((q) => q.start >= seconds);
+    this.nextIndex = index < 0 ? this.queue.length : index;
+    const artIdx = this.artifactQueue.findIndex((q) => q.start >= seconds);
     this.nextArtifactIndex = artIdx < 0 ? this.artifactQueue.length : artIdx;
   }
 
   stop(): void {
     if (this.timer !== undefined) window.clearInterval(this.timer);
     this.timer = undefined;
+    this.scheduledUntil = 0;
+    this.looped = 0;
+    this.jumpAt = -1;
+    this.jumpShift = 0;
+    this.nextIndex = 0;
+    this.nextArtifactIndex = 0;
     try {
       this.track?.stop();
     } catch {
