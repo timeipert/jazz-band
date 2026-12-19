@@ -69,18 +69,48 @@ function buildKnobGrid<K extends string>(
   return grid;
 }
 
-const AMP_KNOBS: KnobSpec<"drive" | "bass" | "mid" | "treble" | "tone" | "wah" | "phaser" | "spring" | "chorus" | "artifacts">[] = [
-  { key: "drive", label: "Drive", min: 0, max: 100, unit: "%" },
-  { key: "bass", label: "Bass", min: -12, max: 12, unit: " dB" },
-  { key: "mid", label: "Mid", min: -12, max: 12, unit: " dB" },
-  { key: "treble", label: "Treble", min: -12, max: 12, unit: " dB" },
-  { key: "tone", label: "Tone knob", min: 0, max: 100, unit: "%" },
-  { key: "wah", label: "Auto-Wah", min: 0, max: 100, unit: "%", help: "Mu-Tron style envelope wah sweep on each stab" },
-  { key: "phaser", label: "Phaser", min: 0, max: 100, unit: "%" },
-  { key: "spring", label: "Spring", min: 0, max: 100, unit: "%" },
-  { key: "chorus", label: "Chorus", min: 0, max: 100, unit: "%" },
-  { key: "artifacts", label: "Fret & slide noise", min: 0, max: 100, unit: "%", help: "Finger slides & muted strums (guitars only)" },
+const AMP_SECTIONS: { title: string; knobs: KnobSpec<"drive" | "bass" | "mid" | "treble" | "tone" | "wah" | "phaser" | "spring" | "chorus" | "artifacts">[] }[] = [
+  {
+    title: "Amp & Tone",
+    knobs: [
+      { key: "drive", label: "Drive", min: 0, max: 100, unit: "%" },
+      { key: "bass", label: "Bass", min: -12, max: 12, unit: " dB" },
+      { key: "mid", label: "Mid", min: -12, max: 12, unit: " dB" },
+      { key: "treble", label: "Treble", min: -12, max: 12, unit: " dB" },
+      { key: "tone", label: "Tone knob", min: 0, max: 100, unit: "%" },
+    ],
+  },
+  {
+    title: "Pedals & Space",
+    knobs: [
+      { key: "wah", label: "Auto-Wah", min: 0, max: 100, unit: "%", help: "Mu-Tron style envelope wah sweep on each stab" },
+      { key: "phaser", label: "Phaser", min: 0, max: 100, unit: "%" },
+      { key: "chorus", label: "Chorus", min: 0, max: 100, unit: "%" },
+      { key: "spring", label: "Spring", min: 0, max: 100, unit: "%" },
+    ],
+  },
+  {
+    title: "Playing Detail",
+    knobs: [
+      { key: "artifacts", label: "Fret & slide noise", min: 0, max: 100, unit: "%", help: "Finger slides & muted strums (guitars only)" },
+    ],
+  },
 ];
+
+function buildSections<K extends string>(
+  sections: { title: string; knobs: KnobSpec<K>[] }[],
+  values: Record<K, number>,
+  defaults: Record<K, number>,
+  onChange: () => void,
+): HTMLDivElement {
+  const wrap = element("div", "amp-sections");
+  for (const sec of sections) {
+    const box = element("div", "amp-section");
+    box.append(element("div", "amp-sec-title", sec.title), buildKnobGrid(sec.knobs, values, defaults, onChange));
+    wrap.append(box);
+  }
+  return wrap;
+}
 
 export function createGuitarAmpPanel(
   container: HTMLElement,
@@ -170,15 +200,15 @@ export function createGuitarAmpPanel(
 
     routing.append(packLabel, cabLabel, autoLabel, keysLabel);
 
-    const grid = buildKnobGrid(AMP_KNOBS, settings, defaultGuitarRig(), ampChange);
+    const sections = buildSections(AMP_SECTIONS, settings, defaultGuitarRig(), ampChange);
 
     const hint = element(
       "p",
       "hint",
-      "Live Tube Drive, 3-band EQ, synthetic Speaker Cabinet IR, Spring Reverb & Chorus for Jazz Guitar and E-Piano/CP80/Organ. Fret noise applies only to guitars.",
+      "Live Tube Drive, 3-band EQ, Auto-Wah, 4-stage Phaser, Speaker Cabinet IR, Spring & Chorus for Guitars and Keys.",
     );
 
-    card.append(head, routing, grid, hint);
+    card.append(head, routing, sections, hint);
     container.replaceChildren(card);
   }
 
@@ -186,12 +216,24 @@ export function createGuitarAmpPanel(
   return { render };
 }
 
-const MASTER_KNOBS: KnobSpec<"glue" | "tape" | "warmth" | "air" | "width">[] = [
-  { key: "glue", label: "Bus Glue", min: 0, max: 100, unit: "%", help: "Master bus compression" },
-  { key: "tape", label: "Tape Warmth", min: 0, max: 100, unit: "%", help: "Subtle analog tape saturation" },
-  { key: "warmth", label: "Low Warmth", min: -6, max: 6, step: 0.5, unit: " dB" },
-  { key: "air", label: "Air", min: -6, max: 6, step: 0.5, unit: " dB" },
-  { key: "width", label: "Stereo Width", min: 0, max: 150, unit: "%", help: "Mid/Side stereo width (keeps bass centered)" },
+const MASTER_SECTIONS: { title: string; knobs: KnobSpec<"glue" | "tape" | "drumPunch" | "warmth" | "air" | "width" | "room">[] }[] = [
+  {
+    title: "Bus & Dynamics",
+    knobs: [
+      { key: "glue", label: "Bus Glue", min: 0, max: 100, unit: "%", help: "Master bus compression" },
+      { key: "tape", label: "Tape Warmth", min: 0, max: 100, unit: "%", help: "Subtle analog tape saturation" },
+      { key: "drumPunch", label: "Drum Punch", min: 0, max: 100, unit: "%", help: "Drum bus FET compression & snare/kick transient snap" },
+    ],
+  },
+  {
+    title: "Tone & Room",
+    knobs: [
+      { key: "warmth", label: "Low Warmth", min: -6, max: 6, step: 0.5, unit: " dB" },
+      { key: "air", label: "Air", min: -6, max: 6, step: 0.5, unit: " dB" },
+      { key: "width", label: "Stereo Width", min: 0, max: 150, unit: "%", help: "Mid/Side stereo width (keeps bass centered)" },
+      { key: "room", label: "Room Mic", min: 0, max: 100, unit: "%", help: "Short stereo early-reflection studio ambience" },
+    ],
+  },
 ];
 
 export function createMasteringPanel(
@@ -218,14 +260,14 @@ export function createMasteringPanel(
     }
     head.append(presets);
 
-    const grid = buildKnobGrid(MASTER_KNOBS, settings, defaultMastering(), onChange);
+    const sections = buildSections(MASTER_SECTIONS, settings, defaultMastering(), onChange);
     const hint = element(
       "p",
       "hint",
-      "Applies across the whole band: <30 Hz sub-cut, M/S stereo width, drum & master bus glue compression, subtle tape saturation, reverb EQ return, and safety limiter.",
+      "Applies across the whole band: <30 Hz sub-cut, M/S stereo width, stereo room mic, drum punch, master glue, tape saturation & safety limiter.",
     );
 
-    card.append(head, grid, hint);
+    card.append(head, sections, hint);
     container.replaceChildren(card);
   }
 

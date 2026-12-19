@@ -3,29 +3,31 @@
 
 export interface MasteringSettings {
   preset: MasteringPreset;
-  glue: number;    // 0..100 % bus compression amount
-  tape: number;    // 0..100 % analog tape harmonic warmth
-  warmth: number;  // -6..+6 dB low-shelf @ 110 Hz
-  air: number;     // -6..+6 dB high-shelf @ 9.5 kHz
-  width: number;   // 0..150 % M/S stereo width (100 = normal)
+  glue: number;       // 0..100 % bus compression amount
+  tape: number;       // 0..100 % analog tape harmonic warmth
+  warmth: number;     // -6..+6 dB low-shelf @ 110 Hz
+  air: number;        // -6..+6 dB high-shelf @ 9.5 kHz
+  width: number;      // 0..150 % M/S stereo width (100 = normal)
+  room: number;       // 0..100 % stereo room mic early reflections
+  drumPunch: number;  // 0..100 % drum bus punch & transient snap
 }
 
 export const MASTERING_PRESETS = {
   "jazz-club": {
     label: "Jazz Club (Warm)",
-    values: { glue: 50, tape: 42, warmth: 1.5, air: 1, width: 108 },
+    values: { glue: 50, tape: 42, warmth: 1.5, air: 1, width: 108, room: 45, drumPunch: 40 },
   },
   "studio-tape": {
     label: "Studio Tape",
-    values: { glue: 62, tape: 68, warmth: 2.5, air: -0.5, width: 96 },
+    values: { glue: 62, tape: 68, warmth: 2.5, air: -0.5, width: 96, room: 35, drumPunch: 55 },
   },
   "modern-punch": {
     label: "Modern Punch",
-    values: { glue: 68, tape: 30, warmth: 1, air: 2.5, width: 120 },
+    values: { glue: 68, tape: 30, warmth: 1, air: 2.5, width: 120, room: 65, drumPunch: 80 },
   },
   transparent: {
     label: "Transparent",
-    values: { glue: 0, tape: 0, warmth: 0, air: 0, width: 100 },
+    values: { glue: 0, tape: 0, warmth: 0, air: 0, width: 100, room: 20, drumPunch: 0 },
   },
 } as const;
 export type MasteringPreset = keyof typeof MASTERING_PRESETS;
@@ -50,6 +52,8 @@ export function normalizeMastering(raw: unknown): MasteringSettings {
     warmth: typeof r.warmth === "number" ? clamp(r.warmth, -6, 6) : base.warmth,
     air: typeof r.air === "number" ? clamp(r.air, -6, 6) : base.air,
     width: typeof r.width === "number" ? clamp(r.width, 0, 150) : base.width,
+    room: typeof r.room === "number" ? clamp(r.room, 0, 100) : base.room,
+    drumPunch: typeof r.drumPunch === "number" ? clamp(r.drumPunch, 0, 100) : base.drumPunch,
   };
 }
 

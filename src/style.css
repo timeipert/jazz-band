@@ -744,14 +744,21 @@ ul.plain, ol.plain { padding-left: 1.2rem; margin: 0.4rem 0; }
 .solo-timing .controls { margin: 0; }
 
 /* Studio Hardware Racks inside Mixer (Amp/Cab + Mastering Bus) */
-.mix-racks { display: grid; grid-template-columns: repeat(auto-fit, minmax(25rem, 1fr)); gap: 0.9rem; align-items: start; }
-.amp-rack { display: grid; gap: 0.75rem; border-radius: 12px; padding: 0.85rem 1rem; border-top: 3px solid var(--harmony-accent); }
+.mix-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem 1rem; margin-bottom: 0.75rem; }
+.mix-title-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.9rem; }
+.mix-title-group h2 { margin: 0; border: 0; padding: 0; }
+.mix-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.mix-actions button { border-radius: 999px; padding: 0.28rem 0.78rem; font-size: 0.82rem; font-weight: 500; }
+.mix-actions button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+
+.mix-racks { display: grid; grid-template-columns: repeat(auto-fit, minmax(25rem, 1fr)); gap: 0.95rem; align-items: start; margin-top: 1rem; }
+.amp-rack { display: grid; gap: 0.8rem; border-radius: 12px; padding: 0.9rem 1.05rem; border-top: 3px solid var(--harmony-accent); box-shadow: 0 2px 10px color-mix(in srgb, var(--fg) 5%, transparent); }
 #masteringPanel .amp-rack { border-top-color: var(--accent); }
-.amp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem 0.8rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--faint); }
-.amp-head h3 { margin: 0; font-size: 0.95rem; font-weight: 600; }
-.amp-presets { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-.amp-presets .preset-chip { font-size: 0.74rem; padding: 0.2rem 0.6rem; border-radius: 999px; background: var(--surface-2); }
-.amp-presets .preset-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.amp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem 0.8rem; padding-bottom: 0.55rem; border-bottom: 1px solid var(--faint); }
+.amp-head h3 { margin: 0; font-size: 0.96rem; font-weight: 600; }
+.amp-presets { display: flex; flex-wrap: wrap; gap: 0.32rem; }
+.amp-presets .preset-chip { font-size: 0.74rem; padding: 0.22rem 0.65rem; border-radius: 999px; background: var(--surface-2); transition: background 120ms, border-color 120ms; }
+.amp-presets .preset-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 35%, transparent); }
 .amp-routing {
   display: flex;
   flex-wrap: wrap;
@@ -761,10 +768,20 @@ ul.plain, ol.plain { padding-left: 1.2rem; margin: 0.4rem 0; }
   background: var(--surface-2);
   border: 1px solid var(--faint);
   border-radius: 8px;
-  padding: 0.45rem 0.65rem;
+  padding: 0.48rem 0.7rem;
 }
 .amp-routing label { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--muted); }
 .amp-routing select { font-size: 0.8rem; }
+.amp-sections { display: grid; gap: 0.72rem; }
+.amp-section { display: grid; gap: 0.4rem; }
+.amp-sec-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding-left: 0.15rem;
+}
 .amp-knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.5rem; }
 .amp-knob {
   display: grid;
@@ -773,11 +790,13 @@ ul.plain, ol.plain { padding-left: 1.2rem; margin: 0.4rem 0; }
   background: var(--surface-2);
   border: 1px solid var(--faint);
   border-radius: 8px;
-  padding: 0.42rem 0.6rem;
+  padding: 0.44rem 0.62rem;
+  transition: border-color 120ms;
 }
+.amp-knob:hover, .amp-knob:focus-within { border-color: color-mix(in srgb, var(--accent) 50%, var(--faint)); }
 .amp-knob-top { display: flex; justify-content: space-between; gap: 0.4rem; }
 .amp-knob-top span { font-weight: 500; }
 .amp-knob-top output { font-variant-numeric: tabular-nums; color: var(--fg); font-weight: 600; }
-.amp-knob input[type="range"] { width: 100%; margin: 0; }
+.amp-knob input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
 .amp-rack .hint { margin: 0; font-size: 0.78rem; }
 .solo-timing input[type="number"] { width: 5.5rem; }

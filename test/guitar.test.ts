@@ -133,11 +133,13 @@ describe("guitar fretboard and voicings", () => {
     const m = defaultMastering();
     expect(m.preset).toBe("jazz-club");
     expect(Object.keys(MASTERING_PRESETS)).toEqual(["jazz-club", "studio-tape", "modern-punch", "transparent"]);
-    const norm = normalizeMastering({ preset: "unknown", glue: 999, width: -10, warmth: 9 });
+    const norm = normalizeMastering({ preset: "unknown", glue: 999, width: -10, warmth: 9, room: 140, drumPunch: -20 });
     expect(norm.preset).toBe("jazz-club");
     expect(norm.glue).toBe(100);
     expect(norm.width).toBe(0);
     expect(norm.warmth).toBe(6);
+    expect(norm.room).toBe(100);
+    expect(norm.drumPunch).toBe(0);
 
     const mix = defaultMix();
     expect(mix.autoGain).toBe(true);

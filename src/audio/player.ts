@@ -529,29 +529,30 @@ export class Player {
       ballad: 1.25,
     };
     this.reverbStyleScale = scales[feel];
-    const now = this.context.currentTime;
-    if (this.roomGain) {
-      this.roomGain.gain.setTargetAtTime(feel === "funk" ? 0.32 : feel === "ballad" ? 0.16 : 0.22, now, 0.03);
-    }
-    if (this.drumsComp && this.drumsMakeup) {
-      if (feel === "funk") {
-        this.drumsComp.threshold.setTargetAtTime(-22, now, 0.03);
-        this.drumsComp.ratio.setTargetAtTime(4.5, now, 0.03);
-        this.drumsComp.knee.setTargetAtTime(5, now, 0.03);
-        this.drumsComp.attack.setTargetAtTime(0.008, now, 0.03);
-        this.drumsComp.release.setTargetAtTime(0.065, now, 0.03);
-        this.drumsMakeup.gain.setTargetAtTime(1.22, now, 0.03);
-      } else {
-        this.drumsComp.threshold.setTargetAtTime(-15, now, 0.03);
-        this.drumsComp.ratio.setTargetAtTime(3, now, 0.03);
-        this.drumsComp.knee.setTargetAtTime(6, now, 0.03);
-        this.drumsComp.attack.setTargetAtTime(0.012, now, 0.03);
-        this.drumsComp.release.setTargetAtTime(0.11, now, 0.03);
-        this.drumsMakeup.gain.setTargetAtTime(1.0, now, 0.03);
-      }
-    }
+    this.syncRoomAndDrums();
     this.applyReverbSends();
     if (changed) this.syncKeysRoute();
+  }
+
+  private syncRoomAndDrums(): void {
+    const now = this.context.currentTime;
+    const feel = this.currentFeel;
+    const roomPct = this.masteringSettings.room / 100;
+    const styleRoom = feel === "funk" ? 0.62 : feel === "ballad" ? 0.36 : 0.48;
+    if (this.roomGain) {
+      this.roomGain.gain.setTargetAtTime(roomPct * styleRoom, now, 0.03);
+    }
+    const punch = this.masteringSettings.drumPunch / 100;
+    if (this.drumsComp && this.drumsMakeup) {
+      const baseThresh = feel === "funk" ? -16 : -12;
+      const baseRatio = feel === "funk" ? 2.6 : 2.0;
+      this.drumsComp.threshold.setTargetAtTime(baseThresh - punch * 11, now, 0.03);
+      this.drumsComp.ratio.setTargetAtTime(baseRatio + punch * 3.0, now, 0.03);
+      this.drumsComp.knee.setTargetAtTime(feel === "funk" ? 5 : 6, now, 0.03);
+      this.drumsComp.attack.setTargetAtTime(feel === "funk" ? 0.008 : 0.012, now, 0.03);
+      this.drumsComp.release.setTargetAtTime(feel === "funk" ? 0.065 : 0.11, now, 0.03);
+      this.drumsMakeup.gain.setTargetAtTime(1 + punch * (feel === "funk" ? 0.32 : 0.2), now, 0.03);
+    }
   }
 
   private applyReverbSends(): void {
@@ -768,10 +769,11 @@ export class Player {
     this.syncKeysRoute();
   }
 
-  /** Updates master bus glue, tape warmth, M/S width, and tone live. */
+  /** Updates master bus glue, tape warmth, M/S width, room mic, drum punch, and tone live. */
   setMastering(settings: MasteringSettings): void {
     this.masteringSettings = settings;
     this.mastering?.apply(settings);
+    this.syncRoomAndDrums();
   }
 
   private async loadFatboyWithFallback(sfName: string, destination: AudioNode, volume: number): Promise<Smplr> {
@@ -1137,10 +1139,12 @@ export class Player {
         velocity = Math.max(1, Math.min(127, Math.round(velocity * velJitter)));
       } else if ((piece === "snare" || piece === "snareGhost") && this.snareSnapEq) {
         const norm = Math.max(0, Math.min(1, (e.velocity - 24) / 76));
-        this.snareSnapEq.gain.setTargetAtTime(-2 + norm * 6.5, Math.max(this.context.currentTime, time), 0.003);
+        const punchScale = 0.4 + (this.masteringSettings.drumPunch / 100) * 0.9;
+        this.snareSnapEq.gain.setTargetAtTime((-2 + norm * 6.5) * punchScale, Math.max(this.context.currentTime, time), 0.003);
       } else if (piece === "kick" && this.kickPunchEq) {
         const norm = Math.max(0, Math.min(1, (e.velocity - 40) / 60));
-        this.kickPunchEq.gain.setTargetAtTime(-1 + norm * 4.5, Math.max(this.context.currentTime, time), 0.003);
+        const punchScale = 0.4 + (this.masteringSettings.drumPunch / 100) * 0.9;
+        this.kickPunchEq.gain.setTargetAtTime((-1 + norm * 4.5) * punchScale, Math.max(this.context.currentTime, time), 0.003);
       }
 
       if (straight && this.currentFeel === "funk") {
