@@ -1,7 +1,7 @@
 // Browser playback of a performance with sampled instruments (smplr, Web Audio).
 // Samples are fetched at runtime from the public smplr sample hosts.
 
-import { CacheStorage, ElectricPiano, Mallet, Smolken, Soundfont, SplendidGrandPiano, Versilian } from "smplr";
+import { CacheStorage, DrumMachine, ElectricPiano, Mallet, Smolken, Soundfont, SplendidGrandPiano, Versilian } from "smplr";
 import type { Smplr, Storage } from "smplr";
 import { buildTempoMap, eventTime, unwarpBeat, warpBeat } from "../engine/timing";
 import type { TimingOptions } from "../engine/timing";
@@ -264,6 +264,9 @@ export class Player {
   private soloists: Partial<Record<Soloist, Smplr>> = {};
   private soloist?: Smplr;
   private kits: Partial<Record<DrumChannel, Smplr>> = {};
+  private funkKits: Partial<Record<DrumChannel, DrumMachine>> = {};
+  private funkDrumNames: Partial<Record<DrumPiece, string>> = {};
+  private funkKitLoading?: Promise<void>;
   private timer?: number;
   /** Sum of all instruments before mastering. */
   private master?: GainNode;
@@ -571,9 +574,67 @@ export class Player {
       ballad: 1.25,
     };
     this.reverbStyleScale = scales[feel];
+    if (feel === "funk") void this.ensureFunkKit();
     this.syncRoomAndDrums();
     this.applyReverbSends();
     if (changed) this.syncKeysRoute();
+  }
+
+  /** Lazily loads the bone-dry LinnDrum LM-2 kit (via smplr DrumMachine) for tight funk/Louis Cole drums. */
+  private ensureFunkKit(): Promise<void> {
+    if (this.funkKitLoading) return this.funkKitLoading;
+    if (!this.strips.drums) return Promise.resolve();
+    this.funkKitLoading = (async () => {
+      try {
+        const destOf = (ch: DrumChannel): AudioNode =>
+          ch === "hihat"
+            ? (this.hihatDynamicLpf ?? this.strips.hihat!.input)
+            : ch === "snare"
+              ? (this.snareSnapEq ?? this.strips.snare!.input)
+              : ch === "kick"
+                ? (this.kickPunchEq ?? this.strips.kick!.input)
+                : this.strips[ch]!.input;
+
+        const created: Partial<Record<DrumChannel, DrumMachine>> = {};
+        await Promise.all(
+          DRUM_CHANNELS.map(async (ch) => {
+            const dm = DrumMachine(this.context, {
+              instrument: "LM-2",
+              volume: LEVEL.drums,
+              destination: destOf(ch),
+              storage: this.storage,
+            });
+            await dm.ready;
+            created[ch] = dm;
+          }),
+        );
+        const ref = created.kick ?? created.snare;
+        const pool = ref ? [...ref.getGroupNames(), ...ref.getSampleNames()] : [];
+        const pick = (patterns: RegExp[], fallback: string) => {
+          for (const re of patterns) {
+            const hit = pool.find((n) => re.test(n));
+            if (hit) return hit;
+          }
+          return fallback;
+        };
+        this.funkDrumNames = {
+          kick: pick([/^kick$/i, /kick/i], "kick"),
+          snare: pick([/^snare-m$/i, /^snare$/i, /snare/i], "snare"),
+          snareGhost: pick([/^snare-l$/i, /snare/i], "snare"),
+          crossStick: pick([/rim|sidestick|stick/i, /clap/i, /snare/i], "snare"),
+          hihat: pick([/hihat.*clos/i, /closed/i, /hh.*c/i, /hihat/i], "hihat"),
+          hihatFoot: pick([/hihat.*clos/i, /closed/i, /hh.*c/i, /hihat/i], "hihat"),
+          ride: pick([/ride/i, /crash/i], "ride"),
+          rideBell: pick([/bell|ride/i, /crash/i], "ride"),
+          crash: pick([/crash/i, /ride/i], "crash"),
+        };
+        this.funkKits = created;
+      } catch {
+        // Offline or unreachable host: keep choked Versilian kit seamlessly.
+        this.funkKitLoading = undefined;
+      }
+    })();
+    return this.funkKitLoading;
   }
 
   private syncRoomAndDrums(): void {
@@ -1270,6 +1331,7 @@ export class Player {
     this.bass?.stop();
     this.soloist?.stop();
     for (const kit of Object.values(this.kits)) kit?.stop();
+    for (const kit of Object.values(this.funkKits)) kit?.stop();
   }
 
   private schedule(e: NoteEvent, time: number, duration: number): void {
@@ -1320,6 +1382,20 @@ export class Player {
       } else {
         // Suspended-cymbal stand-ins ring very long at fast tempos; cap ride hits gently.
         drumDuration = piece === "ride" ? 0.9 : piece === "rideBell" ? 1.0 : undefined;
+      }
+
+      const funkKit = this.currentFeel === "funk" ? this.funkKits[map.channel] : undefined;
+      if (funkKit) {
+        const noteName = this.funkDrumNames[piece] ?? piece;
+        const openHat = piece === "hihat" && e.duration >= 0.35;
+        const openCandidate = openHat ? funkKit.getGroupNames().concat(funkKit.getSampleNames()).find((n) => /hihat.*open|open/i.test(n)) : undefined;
+        funkKit.start({
+          note: openCandidate ?? noteName,
+          velocity,
+          time,
+          ...(drumDuration !== undefined ? { duration: drumDuration } : {}),
+        });
+        return;
       }
 
       this.kits[map.channel]?.start({
