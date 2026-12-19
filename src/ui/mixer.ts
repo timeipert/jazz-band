@@ -50,46 +50,6 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
   let selected: ChannelId = "chords";
   let eqStatusText = "";
 
-  const eqCurveSvg = (eq: ChannelSettings["eq"]) => {
-    const svgNS = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("viewBox", "0 0 180 54");
-    svg.setAttribute("class", "eq-curve");
-    const grid = document.createElementNS(svgNS, "line");
-    grid.setAttribute("x1", "0");
-    grid.setAttribute("x2", "180");
-    grid.setAttribute("y1", "27");
-    grid.setAttribute("y2", "27");
-    grid.setAttribute("stroke", "currentColor");
-    grid.setAttribute("stroke-opacity", "0.18");
-    grid.setAttribute("stroke-dasharray", "2 3");
-    svg.append(grid);
-    const pts: string[] = [];
-    for (let i = 0; i <= 36; i++) {
-      const t = i / 36;
-      const f = 25 * Math.pow(640, t); // 25 Hz .. 16 kHz log scale
-      let db = 0;
-      if (eq.hpf > 15) {
-        const ratio = eq.hpf / f;
-        db -= 10 * Math.log10(1 + Math.pow(ratio, 4));
-      }
-      db += eq.low / (1 + Math.pow(f / 140, 2));
-      db += eq.mid * Math.exp(-Math.pow(Math.log2(f / 420) * 1.15, 2));
-      db += eq.high / (1 + Math.pow(4800 / f, 2));
-      const y = Math.max(3, Math.min(51, 27 - db * 1.75));
-      pts.push(`${(t * 180).toFixed(1)},${y.toFixed(1)}`);
-    }
-    const line = document.createElementNS(svgNS, "polyline");
-    line.setAttribute("points", pts.join(" "));
-    line.setAttribute("fill", "none");
-    line.setAttribute("stroke", "var(--accent)");
-    line.setAttribute("stroke-width", "2");
-    line.setAttribute("stroke-linecap", "round");
-    line.setAttribute("stroke-linejoin", "round");
-    svg.append(line);
-    return svg;
-  };
-
   function fader(id: ChannelId | "master", name: string, get: () => number, set: (value: number) => void) {
     const value = get();
     const output = element("output", "mix-db", decibels(value));
@@ -205,11 +165,33 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
     const channel = mix.channels[selected];
     const fb = fallback.channels[selected];
     const label = CHANNELS.find((c) => c.id === selected)?.label ?? selected;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const W = 520;
+    const H = 104;
+    const MIN_F = 25;
+    const MAX_F = 16000;
+    const LOG_SPAN = Math.log(MAX_F / MIN_F);
+    const fx = (f: number) => (Math.log(Math.max(MIN_F, Math.min(MAX_F, f)) / MIN_F) / LOG_SPAN) * W;
+    const xf = (x: number) => MIN_F * Math.exp((Math.max(0, Math.min(W, x)) / W) * LOG_SPAN);
+    const dby = (db: number) => Math.max(8, Math.min(H - 8, H / 2 - db * 3.2));
+    const ydb = (y: number) => Math.max(-12, Math.min(12, Math.round(((H / 2 - y) / 3.2) * 2) / 2));
 
     const panel = element("div", "mix-inspector");
-    const eqBlock = element("div", "mix-inspector-eq");
-    const eqHead = element("div", "mix-inspector-head");
-    const title = element("strong", "", `${label} EQ`);
+
+    // Top bar: quick channel pills + Auto EQ / Reset EQ
+    const head = element("div", "eq-topbar");
+    const pills = element("div", "eq-ch-pills");
+    for (const c of CHANNELS) {
+      if (!showParts && isDrumPart(c.id)) continue;
+      const b = element("button", "eq-ch-pill", c.label);
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(c.id === selected));
+      b.addEventListener("click", () => {
+        selected = c.id;
+        render();
+      });
+      pills.append(b);
+    }
     const eqBtns = element("div", "eq-head-actions");
     const eqNote = element("span", "hint eq-status", eqStatusText);
     const autoEq = element("button", "eq-reset", "Auto EQ");
@@ -217,12 +199,13 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
     autoEq.title = "Analyze live channel spectra (or apply optimal style defaults) to remove mud";
     autoEq.addEventListener("click", () => {
       const count = callbacks?.onAutoEq?.() ?? 0;
-      eqStatusText = count > 0 ? `Auto EQ: ${count} ch analyzed` : "Auto EQ: style preset";
+      eqStatusText = count > 0 ? `${count} ch live` : "preset";
       render();
       onChange();
     });
-    const resetEq = element("button", "eq-reset", "Reset EQ");
+    const resetEq = element("button", "eq-reset", "Reset");
     resetEq.type = "button";
+    resetEq.title = `Reset ${label} EQ to default`;
     resetEq.addEventListener("click", () => {
       channel.eq = { ...fb.eq };
       eqStatusText = "";
@@ -230,25 +213,143 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
       onChange();
     });
     eqBtns.append(eqNote, autoEq, resetEq);
-    eqHead.append(title, eqBtns);
+    head.append(pills, eqBtns);
 
-    let curveHolder = element("div", "eq-curve-wrap");
-    const refreshCurve = () => curveHolder.replaceChildren(eqCurveSvg(channel.eq));
-    refreshCurve();
+    // Interactive graph
+    const graphWrap = element("div", "eq-graph-wrap");
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("class", "eq-interactive-svg");
+    svg.setAttribute("aria-label", `${label} EQ interactive curve`);
 
-    const controls = element("div", "mix-inspector-sliders");
+    const makeEl = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string>) => {
+      const node = document.createElementNS(svgNS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      return node;
+    };
+
+    // Subtle grid lines (dB & Hz)
+    for (const db of [-6, 0, 6]) {
+      const y = String(dby(db));
+      svg.append(makeEl("line", { x1: "0", x2: String(W), y1: y, y2: y, stroke: "currentColor", "stroke-opacity": db === 0 ? "0.28" : "0.1", "stroke-dasharray": db === 0 ? "" : "2 4" }));
+    }
+    for (const [f, txt] of [[50, "50"], [150, "150"], [500, "500"], [1000, "1k"], [3000, "3k"], [10000, "10k"]] as const) {
+      const x = fx(f).toFixed(1);
+      svg.append(makeEl("line", { x1: x, x2: x, y1: "0", y2: String(H), stroke: "currentColor", "stroke-opacity": "0.08" }));
+      const t = makeEl("text", { x: String(Number(x) + 3), y: String(H - 4), fill: "currentColor", "fill-opacity": "0.42", "font-size": "9" });
+      t.textContent = txt;
+      svg.append(t);
+    }
+
+    const fillPath = makeEl("path", { fill: "var(--accent)", "fill-opacity": "0.16", stroke: "none" });
+    const curvePath = makeEl("path", { fill: "none", stroke: "var(--accent)", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const hpfLine = makeEl("line", { y1: "0", y2: String(H), stroke: "#f59e0b", "stroke-width": "1.2", "stroke-dasharray": "3 3", "stroke-opacity": "0.65" });
+    svg.append(fillPath, curvePath, hpfLine);
+
     const fmtDb = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
     const fmtHz = (v: number) => (v <= 0 ? "off" : `${Math.round(v)} Hz`);
-    const mk = (lbl: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, fmt: (v: number) => string, def: number) =>
-      eqKnob(label, lbl, min, max, step, get, (v) => { set(v); refreshCurve(); }, fmt, def);
+    const readouts = element("div", "eq-readouts");
+    const chipHpf = element("span", "eq-chip");
+    const chipLow = element("span", "eq-chip");
+    const chipMid = element("span", "eq-chip");
+    const chipHi = element("span", "eq-chip");
+    readouts.append(chipHpf, chipLow, chipMid, chipHi);
 
-    controls.append(
-      mk("HPF", 0, 500, 10, () => channel.eq.hpf, (v) => (channel.eq.hpf = v), fmtHz, fb.eq.hpf),
-      mk("Low", -12, 12, 0.5, () => channel.eq.low, (v) => (channel.eq.low = v), fmtDb, fb.eq.low),
-      mk("Mid", -12, 12, 0.5, () => channel.eq.mid, (v) => (channel.eq.mid = v), fmtDb, fb.eq.mid),
-      mk("High", -12, 12, 0.5, () => channel.eq.high, (v) => (channel.eq.high = v), fmtDb, fb.eq.high),
-    );
-    eqBlock.append(eqHead, curveHolder, controls);
+    const handleSpec: { key: "hpf" | "low" | "mid" | "high"; color: string; x: () => number; y: () => number; reset: () => void }[] = [
+      { key: "hpf", color: "#f59e0b", x: () => (channel.eq.hpf > 15 ? fx(channel.eq.hpf) : 6), y: () => H / 2, reset: () => (channel.eq.hpf = fb.eq.hpf) },
+      { key: "low", color: "#38bdf8", x: () => fx(110), y: () => dby(channel.eq.low), reset: () => (channel.eq.low = fb.eq.low) },
+      { key: "mid", color: "#a78bfa", x: () => fx(420), y: () => dby(channel.eq.mid), reset: () => (channel.eq.mid = fb.eq.mid) },
+      { key: "high", color: "#34d399", x: () => fx(5200), y: () => dby(channel.eq.high), reset: () => (channel.eq.high = fb.eq.high) },
+    ];
+    const handles = new Map<string, SVGCircleElement>();
+
+    const updateVisuals = () => {
+      const eq = channel.eq;
+      const pts: string[] = [];
+      for (let i = 0; i <= 64; i++) {
+        const t = i / 64;
+        const f = MIN_F * Math.pow(MAX_F / MIN_F, t);
+        let db = 0;
+        if (eq.hpf > 15) {
+          const ratio = eq.hpf / f;
+          db -= 10 * Math.log10(1 + Math.pow(ratio, 4));
+        }
+        db += eq.low / (1 + Math.pow(f / 140, 2));
+        db += eq.mid * Math.exp(-Math.pow(Math.log2(f / 420) * 1.15, 2));
+        db += eq.high / (1 + Math.pow(4800 / f, 2));
+        pts.push(`${(t * W).toFixed(1)},${dby(db).toFixed(1)}`);
+      }
+      curvePath.setAttribute("d", `M ${pts.join(" L ")}`);
+      fillPath.setAttribute("d", `M 0,${H / 2} L ${pts.join(" L ")} L ${W},${H / 2} Z`);
+      const hx = eq.hpf > 15 ? fx(eq.hpf) : -10;
+      hpfLine.setAttribute("x1", String(hx));
+      hpfLine.setAttribute("x2", String(hx));
+      for (const h of handleSpec) {
+        const c = handles.get(h.key);
+        if (c) {
+          c.setAttribute("cx", h.x().toFixed(1));
+          c.setAttribute("cy", h.y().toFixed(1));
+        }
+      }
+      chipHpf.innerHTML = `<i style="background:#f59e0b"></i>HPF <b>${fmtHz(eq.hpf)}</b>`;
+      chipLow.innerHTML = `<i style="background:#38bdf8"></i>Low <b>${fmtDb(eq.low)}</b>`;
+      chipMid.innerHTML = `<i style="background:#a78bfa"></i>Mid <b>${fmtDb(eq.mid)}</b>`;
+      chipHi.innerHTML = `<i style="background:#34d399"></i>Hi <b>${fmtDb(eq.high)}</b>`;
+    };
+
+    const svgPoint = (e: PointerEvent) => {
+      const rect = svg.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * W,
+        y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * H,
+      };
+    };
+
+    for (const h of handleSpec) {
+      const circle = makeEl("circle", {
+        r: "6.5",
+        fill: h.color,
+        stroke: "var(--surface)",
+        "stroke-width": "2",
+        class: "eq-node",
+      }) as SVGCircleElement;
+      const titleEl = makeEl("title", {});
+      titleEl.textContent = h.key === "hpf" ? "Drag left/right to set HPF (double-click to reset)" : `Drag up/down to adjust ${h.key} (double-click to reset)`;
+      circle.append(titleEl);
+      circle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        circle.setPointerCapture(e.pointerId);
+        const onMove = (ev: PointerEvent) => {
+          const p = svgPoint(ev);
+          if (h.key === "hpf") {
+            const raw = Math.round(xf(p.x) / 10) * 10;
+            channel.eq.hpf = raw <= 20 ? 0 : Math.min(500, raw);
+          } else {
+            channel.eq[h.key] = ydb(p.y);
+          }
+          updateVisuals();
+          onChange();
+        };
+        const onUp = () => {
+          circle.removeEventListener("pointermove", onMove);
+          circle.removeEventListener("pointerup", onUp);
+          circle.removeEventListener("pointercancel", onUp);
+        };
+        circle.addEventListener("pointermove", onMove);
+        circle.addEventListener("pointerup", onUp);
+        circle.addEventListener("pointercancel", onUp);
+      });
+      circle.addEventListener("dblclick", () => {
+        h.reset();
+        updateVisuals();
+        onChange();
+      });
+      handles.set(h.key, circle);
+      svg.append(circle);
+    }
+
+    updateVisuals();
+    graphWrap.append(svg, readouts);
 
     const revBlock = element("div", "mix-inspector-rev");
     revBlock.append(
@@ -257,7 +358,9 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
       eqKnob("Master", "Decay", 15, 100, 1, () => mix.reverbDecay, (v) => (mix.reverbDecay = v), (v) => `${(0.25 + (v / 100) * 1.75).toFixed(2)}s`, fallback.reverbDecay),
     );
 
-    panel.append(eqBlock, revBlock);
+    const body = element("div", "eq-body");
+    body.append(graphWrap, revBlock);
+    panel.append(head, body);
     return panel;
   }
 
