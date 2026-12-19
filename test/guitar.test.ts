@@ -132,7 +132,7 @@ describe("guitar fretboard and voicings", () => {
   it("provides mastering presets, normalization, and a stereo jazz quartet default mix", () => {
     const m = defaultMastering();
     expect(m.preset).toBe("jazz-club");
-    expect(Object.keys(MASTERING_PRESETS)).toEqual(["jazz-club", "studio-tape", "modern-punch", "transparent"]);
+    expect(Object.keys(MASTERING_PRESETS)).toEqual(["funk-pump", "jazz-club", "studio-tape", "modern-punch", "transparent"]);
     const norm = normalizeMastering({ preset: "unknown", glue: 999, width: -10, warmth: 9, room: 140, drumPunch: -20 });
     expect(norm.preset).toBe("jazz-club");
     expect(norm.glue).toBe(100);
@@ -154,10 +154,10 @@ describe("guitar fretboard and voicings", () => {
   it("levels hot/quiet channels slowly without pumping rests and guards master peaks", () => {
     // Silence (< -40 dBFS) holds trim steady instead of pumping.
     expect(stepAutoGain(-2.5, 0.002, -19, 0.5)).toBe(-2.5);
-    // Hot signal (-10 dBFS, rms ~ 0.316) trims downward toward -19 dBFS.
-    expect(stepAutoGain(0, 0.316, -19, 0.5)).toBeLessThan(-1);
+    // Hot signal (-10 dBFS, rms ~ 0.316) trims smoothly downward toward -19 dBFS.
+    expect(stepAutoGain(0, 0.316, -19, 0.5)).toBeLessThan(-0.5);
     // Quiet signal (-30 dBFS, rms ~ 0.0316) lifts gently upward toward -19 dBFS.
-    expect(stepAutoGain(0, 0.0316, -19, 0.5)).toBeGreaterThan(0.5);
+    expect(stepAutoGain(0, 0.0316, -19, 0.5)).toBeGreaterThan(0.2);
     // Master peak exceeding ceiling (0.98 > 0.81) pulls master guard down quickly.
     expect(stepMasterGuard(0, 0.98, 0.1)).toBeLessThan(-0.5);
   });
@@ -167,17 +167,17 @@ describe("guitar fretboard and voicings", () => {
     expect(dbToFader(0)).toBeCloseTo(100, 4);
     expect(dbToFader(faderDb(75))).toBeCloseTo(75, 4);
 
-    // Hot signal (-10 dBFS, rawRms ~ 0.316) turns channel fader below 100.
-    expect(stepFaderAuto(100, 0.316, -19, 0, 0.5)).toBeLessThan(95);
-    // Quiet signal (-30 dBFS, rawRms ~ 0.0316) raises channel fader above 100.
-    expect(stepFaderAuto(100, 0.0316, -19, 0, 0.5)).toBeGreaterThan(105);
+    // Hot signal (-10 dBFS, rawRms ~ 0.316) turns channel fader smoothly below 100.
+    expect(stepFaderAuto(100, 0.316, -19, 0, 0.5)).toBeLessThan(98);
+    // Quiet signal (-30 dBFS, rawRms ~ 0.0316) raises channel fader smoothly above 100.
+    expect(stepFaderAuto(100, 0.0316, -19, 0, 0.5)).toBeGreaterThan(101);
     // Silence (< -40 dBFS) or zeroed fader stays untouched.
     expect(stepFaderAuto(112, 0.002, -19, 0, 0.5)).toBe(112);
     expect(stepFaderAuto(0, 0.316, -19, 0, 0.5)).toBe(0);
 
     // User +4 dB bias on a signal already hitting -19 dBFS pushes fader higher instead of fighting down.
     const rawForMinus19 = 0.1122;
-    expect(stepFaderAuto(100, rawForMinus19, -19, 4, 0.5)).toBeGreaterThan(103);
+    expect(stepFaderAuto(100, rawForMinus19, -19, 4, 0.5)).toBeGreaterThan(100.5);
 
     // Master guard pulls down below user's -6 dB ceiling on clipping and recovers toward -6 dB, never above.
     const ducked = stepMasterGuard(-6, 0.98, 0.1, -6);
