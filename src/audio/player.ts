@@ -564,7 +564,7 @@ export class Player {
     const changed = this.currentFeel !== feel;
     this.currentFeel = feel;
     const scales: Record<Feel, number> = {
-      funk: 0.18,
+      funk: 0.42,
       blues: 0.85,
       samba: 0.55,
       afro: 0.55,
@@ -643,13 +643,13 @@ export class Player {
     const roomPct = this.masteringSettings.room / 100;
     const styleRoom =
       feel === "funk"
-        ? 0.08
+        ? 0.22
         : feel === "samba" || feel === "afro"
-          ? 0.22
+          ? 0.26
           : feel === "bossa"
-            ? 0.30
+            ? 0.34
             : feel === "ballad"
-              ? 0.44
+              ? 0.46
               : 0.48;
     if (this.roomGain) {
       this.roomGain.gain.setTargetAtTime(roomPct * styleRoom, now, 0.03);
@@ -673,7 +673,7 @@ export class Player {
       const strip = this.strips[id];
       if (!strip) continue;
       const { reverb } = this.mix.channels[id];
-      const drumScale = isDrumPart(id) ? (this.currentFeel === "funk" ? 0 : channelGain(this.mix, "drums")) : 1;
+      const drumScale = isDrumPart(id) ? channelGain(this.mix, "drums") : 1;
       strip.send.gain.setTargetAtTime((reverb / 200) * this.reverbStyleScale * drumScale, now, 0.02);
     }
   }
@@ -765,7 +765,7 @@ export class Player {
       ramp(strip.eq.mid.gain, eq.mid);
       ramp(strip.eq.high.gain, eq.high);
       // A drum part's reverb also follows the drum channel it feeds and style dryness.
-      ramp(strip.send.gain, (reverb / 200) * this.reverbStyleScale * (isDrumPart(id) ? (this.currentFeel === "funk" ? 0 : channelGain(mix, "drums")) : 1));
+      ramp(strip.send.gain, (reverb / 200) * this.reverbStyleScale * (isDrumPart(id) ? channelGain(mix, "drums") : 1));
     }
   }
 
@@ -819,11 +819,11 @@ export class Player {
         strip.fader.gain.setTargetAtTime(g, now, 0.08);
         this.activeAuto[id] = true;
         if (isDrumPart(id)) {
-          const drumGain = this.currentFeel === "funk" ? 0 : channelGain(this.mix, "drums");
+          const drumGain = channelGain(this.mix, "drums");
           strip.send.gain.setTargetAtTime((this.mix.channels[id].reverb / 200) * this.reverbStyleScale * drumGain, now, 0.08);
         }
         if (id === "drums") {
-          const drumGain = this.currentFeel === "funk" ? 0 : channelGain(this.mix, "drums");
+          const drumGain = channelGain(this.mix, "drums");
           for (const part of DRUM_CHANNELS) {
             const pStrip = this.strips[part];
             if (pStrip) pStrip.send.gain.setTargetAtTime((this.mix.channels[part].reverb / 200) * this.reverbStyleScale * drumGain, now, 0.08);

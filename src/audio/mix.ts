@@ -68,13 +68,13 @@ export const DEFAULT_EQ: Record<ChannelId, ChannelEq> = {
 };
 
 const REVERB: Partial<Record<ChannelId, number>> = {
-  melody: 14,
-  you: 8,
-  chords: 10,
+  melody: 18,
+  you: 10,
+  chords: 14,
   bass: 0,
-  ride: 10,
-  snare: 8,
-  crash: 12,
+  ride: 12,
+  snare: 14,
+  crash: 14,
 };
 
 const PAN: Partial<Record<ChannelId, number>> = {
@@ -92,7 +92,7 @@ export function defaultMix(): MixSettings {
       { volume: 100, pan: PAN[id] ?? 0, reverb: REVERB[id] ?? 0, eq: { ...DEFAULT_EQ[id] }, mute: false, solo: false },
     ]),
   ) as Record<ChannelId, ChannelSettings>;
-  return { master: 100, autoGain: true, reverbLevel: 45, reverbDecay: 40, channels };
+  return { master: 100, autoGain: true, reverbLevel: 58, reverbDecay: 46, channels };
 }
 
 /** Reads stored settings; anything missing or out of range keeps the default. */

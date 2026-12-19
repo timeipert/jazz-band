@@ -15,7 +15,7 @@ export interface MasteringSettings {
 export const MASTERING_PRESETS = {
   "funk-pump": {
     label: "Funk Pump (Dry & Tight)",
-    values: { glue: 85, tape: 55, warmth: 1.8, air: 2.0, width: 92, room: 6, drumPunch: 92 },
+    values: { glue: 85, tape: 55, warmth: 1.8, air: 2.0, width: 92, room: 18, drumPunch: 92 },
   },
   "jazz-club": {
     label: "Jazz Club (Warm)",
