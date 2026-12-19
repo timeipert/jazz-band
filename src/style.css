@@ -188,6 +188,8 @@ main { padding-top: 0.9rem; padding-bottom: 7.5rem; }
 }
 .cell:nth-child(4n) { border-right: 0; }
 .cell .n { display: block; font-size: 0.7rem; font-weight: 400; color: var(--muted); }
+.cell .chords { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; align-items: baseline; }
+.cell .chords span { min-width: 0; white-space: nowrap; padding-left: 0.18rem; }
 .cell.now { background: var(--accent); color: var(--accent-fg); }
 .cell.now .n { color: color-mix(in srgb, var(--accent-fg) 80%, transparent); }
 .rhythm { margin-top: auto; padding-top: 0.2rem; }

@@ -49,7 +49,8 @@ import type { Stab } from "./engine/figures";
 import type { Part } from "./engine/score";
 import { barKey, emptyEdits, TICKS, toEntries } from "./engine/score";
 import type { BarEntry, Edits, Melody } from "./engine/score";
-import { meterOf } from "./engine/meter";
+import { chordBeats, meterOf } from "./engine/meter";
+import type { Meter } from "./engine/meter";
 import { keySignature, READINGS, transposeEdits, transposeMelody, transposeSymbol } from "./engine/transpose";
 import { readScoreFile } from "./songs/musicxml";
 import { checkSetlists } from "./songs/library";
@@ -860,6 +861,25 @@ $("nextPiece").addEventListener("click", () => repertoire.step(1));
 
 // Lead-sheet grid: one cell per bar of the form, with its chords and hits.
 const grid = $<HTMLDivElement>("grid");
+function renderBarChords(symbols: string[], meter: Meter, className = "chords"): HTMLDivElement {
+  const cols = Math.round(meter.beats * 2);
+  const row = document.createElement("div");
+  row.className = className;
+  row.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  const labels = barSymbols(symbols, readChord);
+  const beats = chordBeats(meter, labels.length);
+  labels.forEach((label, idx) => {
+    const col = Math.round(beats[idx] * 2) + 1;
+    const nextCol = idx + 1 < beats.length ? Math.round(beats[idx + 1] * 2) + 1 : cols + 1;
+    const span = Math.max(1, nextCol - col);
+    const item = document.createElement("span");
+    item.textContent = label;
+    item.style.gridColumn = `${col} / span ${span}`;
+    row.append(item);
+  });
+  return row;
+}
+
 function renderGrid() {
   queueMicrotask(showLoop);
   queueMicrotask(showTakes);
@@ -878,16 +898,12 @@ function renderGrid() {
       const number = document.createElement("span");
       number.className = "n";
       number.textContent = String(bar);
-      const chords = document.createElement("div");
-      chords.textContent = barSymbols((useAlt && scheme.alts?.[i]) || symbols, readChord).join(symbols.length > 2 ? " " : "\u2003");
       const meter = formMeter(bar);
+      const chords = renderBarChords((useAlt && scheme.alts?.[i]) || symbols, meter);
       if (meter.sig !== (bar === 1 ? "4/4" : formMeter(bar - 1).sig)) number.textContent = `${bar} · ${meter.sig}`;
       const alt = scheme.alts?.[i];
       if (alt) {
-        const other = document.createElement("div");
-        other.className = "alt";
-        // The small line shows what is not played now.
-        other.textContent = barSymbols(useAlt ? symbols : alt, readChord).join(" ");
+        const other = renderBarChords(useAlt ? symbols : alt, meter, "chords alt");
         cell.append(number, chords, other, barRhythm(bar, hits.filter((h) => h.bar === bar), hitChorus, (beat) => stepHit(bar, beat), meter.beats));
         return cell;
       }
