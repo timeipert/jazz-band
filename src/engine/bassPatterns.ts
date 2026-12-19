@@ -5,16 +5,27 @@
 
 import { chordTones } from "./chords";
 import type { Rng } from "./rng";
-import type { Chord } from "./types";
+import type { Articulation, Chord } from "./types";
+import type { Phrasing } from "./bassPhrasing";
+import { defaultOrnamentSettings, deriveRun, readOrnamentSettings } from "./bassOrnaments";
+import type { OrnamentKind, OrnamentSettings } from "./bassOrnaments";
 
 export type BassPatternStyle = "funk" | "bossa" | "samba" | "afro" | "halftime" | "ballad";
 
-export type BassDegree = "1" | "b3" | "3" | "4" | "#4" | "5" | "6" | "b7" | "7" | "8" | "x";
+/**
+ * A note of a pattern, as an interval above the root of the chord. "3", "5" and "b7" are the third, fifth
+ * and seventh this chord has; the others are fixed intervals ("M3" is the major third even over a minor
+ * chord, "b3" the minor third). "8" is the octave and "x" a dead (ghost) note.
+ */
+export type BassDegree = "1" | "b2" | "2" | "b3" | "3" | "M3" | "4" | "#4" | "5" | "b6" | "6" | "b7" | "7" | "8" | "x";
 
 export type BassEvolution = "exact-then-vary" | "strict" | "free";
 
 export interface BassStep {
-  /** 0-based grid step from start of bar 1 (0 .. bars * stepsPerBar - 1). */
+  /**
+   * 0-based grid step from the start of bar 1 (0 .. bars * stepsPerBar - 1).
+   * A negative step is a pickup (anacrusis): -1 is the last step before bar 1.
+   */
   step: number;
   /** Duration in grid steps. */
   len: number;
@@ -22,50 +33,94 @@ export interface BassStep {
   /** Optional octave offset relative to the bass root register (-1, 0, +1). */
   octave?: -1 | 0 | 1;
   accent?: boolean;
+  /** How the note is played, where the pattern says so; the phrasing decides the rest. */
+  art?: Articulation;
+  /** Semitones added to the pitch the degree has over the chord: how ornaments (approach, neighbour, passing notes) are written. */
+  shift?: number;
 }
+
+export const ARTICULATIONS: Articulation[] = ["stac", "ten", "ghost", "dead", "slide", "pop"];
 
 export interface BassPattern {
   id: string;
   name: string;
   style: BassPatternStyle;
-  bars: 1 | 2;
+  /** Length of the pattern in bars, 1 to MAX_PATTERN_BARS. */
+  bars: number;
   stepsPerBar: 8 | 16;
+  /** Number of steps of pickup before bar 1; the notes with a negative step lie in them. */
+  pickup?: number;
   notes: BassStep[];
   evolution?: BassEvolution;
+  /** The chord of each bar the pattern is written over, for showing it as notation. Playing does not use it: there the chord of the piece decides. */
+  chords?: string[];
+}
+
+export const MAX_PATTERN_BARS = 8;
+
+/** Steps of one run through the pattern, pickup not counted. */
+export const cycleLength = (p: Pick<BassPattern, "bars" | "stepsPerBar">) => p.bars * p.stepsPerBar;
+
+/** A note of a pattern placed on the cycle: a pickup note sits at the end of the cycle, ahead of the next run. */
+export interface CycleNote extends BassStep {
+  /** Position in the cycle, 0 .. cycleLength - 1. */
+  pos: number;
+  pickup: boolean;
+  /** Set on a note that an ornament added to the riff (see bassOrnaments.ts). */
+  origin?: OrnamentKind;
+}
+
+export function cycleNotes(p: BassPattern): CycleNote[] {
+  const length = cycleLength(p);
+  return p.notes
+    .map((n) => ({ ...n, pos: ((n.step % length) + length) % length, pickup: n.step < 0 }))
+    .sort((a, b) => a.pos - b.pos);
 }
 
 export interface BassPatternSettings {
   weights: Record<string, number>;
   own: BassPattern[];
   evolution: BassEvolution;
+  /** How much the player does with the notes: slides, falls, ghost and dead notes, note lengths. */
+  phrasing: Phrasing;
+  /** How the riff is varied and ornamented from run to run (bassOrnaments.ts). */
+  ornaments: OrnamentSettings;
 }
 
-export const BASS_DEGREES: BassDegree[] = ["1", "b3", "3", "4", "#4", "5", "6", "b7", "7", "8", "x"];
+export const BASS_DEGREES: BassDegree[] = ["1", "b2", "2", "b3", "3", "M3", "4", "#4", "5", "b6", "6", "b7", "7", "8", "x"];
 
 export const stepsPerBarOf = (style: BassPatternStyle): 8 | 16 => (style === "funk" || style === "samba" ? 16 : 8);
 
 export const BASS_PATTERNS: BassPattern[] = [
   // --- Jazz-Funk (16th grid) ------------------------------------------------
   {
+    // Hancock, "Chameleon" (1973): the line Paul Jackson plays over Bbm7 and Eb7, after a transcription of
+    // the bassline in sixteenths. Each chord is led into by three chromatic eighth notes on the last half
+    // of beat 3 and on beat 4; those before bar 1 are the pickup and are played again at the end of each run.
     id: "funk-chameleon",
-    name: "Chameleon Riff (2-bar)",
+    name: "Chameleon Riff (2-bar, pickup)",
     style: "funk",
     bars: 2,
     stepsPerBar: 16,
+    pickup: 6,
+    chords: ["Bbm7", "Eb7"],
     evolution: "exact-then-vary",
     notes: [
-      { step: 0, len: 2, degree: "6", octave: -1 },
-      { step: 3, len: 1, degree: "b7", octave: -1 },
-      { step: 5, len: 1, degree: "7", octave: -1 },
-      { step: 6, len: 4, degree: "1", accent: true },
-      { step: 12, len: 2, degree: "b7", octave: -1 },
-      { step: 14, len: 2, degree: "1" },
-      { step: 16, len: 2, degree: "6", octave: -1 },
-      { step: 19, len: 1, degree: "b7", octave: -1 },
-      { step: 21, len: 1, degree: "7", octave: -1 },
-      { step: 22, len: 4, degree: "1", accent: true },
-      { step: 27, len: 2, degree: "5", octave: -1 },
-      { step: 30, len: 2, degree: "b7", octave: -1 },
+      // pickup: G, Ab, A natural up into the Bb
+      { step: -6, len: 2, degree: "6", octave: -1 },
+      { step: -4, len: 2, degree: "b7", octave: -1 },
+      { step: -2, len: 2, degree: "7", octave: -1 },
+      // bar 1, Bbm7: the root, the flat seventh a sixteenth later, the octave on the "and" of 2, then C, Db, D up into the Eb
+      { step: 0, len: 3, degree: "1", accent: true },
+      { step: 3, len: 1, degree: "b7" },
+      { step: 6, len: 2, degree: "8" },
+      { step: 10, len: 2, degree: "2" },
+      { step: 12, len: 2, degree: "b3" },
+      { step: 14, len: 2, degree: "M3" },
+      // bar 2, Eb7: the root, the fifth a sixteenth later, the seventh on the "and" of 2; its tail is the pickup
+      { step: 16, len: 3, degree: "1", accent: true },
+      { step: 19, len: 1, degree: "5" },
+      { step: 22, len: 2, degree: "b7" },
     ],
   },
   {
@@ -100,6 +155,33 @@ export const BASS_PATTERNS: BassPattern[] = [
       { step: 10, len: 2, degree: "5", octave: -1 },
       { step: 12, len: 1, degree: "x" },
       { step: 14, len: 2, degree: "b7", octave: -1 },
+    ],
+  },
+  {
+    id: "funk-louis-cole",
+    name: "Louis Cole 16th Pocket (2-bar)",
+    style: "funk",
+    bars: 2,
+    stepsPerBar: 16,
+    evolution: "exact-then-vary",
+    notes: [
+      { step: 0, len: 2, degree: "1", accent: true },
+      { step: 2, len: 1, degree: "x" },
+      { step: 3, len: 2, degree: "8", accent: true },
+      { step: 6, len: 1, degree: "x" },
+      { step: 7, len: 2, degree: "1" },
+      { step: 10, len: 2, degree: "5", octave: -1 },
+      { step: 12, len: 1, degree: "x" },
+      { step: 14, len: 1, degree: "7", octave: -1 },
+      { step: 15, len: 1, degree: "1", accent: true },
+      { step: 18, len: 1, degree: "x" },
+      { step: 19, len: 2, degree: "8", accent: true },
+      { step: 22, len: 2, degree: "b7", octave: -1 },
+      { step: 24, len: 2, degree: "1" },
+      { step: 27, len: 1, degree: "x" },
+      { step: 28, len: 2, degree: "5", octave: -1 },
+      { step: 30, len: 1, degree: "b7", octave: -1 },
+      { step: 31, len: 1, degree: "8", accent: true },
     ],
   },
   {
@@ -244,6 +326,8 @@ export const defaultBassPatternSettings = (): BassPatternSettings => ({
   weights: {},
   own: [],
   evolution: "exact-then-vary",
+  phrasing: "normal",
+  ornaments: defaultOrnamentSettings(),
 });
 
 export function patternsOfStyle(settings: BassPatternSettings | undefined, style: BassPatternStyle): BassPattern[] {
@@ -255,15 +339,18 @@ export function chooseBassPattern(
   settings: BassPatternSettings | undefined,
   style: BassPatternStyle,
   rng: Rng,
+  /** Length of the phrase it is chosen for; a pattern longer than that would be cut off. */
+  maxBars = MAX_PATTERN_BARS,
 ): BassPattern | undefined {
   const all = patternsOfStyle(settings, style);
   const weights = settings?.weights ?? {};
   const enabled = all.filter((p) => (weights[p.id] ?? 1) > 0);
   if (enabled.length === 0) return undefined;
-  return rng.weighted(enabled, (p) => weights[p.id] ?? 1);
+  const fitting = enabled.filter((p) => p.bars <= maxBars);
+  return rng.weighted(fitting.length ? fitting : enabled, (p) => weights[p.id] ?? 1);
 }
 
-/** Resolves a pattern degree against `chord` into a MIDI pitch within `[lo, hi]`. */
+/** Resolves a pattern degree against `chord` into a MIDI pitch within `[lo, hi]`: the interval above the root nearest to `anchor`, plus the octaves. */
 export function resolveDegreeMidi(
   degree: BassDegree,
   chord: Chord,
@@ -276,29 +363,55 @@ export function resolveDegreeMidi(
   const tones = chordTones(chord);
   const semitones: Record<Exclude<BassDegree, "x">, number> = {
     "1": 0,
+    b2: 1,
+    "2": 2,
     b3: 3,
     "3": tones[1] ?? 4,
+    M3: 4,
     "4": 5,
     "#4": 6,
     "5": tones[2] ?? 7,
+    b6: 8,
     "6": 9,
-    b7: 10,
+    // The seventh the chord has: a major seventh over Fmaj7, where a flat seventh would clash.
+    b7: tones[3] === 11 || tones[3] === 10 || tones[3] === 9 ? tones[3] : 10,
     "7": 11,
     "8": 12,
   };
-  const pc = (chord.root + semitones[degree]) % 12;
-  const target = anchor + octaveShift * 12;
-  let best = lo;
-  let bestDist = Infinity;
-  for (let m = lo; m <= hi; m++) {
-    if (((m % 12) + 12) % 12 !== pc) continue;
-    const d = Math.abs(m - target);
-    if (d < bestDist) {
-      bestDist = d;
-      best = m;
-    }
-  }
-  return best;
+  // The root next to the anchor; the notes lie above it, an octave lower or higher where the pattern says so.
+  const effectiveRoot = degree === "1" && chord.bass !== undefined ? chord.bass : chord.root;
+  const root = anchor + ((((effectiveRoot - anchor) % 12) + 18) % 12) - 6;
+  let midi = root + semitones[degree] + 12 * octaveShift;
+  while (midi > hi) midi -= 12;
+  while (midi < lo) midi += 12;
+  return midi;
+}
+
+/**
+ * The notes of one run through the pattern, varied the way a bass player varies a riff: the
+ * first run states it, later runs keep the downbeats and the accents and change or ornament a few
+ * of the rest (see bassOrnaments.ts for the levels). A run changes at most about a third of the
+ * notes, so the riff stays recognisable.
+ * @param amount 0 (exact) to 1 (as much as the style asks for)
+ * @param runCount number of runs in the phrase, where known: the last one leads into the cadence
+ */
+export function varyCycle(
+  pattern: BassPattern,
+  runIndex: number,
+  amount: number,
+  rng: Rng,
+  ornaments: OrnamentSettings = defaultOrnamentSettings(),
+  runCount?: number,
+): CycleNote[] {
+  const shape = { notes: cycleNotes(pattern), perBar: pattern.stepsPerBar, length: cycleLength(pattern) };
+  return deriveRun(shape, runIndex, runCount, amount, rng, ornaments).notes;
+}
+
+/** Moves the notes of a pattern to the other grid: eighths to sixteenths doubles the steps; back, odd steps are rounded. */
+export function convertGrid(notes: BassStep[], from: 8 | 16, to: 8 | 16): BassStep[] {
+  if (from === to) return notes.map((n) => ({ ...n }));
+  const k = to / from;
+  return notes.map((n) => ({ ...n, step: Math.floor(n.step * k), len: Math.max(1, Math.round(n.len * k)) }));
 }
 
 export function readBassPatterns(stored: string | null): BassPatternSettings {
@@ -318,18 +431,24 @@ export function readBassPatterns(stored: string | null): BassPatternSettings {
         typeof p.id === "string" &&
         typeof p.name === "string" &&
         validStyle(p.style) &&
-        (p.bars === 1 || p.bars === 2) &&
+        Number.isInteger(p.bars) &&
+        p.bars >= 1 &&
+        p.bars <= MAX_PATTERN_BARS &&
         (p.stepsPerBar === 8 || p.stepsPerBar === 16) &&
+        (p.pickup === undefined || (Number.isInteger(p.pickup) && p.pickup >= 0 && p.pickup <= p.stepsPerBar)) &&
+        (p.chords === undefined || (Array.isArray(p.chords) && p.chords.every((c) => typeof c === "string"))) &&
         Array.isArray(p.notes) &&
         p.notes.every(
           (n) =>
             !!n &&
             Number.isInteger(n.step) &&
-            n.step >= 0 &&
+            n.step >= -(p.pickup ?? 0) &&
             n.step < p.bars * p.stepsPerBar &&
             Number.isInteger(n.len) &&
             n.len >= 1 &&
-            n.len <= 16 &&
+            n.len <= 32 &&
+            (n.art === undefined || ARTICULATIONS.includes(n.art)) &&
+            (n.shift === undefined || (Number.isInteger(n.shift) && Math.abs(n.shift) <= 12)) &&
             BASS_DEGREES.includes(n.degree),
         ),
     );
@@ -337,7 +456,9 @@ export function readBassPatterns(stored: string | null): BassPatternSettings {
       raw.evolution === "strict" || raw.evolution === "free" || raw.evolution === "exact-then-vary"
         ? raw.evolution
         : "exact-then-vary";
-    return { weights, own, evolution };
+    const phrasing: Phrasing =
+      raw.phrasing === "off" || raw.phrasing === "light" || raw.phrasing === "normal" || raw.phrasing === "rich" ? raw.phrasing : "normal";
+    return { weights, own, evolution, phrasing, ornaments: readOrnamentSettings(raw.ornaments) };
   } catch {
     return defaults;
   }

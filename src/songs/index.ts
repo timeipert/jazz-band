@@ -130,6 +130,22 @@ export const SCHEMES: Scheme[] = [
     ending: "Cm9",
     feels: ["funk", "funk", "funk"],
   },
+  {
+    id: "thinking-fusion",
+    title: "Chromatic Funk-Pop (Louis Cole / Thinking)",
+    tempo: 116,
+    form: bars("Ebmaj9|Bbmaj7/D|Dbmaj9|Ab/C|Bmaj7#11|Bb9sus|Abmaj9|G7#9|Fm11|Bb9sus|Ebmaj9|Cm11|Abmaj9|Abm7 Db9|Ebmaj9|Bb9sus"),
+    ending: "Ebmaj9",
+    feels: ["funk", "funk", "funk"],
+  },
+  {
+    id: "overtime-fusion",
+    title: "Pocket Slash-Fusion (KNOWER / Overtime)",
+    tempo: 124,
+    form: bars("F#m11|B9sus/F#|Dmaj9/E|C#7sus/D#|Bm9|G#7sus/F#|C#7alt/F|F#m11|Dmaj9|E6|C#m7|F#m11|Bm9|E9sus|Amaj9|C#7#9"),
+    ending: "F#m11",
+    feels: ["funk", "funk", "funk"],
+  },
 ];
 
 /**
