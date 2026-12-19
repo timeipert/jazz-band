@@ -181,16 +181,21 @@ export function generateComping(
     // Approach chord ("sidestepping"): the stroke just before a new harmony that
     // lands on beat 1 or 3 takes the target voicing a half step above or below.
     // Only when the old harmony was already heard on an earlier stroke.
-    const approaches = strokes
-      .map((_, i) => i)
-      .filter((i) => {
-        const target = i + 1;
-        if (target >= strokes.length || i < 1 || !free(i)) return false;
-        const gap = strokes[target].beat - strokes[i].beat;
-        const bar = timeline.barAt(strokes[target].beat);
-        const strong = [0, bar.meter.split].includes(strokes[target].beat - bar.start);
-        return !same(i, target) && same(i - 1, i) && gap >= 1 && gap <= 1.5 && strong;
-      });
+    // Approach chord ("sidestepping"): idiomatic in jazz swing/halftime/ballad,
+    // avoided in funk and Latin grooves where clean harmonic anchors matter.
+    const isLatinOrFunk = isFunk || feel === "bossa" || isSamba || isAfro;
+    const approaches = isLatinOrFunk
+      ? []
+      : strokes
+          .map((_, i) => i)
+          .filter((i) => {
+            const target = i + 1;
+            if (target >= strokes.length || i < 1 || !free(i)) return false;
+            const gap = strokes[target].beat - strokes[i].beat;
+            const bar = timeline.barAt(strokes[target].beat);
+            const strong = [0, bar.meter.split].includes(strokes[target].beat - bar.start);
+            return !same(i, target) && same(i - 1, i) && gap >= 1 && gap <= 1.5 && strong;
+          });
     for (const i of approaches) {
       if (!rng.chance(RESPONSE.approach(requests[i].color) * weights.approach)) continue;
       const shifted = voiced[i + 1].map((n) => n + (rng.chance(0.65) ? 1 : -1));
@@ -221,8 +226,8 @@ export function generateComping(
       if (++passingCount >= maxPassings) break;
     }
 
-    // In funk, soften and optionally half-step-slide the first chord of tight 16th pairs on the same harmony.
-    if (isFunk) {
+    // On funk guitar, optionally half-step-slide the first chord of tight 16th pairs on the same harmony.
+    if (isFunk && guitar) {
       for (let i = 1; i < strokes.length; i++) {
         if (
           Math.abs(strokes[i].beat - strokes[i - 1].beat - 0.25) < 1e-6 &&
@@ -245,7 +250,7 @@ export function generateComping(
     let graceCount = 0;
     played.forEach(({ notes, tag }, i) => {
       const s = strokes[i];
-      if ((isFunk || isSamba) && graceCount < 2 && free(i) && !tag && !s.tag) {
+      if ((isFunk || isSamba) && guitar && graceCount < 2 && free(i) && !tag && !s.tag) {
         const bar = timeline.barAt(s.beat);
         const prevEnd = i > 0 ? strokes[i - 1].beat + Math.min(0.45, strokes[i - 1].duration) : -Infinity;
         const ornament = bar.expression.ornaments;

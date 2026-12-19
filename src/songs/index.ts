@@ -7,12 +7,22 @@ import { presetCurves } from "../engine/curves";
 import type { Preset } from "../engine/curves";
 import type { Arrangement, Feel, Song } from "../engine/types";
 
+import type { BassChoice, CompChoice } from "../audio/player";
+
+export interface SchemeDefaults {
+  comp?: CompChoice;
+  bass?: BassChoice;
+  bassPattern?: string;
+}
+
 export interface Scheme extends Song {
   id: string;
   /** Idiomatic starting tempo (BPM) for this chart. */
   tempo?: number;
   /** The feel the scheme starts with in each chorus. */
   feels: [Feel, Feel, Feel];
+  /** Optimal instrument & bass-pattern defaults when opening this piece. */
+  defaults?: SchemeDefaults;
 }
 
 const bars = (text: string): string[][] => text.split("|").map((bar) => bar.trim().split(/\s+/));
@@ -121,6 +131,7 @@ export const SCHEMES: Scheme[] = [
     form: bars("F9|F9|F9|Bb9|F9|F9|F9|Ab9 G9|Bb9|Bb9|F9|F9|Gm7|Abmaj7|C9sus|C9"),
     ending: "F9",
     feels: ["funk", "funk", "funk"],
+    defaults: { comp: "funk-guitar", bass: "electric", bassPattern: "funk-jb-box" },
   },
   {
     id: "vulf-funk",
@@ -129,6 +140,7 @@ export const SCHEMES: Scheme[] = [
     form: bars("Cm7|Cm7|Fm7|G7#9|Cm7|Cm7|Abmaj7|G7sus G7#9|Fm7|Bb9|Ebmaj7|Abmaj7|Dm7b5|G7#9|Cm7|Fm7 G7#9"),
     ending: "Cm9",
     feels: ["funk", "funk", "funk"],
+    defaults: { comp: "epiano", bass: "electric", bassPattern: "funk-vulf-16" },
   },
   {
     id: "thinking-fusion",
@@ -137,6 +149,7 @@ export const SCHEMES: Scheme[] = [
     form: bars("Ebmaj9|Bbmaj7/D|Dbmaj9|Ab/C|Bmaj7#11|Bb9sus|Abmaj9|G7#9|Fm11|Bb9sus|Ebmaj9|Cm11|Abmaj9|Abm7 Db9|Ebmaj9|Bb9sus"),
     ending: "Ebmaj9",
     feels: ["funk", "funk", "funk"],
+    defaults: { comp: "rhodes", bass: "electric", bassPattern: "funk-louis-cole" },
   },
   {
     id: "overtime-fusion",
@@ -145,6 +158,7 @@ export const SCHEMES: Scheme[] = [
     form: bars("F#m11|B9sus/F#|Dmaj9/E|C#7sus/D#|Bm9|G#7sus/F#|C#7alt/F|F#m11|Dmaj9|E6|C#m7|F#m11|Bm9|E9sus|Amaj9|C#7#9"),
     ending: "F#m11",
     feels: ["funk", "funk", "funk"],
+    defaults: { comp: "epiano", bass: "electric", bassPattern: "funk-overtime-wilkes" },
   },
   {
     id: "f-it-up-fusion",
@@ -153,6 +167,7 @@ export const SCHEMES: Scheme[] = [
     form: bars("Ebmaj9|Bbmaj7/D|Dbmaj9|Bmaj7#11|Ebmaj9|Bbmaj7/D|Db9sus|Eb9sus|Abmaj9|Bb9sus|Gm7|Cm11|Fm11|Bb9sus|Ebmaj9|Bb7#9"),
     ending: "Ebmaj9",
     feels: ["funk", "funk", "funk"],
+    defaults: { comp: "rhodes", bass: "electric", bassPattern: "funk-f-it-up" },
   },
   {
     id: "weird-night-fusion",
@@ -161,6 +176,7 @@ export const SCHEMES: Scheme[] = [
     form: bars("Gmaj9|Gmaj9/B|Am11|Cmaj9|Gmaj9|Em11|Am11|D9sus|Bm7|Em9|Am11|D9sus|Gmaj9|Fmaj9#11|Cmaj9/E|D9sus"),
     ending: "Gmaj9",
     feels: ["funk", "funk", "funk"],
+    defaults: { comp: "clavinet", bass: "electric", bassPattern: "funk-weird-night" },
   },
   {
     id: "let-it-happen-fusion",
@@ -169,6 +185,7 @@ export const SCHEMES: Scheme[] = [
     form: bars("Em11|G69|A|Dmaj9/F#|Bm7|Em11|A9sus|Dmaj9|Gmaj9|F#m7|Bm9|E9sus|Em11|A9sus|Dmaj9|Dmaj9"),
     ending: "Dmaj9",
     feels: ["funk", "funk", "funk"],
+    defaults: { comp: "rhodes", bass: "electric", bassPattern: "funk-louis-cole" },
   },
   {
     id: "park-your-car-fusion",
@@ -177,6 +194,7 @@ export const SCHEMES: Scheme[] = [
     form: bars("Ab9sus|Ab9|B9sus|B9|Ab9sus/Bb|Bb9|Ab9sus/Eb|Eb7#9|Ab9sus|Ab9|B9sus|B9|Abadd9/Bb|Ab9sus/Eb|Eb7#9|Eb7#9"),
     ending: "Eb7#9",
     feels: ["funk", "funk", "funk"],
+    defaults: { comp: "epiano", bass: "slap", bassPattern: "funk-louis-cole" },
   },
 ];
 

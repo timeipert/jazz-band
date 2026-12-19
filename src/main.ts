@@ -44,7 +44,7 @@ import { createSheet } from "./ui/sheet";
 import { createRoll } from "./ui/roll";
 import { createRhythmbook } from "./ui/rhythmbook";
 import { createBassbook } from "./ui/bassbook";
-import { readBassPatterns, resolveDegreeMidi } from "./engine/bassPatterns";
+import { BASS_PATTERNS, patternsOfStyle, readBassPatterns, resolveDegreeMidi } from "./engine/bassPatterns";
 import { barSymbols, prettyChord } from "./ui/symbols";
 import { readRhythm } from "./engine/figures";
 import type { Stab } from "./engine/figures";
@@ -59,7 +59,8 @@ import { checkSetlists } from "./songs/library";
 import type { Setlists } from "./songs/library";
 import { createRepertoire } from "./ui/repertoire";
 import { createMixer } from "./ui/mixer";
-import { createGuitarAmpPanel, createMasteringPanel } from "./ui/guitarAmp";
+import { createBassAmpPanel, createGuitarAmpPanel, createMasteringPanel } from "./ui/guitarAmp";
+import { normalizeBassRig } from "./audio/bassAmp";
 import { createTabs, createTheme } from "./ui/views";
 import { normalizeGuitarRig } from "./audio/guitarAmp";
 import { normalizeMastering } from "./audio/mastering";
@@ -565,6 +566,23 @@ createGuitarAmpPanel(
     }
   },
 );
+
+const BASS_RIG_KEY = "jazz-band-bass-rig";
+let storedBassRig: unknown;
+try {
+  storedBassRig = JSON.parse(localStorage.getItem(BASS_RIG_KEY) ?? "null");
+} catch {
+  // Invalid saved settings fall back to defaults.
+}
+const bassRig = normalizeBassRig(storedBassRig);
+createBassAmpPanel($<HTMLDivElement>("bassAmp"), bassRig, () => {
+  player?.setBassRig(bassRig);
+  try {
+    localStorage.setItem(BASS_RIG_KEY, JSON.stringify(bassRig));
+  } catch {
+    // Saving is optional.
+  }
+});
 
 const MASTERING_KEY = "jazz-band-mastering";
 let storedMastering: unknown;
@@ -1091,6 +1109,8 @@ function listPieces(selectedValue: string) {
 }
 
 /** Puts a scheme or an own piece on the stand. */
+let bassbook: ReturnType<typeof createBassbook> | undefined;
+
 function openPiece(next: Scheme, nextPiece?: Piece) {
   player?.stop();
   scheme = next;
@@ -1128,6 +1148,26 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
     tempoInput.value = tempoSlider.value = String(Math.min(320, Math.max(60, targetTempo)));
     updateSwingDisplay();
     perf = current();
+  }
+  if (!nextPiece) {
+    compSelect.value = next.defaults?.comp ?? "auto";
+    bassSoundSelect.value = next.defaults?.bass ?? "auto";
+    const targetPatternId = next.defaults?.bassPattern;
+    const targetPattern = targetPatternId ? BASS_PATTERNS.find((p) => p.id === targetPatternId) : undefined;
+    if (targetPattern) {
+      for (const p of patternsOfStyle(bassPatterns, targetPattern.style)) {
+        bassPatterns.weights[p.id] = p.id === targetPattern.id ? 1 : 0;
+      }
+      bassPatterns.evolution = "exact-then-vary";
+      perf = current();
+    } else {
+      const feel = choruses[0]?.bass;
+      if (feel === "funk" || feel === "bossa" || feel === "samba" || feel === "afro" || feel === "halftime" || feel === "ballad") {
+        for (const p of patternsOfStyle(bassPatterns, feel)) delete bassPatterns.weights[p.id];
+        perf = current();
+      }
+    }
+    bassbook?.render();
   }
   messages.textContent = "";
   void prepareSound();
@@ -1305,6 +1345,7 @@ function ensureLoaded(): Promise<Player> {
     await p.load((text) => (status.textContent = text));
     p.setMix(mix);
     p.setGuitarRig(guitarRig);
+    p.setBassRig(bassRig);
     p.setMastering(mastering);
     player = p;
     setupListener(p);
@@ -2141,7 +2182,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || typing) return;
   if (/^[1-9]$/.test(event.key)) return void tabs.showAt(Number(event.key) - 1);
-  if (event.key === "0") return void tabs.showAt(9);
+  if (event.key === "0") return void tabs.showAt(9);  // the tenth view; the eleventh (Solo) has no key
   // Space starts and stops, unless a focused control uses it itself.
   const onControl = event.target instanceof Element && event.target.closest("button:not([role=tab]), input, select, a");
   if (event.key === " " && !onControl) {
@@ -2369,7 +2410,7 @@ const rhythmbook = createRhythmbook($<HTMLDivElement>("rhythmBook"), rhythm, () 
   scheduleRefresh();
 });
 
-const bassbook = createBassbook(
+bassbook = createBassbook(
   $<HTMLDivElement>("bassBook"),
   bassPatterns,
   () => {
@@ -2385,11 +2426,13 @@ const bassbook = createBassbook(
       await p.context.resume();
       const chord = perf.timeline.chordAt(0);
       const stepMs = (60 / (timing().tempo || 100)) * (4 / pattern.stepsPerBar) * 1000;
+      const lead = pattern.pickup ?? 0;
       for (const n of pattern.notes) {
+        if (n.degree === "x") continue;
         setTimeout(() => {
-          const midi = resolveDegreeMidi(n.degree, chord, n.octave ?? 0, 28, 60, 38);
+          const midi = resolveDegreeMidi(n.degree, chord, n.octave ?? 0, 28, 60, 38) + (n.shift ?? 0);
           p.preview("bass", [midi]);
-        }, n.step * stepMs);
+        }, (n.step + lead) * stepMs);
       }
     });
   },
@@ -2529,7 +2572,7 @@ const tabs = createTabs($("tabs"), (view) => {
     drawScore();
   }
   if (view === "rhythm") rhythmbook.render();
-  if (view === "bass") bassbook.render();
+  if (view === "bass") bassbook?.render();
   if (view === "voicings") showLens();
   if (view === "mixer") drawMeters();
   if (view === "solo") void refreshSolo();
