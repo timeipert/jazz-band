@@ -3,7 +3,7 @@
 
 import { CacheStorage, ElectricPiano, Mallet, Reverb, Smolken, Soundfont, SplendidGrandPiano, Versilian } from "smplr";
 import type { Smplr, Storage } from "smplr";
-import { eventTime, unwarpBeat, warpBeat } from "../engine/timing";
+import { buildTempoMap, eventTime, unwarpBeat, warpBeat } from "../engine/timing";
 import type { TimingOptions } from "../engine/timing";
 import type { CompInstrument, DrumPiece, Feel, NoteEvent } from "../engine/types";
 import { ElectricBassRig } from "./bassAmp";
@@ -993,14 +993,13 @@ export class Player {
     this.stop();
     void this.context.resume();
     this.tempo = timing.tempo;
-    this.timingOpts = timing;
     this.setLoop(loop);
-    const from = (warpBeat(Math.max(0, options?.from ?? 0), timing) * 60) / timing.tempo;
+    this.enqueue(events, timing);
+    const from = (warpBeat(Math.max(0, options?.from ?? 0), this.timingOpts) * 60) / timing.tempo;
     this.startTime = this.context.currentTime + 0.15 - from;
     this.scheduledUntil = from;
     this.looped = 0;
     this.jumpAt = -1;
-    this.enqueue(events, timing);
     const track = options?.track;
     if (track && this.strips.you) {
       const source = this.context.createBufferSource();
@@ -1085,7 +1084,6 @@ export class Player {
       this.scheduledUntil *= factor;
       this.tempo = timing.tempo;
     }
-    this.timingOpts = timing;
     this.enqueue(events, timing);
   }
 
@@ -1095,12 +1093,16 @@ export class Player {
   }
 
   private enqueue(events: NoteEvent[], timing: TimingOptions): void {
-    this.queue = events.map((e) => ({ e, ...eventTime(e, timing) })).sort((a, b) => a.start - b.start);
+    const maxBeat = events.reduce((m, e) => Math.max(m, e.beat + e.duration), 32);
+    const tempoMap = timing.tempoMap ?? buildTempoMap(maxBeat, timing.driftAt ?? (() => timing.drift ?? 0), timing.driftSeed ?? 1);
+    const resolved: TimingOptions = { ...timing, tempoMap };
+    this.timingOpts = resolved;
+    this.queue = events.map((e) => ({ e, ...eventTime(e, resolved) })).sort((a, b) => a.start - b.start);
     const index = this.queue.findIndex((q) => q.start >= this.scheduledUntil);
     this.nextIndex = index < 0 ? this.queue.length : index;
 
     this.artifactQueue = extractGuitarArtifacts(events)
-      .map((a) => ({ a, start: (warpBeat(a.beat, timing) * 60) / timing.tempo }))
+      .map((a) => ({ a, start: (warpBeat(a.beat, resolved) * 60) / resolved.tempo }))
       .sort((a, b) => a.start - b.start);
     const artIdx = this.artifactQueue.findIndex((q) => q.start >= this.scheduledUntil);
     this.nextArtifactIndex = artIdx < 0 ? this.artifactQueue.length : artIdx;

@@ -691,9 +691,6 @@ main { padding-top: 0.9rem; padding-bottom: 7.5rem; }
 .stage .cell .alt { display: none; }
 .cell.loop { box-shadow: inset 0 -4px 0 var(--accent); }
 .transport .seed { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 0.86rem; }
-.transport .drift { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.84rem; }
-.transport .drift input[type="range"] { width: 4.5rem; margin: 0; }
-.transport .drift output { font-variant-numeric: tabular-nums; min-width: 2.5rem; font-size: 0.8rem; color: var(--muted); }
 .transport #seed { width: 5.5rem; }
 .stage .transport .seed { display: none; }
 #yourLane { display: block; width: 100%; height: 110px; border: 1px solid var(--faint); border-radius: 8px; margin-top: 0.5rem; color: var(--fg); background: var(--bg); }

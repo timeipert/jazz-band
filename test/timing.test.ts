@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { perform } from "../src/engine/arrange";
 import { flatCurves } from "../src/engine/curves";
 import { createRng } from "../src/engine/rng";
-import { applyEnsemblePocket, autoSwing, eventTime, placementMs, unwarpBeat, warpBeat } from "../src/engine/timing";
+import { applyEnsemblePocket, autoSwing, buildTempoMap, eventTime, placementMs, unwarpBeat, warpBeat } from "../src/engine/timing";
 import type { NoteEvent } from "../src/engine/types";
 import { defaultArrangement, SCHEMES } from "../src/songs";
 import { checkPiece } from "../src/songs/piece";
@@ -114,6 +114,7 @@ describe("Markov ride variations", () => {
     expect(decoded.curves?.bassMotion).toHaveLength(4);
     expect(decoded.curves?.bassSpace).toHaveLength(4);
     expect(decoded.curves?.pocket).toHaveLength(4);
+    expect(decoded.curves?.tempoDrift).toHaveLength(4);
   });
 
   it("applies continuous monotonic human tempo drift when enabled and stays exact at 0", () => {
@@ -128,6 +129,12 @@ describe("Markov ride variations", () => {
       expect(unwarpBeat(w, opts)).toBeCloseTo(b, 6);
       prev = w;
     }
+
+    // Per-bar TempoMap: steady metronome for first 16 beats, then human breathing afterwards.
+    const tempoMap = buildTempoMap(32, (b) => (b < 16 ? 0 : 0.8), 7);
+    expect(warpBeat(8, { tempoMap })).toBeCloseTo(8, 6);
+    expect(warpBeat(24, { tempoMap })).not.toBeCloseTo(24, 2);
+    expect(unwarpBeat(warpBeat(24, { tempoMap }), { tempoMap })).toBeCloseTo(24, 4);
 
     const sample: NoteEvent = { instrument: "bass", beat: 12, duration: 1, velocity: 85, jitterMs: 0, bar: 3 };
     const strict = eventTime(sample, { tempo: 120, swing: 0.5, drift: 0, driftSeed: 7 });

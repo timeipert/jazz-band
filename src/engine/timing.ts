@@ -3,6 +3,11 @@
 import type { Rng } from "./rng";
 import type { Instrument, NoteEvent } from "./types";
 
+export interface TempoMap {
+  step: number;
+  warped: Float64Array;
+}
+
 export interface TimingOptions {
   /** Quarter notes per minute. */
   tempo: number;
@@ -13,6 +18,10 @@ export interface TimingOptions {
   swing: number;
   /** Natural human tempo breathing (0 = strict metronome, 1 = ±4.5% gentle phrase sway). */
   drift?: number;
+  /** Per-beat tempo uncertainty curve (0..1), typically from Style `tempoDrift`. */
+  driftAt?: (beat: number) => number;
+  /** Precomputed monotonic beat-to-warped-beat lookup table for fast scheduling. */
+  tempoMap?: TempoMap;
   /** Seed fixing the deterministic tempo-breathing phases for a take. */
   driftSeed?: number;
 }
@@ -111,14 +120,61 @@ function driftParams(opts: Pick<TimingOptions, "drift" | "driftSeed">) {
   return { amp, seed };
 }
 
+/** Builds a strictly monotonic tempo-warp lookup table from a per-beat drift curve (0..1). */
+export function buildTempoMap(totalBeats: number, driftAt: (beat: number) => number, driftSeed = 1): TempoMap {
+  const step = 0.25;
+  const count = Math.max(2, Math.ceil((Math.max(16, totalBeats) + 16) / step) + 1);
+  const warped = new Float64Array(count);
+  const seed = driftSeed * 0.6180339887;
+  for (let i = 0; i < count - 1; i++) {
+    const b = (i + 0.5) * step;
+    const amp = Math.max(0, Math.min(1, driftAt(b))) * 0.045;
+    let sway = 0;
+    if (amp > 0) {
+      for (let m = 0; m < DRIFT_MODES.length; m++) {
+        const [period, weight, basePhase] = DRIFT_MODES[m];
+        const w = (2 * Math.PI) / period;
+        sway += weight * Math.sin(w * b + basePhase + seed * (m + 1));
+      }
+    }
+    const slope = 1 + amp * sway;
+    warped[i + 1] = warped[i] + step * slope;
+  }
+  return { step, warped };
+}
+
+function mapLookup(map: TempoMap, beat: number): number {
+  const { step, warped } = map;
+  const f = beat / step;
+  const i = Math.min(warped.length - 2, Math.max(0, Math.floor(f)));
+  const frac = f - i;
+  return warped[i] + (warped[i + 1] - warped[i]) * frac;
+}
+
+function mapInverse(map: TempoMap, target: number): number {
+  const { step, warped } = map;
+  let lo = 0;
+  let hi = warped.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (warped[mid] <= target) lo = mid;
+    else hi = mid;
+  }
+  const span = warped[lo + 1] - warped[lo];
+  const frac = span > 0 ? (target - warped[lo]) / span : 0;
+  return (lo + frac) * step;
+}
+
 /**
  * Maps a musical beat position to a smoothly tempo-warped beat position.
  * Count-in (`beat <= 0`) stays metronomic; after beat 0 the integral of multi-scale
  * sinusoidal tempo breathing is strictly monotonic (`>= 0.955` slope).
  */
-export function warpBeat(beat: number, opts: Pick<TimingOptions, "drift" | "driftSeed">): number {
+export function warpBeat(beat: number, opts: Pick<TimingOptions, "drift" | "driftSeed" | "tempoMap">): number {
+  if (beat <= 0) return beat;
+  if (opts.tempoMap) return mapLookup(opts.tempoMap, beat);
   const { amp, seed } = driftParams(opts);
-  if (amp <= 0 || beat <= 0) return beat;
+  if (amp <= 0) return beat;
   let offset = 0;
   for (let i = 0; i < DRIFT_MODES.length; i++) {
     const [period, weight, basePhase] = DRIFT_MODES[i];
@@ -129,10 +185,12 @@ export function warpBeat(beat: number, opts: Pick<TimingOptions, "drift" | "drif
   return beat + amp * offset;
 }
 
-/** Inverse of `warpBeat` (via Newton-Raphson) so the live playhead tracks the exact song beat. */
-export function unwarpBeat(warped: number, opts: Pick<TimingOptions, "drift" | "driftSeed">): number {
+/** Inverse of `warpBeat` so the live playhead tracks the exact song beat. */
+export function unwarpBeat(warped: number, opts: Pick<TimingOptions, "drift" | "driftSeed" | "tempoMap">): number {
+  if (warped <= 0) return warped;
+  if (opts.tempoMap) return mapInverse(opts.tempoMap, warped);
   const { amp, seed } = driftParams(opts);
-  if (amp <= 0 || warped <= 0) return warped;
+  if (amp <= 0) return warped;
   let b = warped;
   for (let iter = 0; iter < 4; iter++) {
     const err = warpBeat(b, opts) - warped;

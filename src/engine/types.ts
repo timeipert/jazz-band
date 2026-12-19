@@ -130,6 +130,8 @@ export interface Expression {
   bassSpace: number;
   /** Ensemble pocket looseness: tight studio grid to loose, breathing club groove. */
   pocket: number;
+  /** Tempo uncertainty / human breathing: 0 = locked metronome, 1 = expressive rush & drag. */
+  tempoDrift: number;
 }
 
 export interface ChorusPlan {

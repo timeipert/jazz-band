@@ -22,6 +22,7 @@ export const DEFAULT_EXPRESSION: Expression = {
   bassMotion: 0.5,
   bassSpace: 0.35,
   pocket: 0.5,
+  tempoDrift: 0.25,
 };
 
 export const PARAMETER_GROUPS: { id: ParameterGroup; title: string }[] = [
@@ -42,6 +43,7 @@ export const PARAMETERS: { key: Parameter; group: ParameterGroup; label: string;
   { key: "bassMotion", group: "bass", label: "Bass leaps", low: "stepwise", high: "wide" },
   { key: "bassSpace", group: "bass", label: "Bass space", low: "steady", high: "open" },
   { key: "pocket", group: "bass", label: "Groove pocket", low: "tight", high: "loose" },
+  { key: "tempoDrift", group: "band", label: "Tempo drift", low: "metronome", high: "human" },
 ];
 
 export const PRESETS = {
@@ -235,6 +237,7 @@ export function presetCurves(
     curves.bassMotion.push(clamp(0.24 + level * 0.5 + motionBias));
     curves.bassSpace.push(clamp(0.52 - level * 0.28 + spaceBias));
     curves.pocket.push(clamp(0.4 + level * 0.24));
+    curves.tempoDrift.push(clamp(0.18 + level * 0.25));
   }
   return curves;
 }
@@ -281,6 +284,7 @@ const FOLLOW: Record<Parameter, { base: number; gain: number; wander: number }> 
   bassMotion: { base: 0.22, gain: 0.5, wander: 0.18 },
   bassSpace: { base: 0.52, gain: -0.32, wander: 0.18 },
   pocket: { base: 0.42, gain: 0.22, wander: 0.12 },
+  tempoDrift: { base: 0.24, gain: 0.16, wander: 0.12 },
 };
 
 export function randomCurves(seed: number, choruses: number, formBars: number): Curves {
