@@ -566,6 +566,10 @@ main { padding-top: 0.9rem; padding-bottom: 7.5rem; }
 .knob-head { display: flex; justify-content: space-between; align-items: baseline; padding: 0 0.15rem; }
 .knob-val { font-size: 0.69rem; color: var(--fg); font-variant-numeric: tabular-nums; }
 .knob input { width: 100%; margin: 0; height: 14px; accent-color: var(--ch-accent); }
+.ch-eq { display: grid; gap: 0.2rem; width: 100%; margin-top: 0.2rem; padding-top: 0.3rem; border-top: 1px dashed var(--faint); }
+.eq-knob { font-size: 0.64rem; }
+.eq-knob .knob-val { font-size: 0.63rem; }
+.eq-knob input { height: 12px; }
 
 /* Voicing rules and chord lens */
 .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: start; }
