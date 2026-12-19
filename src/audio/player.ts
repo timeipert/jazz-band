@@ -6,9 +6,12 @@ import type { Smplr, Storage } from "smplr";
 import { eventTime } from "../engine/timing";
 import type { TimingOptions } from "../engine/timing";
 import type { CompInstrument, DrumPiece, Feel, NoteEvent } from "../engine/types";
+import { ElectricBassRig } from "./bassAmp";
 import { defaultGuitarRig, extractGuitarArtifacts, GUITAR_PACKS, GuitarRig } from "./guitarAmp";
 import type { GuitarArtifact, GuitarRigSettings, GuitarSamplePack } from "./guitarAmp";
-import { CHANNELS, channelGain, defaultMix, DRUM_CHANNELS, faderGain, isDrumPart } from "./mix";
+import { defaultMastering, MasteringChain } from "./mastering";
+import type { MasteringSettings } from "./mastering";
+import { AUTO_BOUNDS, AUTO_TARGETS, CHANNELS, channelGain, dbToFader, defaultMix, DRUM_CHANNELS, faderDb, faderGain, isDrumPart, stepFaderAuto, stepMasterGuard } from "./mix";
 import type { ChannelId, DrumChannel, MixSettings } from "./mix";
 
 const VCSL = {
@@ -69,6 +72,8 @@ export const BASS_SOUNDS = {
   upright: "Upright bass (Pizzicato)",
   arco: "Upright bass (Arco)",
   electric: "Electric bass (Finger)",
+  pick: "Electric bass (Pick)",
+  slap: "Slap bass",
   fretless: "Fretless bass",
   acoustic: "Acoustic bass",
 } as const;
@@ -83,9 +88,11 @@ export function resolveBassSound(choice: BassChoice, feel: Feel): BassSound {
 
 const MASTER_GAIN = 0.45;
 
-/** The audio nodes of one mixer channel: input → fader → pan → bus, with a reverb send and a meter. */
+/** The audio nodes of one mixer channel: input → EQ → fader → safety → pan → bus. */
 interface Strip {
   input: GainNode;
+  fader: GainNode;
+  preMeter?: AnalyserNode;
   pan: StereoPannerNode;
   send: GainNode;
   meter: AnalyserNode;
@@ -106,6 +113,11 @@ interface FilterSpec {
 }
 
 const STRIP_EQ: Partial<Record<ChannelId, FilterSpec[]>> = {
+  hihat: [
+    { type: "highpass", frequency: 420, q: 0.7 },
+    { type: "peaking", frequency: 3400, q: 1.2, gain: -2.5 },
+    { type: "highshelf", frequency: 8500, gain: -2 },
+  ],
   ride: [
     { type: "highpass", frequency: 320, q: 0.7 },
     { type: "peaking", frequency: 3800, q: 1.4, gain: -3.5 },
@@ -146,7 +158,16 @@ const COMP_SOUNDFONTS = {
   "acoustic-guitar": "acoustic_guitar_steel",
 } as const;
 
-export type CompSound = "piano" | "epiano" | "cp80" | "vibraphone" | keyof typeof COMP_SOUNDFONTS;
+export type CompSound = "piano" | "epiano" | "rhodes" | "clavinet" | "cp80" | "vibraphone" | "funk-guitar" | keyof typeof COMP_SOUNDFONTS;
+export type CompChoice = "auto" | CompInstrument;
+
+/** Picks the idiomatic chord instrument for a style when set to Auto. */
+export function resolveCompInstrument(choice: CompChoice, feel: Feel): CompInstrument {
+  if (choice !== "auto") return choice;
+  if (feel === "funk") return "epiano";
+  if (feel === "bossa" || feel === "samba") return "guitar";
+  return "piano";
+}
 
 /** Which instrument plays the chords for a way of comping. Bossa/samba on guitar uses nylon strings. */
 export function compSound(comp: CompInstrument, bossa: boolean): CompSound {
@@ -175,10 +196,28 @@ export class Player {
   private comps: Partial<Record<CompSound, Smplr>> = {};
   private guitarPacks: Partial<Record<GuitarSamplePack, Smplr>> = {};
   private guitarRig?: GuitarRig;
+  private bassRig?: ElectricBassRig;
+  private mutedGuitar?: Smplr;
+  private keysBus?: GainNode;
+  private keysAmp?: GainNode;
+  private keysDry?: GainNode;
+  private keysDynamicLpf?: BiquadFilterNode;
+  private tremoloDepth?: GainNode;
+  private hihatDynamicLpf?: BiquadFilterNode;
+  private drumsComp?: DynamicsCompressorNode;
+  private drumsMakeup?: GainNode;
   private acousticDest?: AudioNode;
+  private currentFeel: Feel = "swing";
+  private reverbStyleScale = 1.0;
+  private currentBassSound: BassSound = "upright";
   private guitarSettings: GuitarRigSettings = defaultGuitarRig();
+  private mastering?: MasteringChain;
+  private masteringSettings: MasteringSettings = defaultMastering();
   private currentCompSound: CompSound = "piano";
   private piano?: Smplr;
+  private compReq = 0;
+  private bassReq = 0;
+  private soloistReq = 0;
   private strips: Partial<Record<ChannelId, Strip>> = {};
   private mix: MixSettings = defaultMix();
   private basses: Partial<Record<BassSound, Smplr>> = {};
@@ -187,9 +226,18 @@ export class Player {
   private soloist?: Smplr;
   private kits: Partial<Record<DrumChannel, Smplr>> = {};
   private timer?: number;
-  /** Sum of all instruments before the limiter. */
+  /** Sum of all instruments before mastering. */
   private master?: GainNode;
   private masterMeter?: AnalyserNode;
+  private trackingSeeded = false;
+  private lastAutoGain = true;
+  private autoVolumes: Partial<Record<ChannelId, number>> = {};
+  private autoMasterVol = 100;
+  private masterCeilingVol = 100;
+  private masterGuardDb = 0;
+  private channelBiasDb: Partial<Record<ChannelId, number>> = {};
+  private faderCooldownUntil: Partial<Record<ChannelId | "master", number>> = {};
+  private activeAuto: Partial<Record<ChannelId | "master", boolean>> = {};
   private samples = new Float32Array(1024);
   private startTime = 0;
   private queue: QueueItem[] = [];
@@ -212,23 +260,27 @@ export class Player {
   onEnd?: () => void;
 
   async load(onStatus: (text: string) => void): Promise<void> {
-    // Master bus: a little headroom and a limiter, so loud passages do not clip.
+    // Master bus: user master fader feeding the mastering chain.
     const master = this.context.createGain();
-    const limiter = this.context.createDynamicsCompressor();
-    limiter.threshold.value = -6;
-    limiter.ratio.value = 12;
-    limiter.attack.value = 0.003;
-    limiter.release.value = 0.15;
-    master.connect(limiter).connect(this.context.destination);
+    this.mastering = new MasteringChain(this.context, this.context.destination, this.masteringSettings);
+    master.connect(this.mastering.input);
     this.master = master;
     this.masterMeter = this.context.createAnalyser();
-    limiter.connect(this.masterMeter);
+    this.mastering.output.connect(this.masterMeter);
 
     this.storage = typeof caches !== "undefined" ? new CacheStorage("jazz-band-samples") : undefined;
 
     const reverb = new Reverb(this.context);
     await reverb.ready();
-    reverb.connect(master);
+    // Shape reverb return (highpass 220 Hz, lowpass 5.2 kHz) so bass stays tight and cymbals clean.
+    const reverbReturn = this.filterChain(
+      [
+        { type: "highpass", frequency: 220, q: 0.7 },
+        { type: "lowpass", frequency: 5200, q: 0.7 },
+      ],
+      master,
+    );
+    reverb.connect(reverbReturn);
     for (const { id } of CHANNELS) this.strips[id] = this.createStrip(id, reverb.input);
     // The parts of the drum kit feed the drum channel, the other channels the master.
     for (const { id } of CHANNELS) this.strips[id]!.pan.connect(isDrumPart(id) ? this.strips.drums!.input : master);
@@ -237,6 +289,13 @@ export class Player {
     onStatus("Loading piano, bass and drum samples …");
     const to = (id: ChannelId) => this.strips[id]!.input;
     this.guitarRig = new GuitarRig(this.context, to("chords"), this.guitarSettings);
+    this.bassRig = new ElectricBassRig(this.context, to("bass"));
+    this.keysBus = this.context.createGain();
+    this.keysAmp = this.context.createGain();
+    this.keysDry = this.context.createGain();
+    this.keysBus.connect(this.keysAmp).connect(this.guitarRig.input);
+    this.keysBus.connect(this.keysDry).connect(this.createKeysPreamp(to("chords")));
+    this.syncKeysRoute();
     this.acousticDest = this.filterChain(
       [
         { type: "peaking", frequency: 2200, q: 1.1, gain: -2.5 },
@@ -258,10 +317,20 @@ export class Player {
     });
     for (const channel of DRUM_CHANNELS) {
       const notes = Object.values(DRUM_MAP).filter((d) => d.channel === channel).map((d) => d.note);
+      let drumDest: AudioNode = to(channel);
+      if (channel === "hihat") {
+        const hhLpf = this.context.createBiquadFilter();
+        hhLpf.type = "lowpass";
+        hhLpf.frequency.value = 8500;
+        hhLpf.Q.value = 0.7;
+        hhLpf.connect(to(channel));
+        this.hihatDynamicLpf = hhLpf;
+        drumDest = hhLpf;
+      }
       this.kits[channel] = Versilian(this.context, {
         instrument: DRUM_SAMPLES[channel],
         volume: LEVEL.drums,
-        destination: to(channel),
+        destination: drumDest,
         notesToLoad: { notes },
         storage: this.storage,
       });
@@ -291,21 +360,214 @@ export class Player {
 
   private createStrip(id: ChannelId, reverb: AudioNode): Strip {
     const input = this.context.createGain();
+    const fader = this.context.createGain();
     const pan = this.context.createStereoPanner();
     const send = this.context.createGain();
     const meter = this.context.createAnalyser();
     const eqOut = this.context.createGain();
     const eqIn = this.filterChain(STRIP_EQ[id] ?? [], eqOut);
     input.connect(eqIn);
-    eqOut.connect(pan);
-    eqOut.connect(send).connect(reverb);
+
+    if (isDrumPart(id)) {
+      // Each drum sub-channel has its own fader and preMeter for internal auto-mixing (e.g. taming 16th hi-hats).
+      const preMeter = this.context.createAnalyser();
+      eqOut.connect(preMeter);
+      eqOut.connect(fader);
+      fader.connect(pan);
+      fader.connect(send).connect(reverb);
+      pan.connect(meter);
+      return { input, fader, preMeter, pan, send, meter };
+    }
+
+    const preMeter = this.context.createAnalyser();
+    eqOut.connect(preMeter);
+    eqOut.connect(fader);
+
+    // Gentle transparent peak guard (switches to punchy Vulf FET pocket on funk drums).
+    const guard = this.context.createDynamicsCompressor();
+    if (id === "drums") {
+      guard.threshold.value = -15;
+      guard.ratio.value = 3;
+      guard.knee.value = 6;
+      guard.attack.value = 0.012;
+      guard.release.value = 0.11;
+      const makeup = this.context.createGain();
+      makeup.gain.value = 1.0;
+      this.drumsComp = guard;
+      this.drumsMakeup = makeup;
+      fader.connect(guard).connect(makeup).connect(pan);
+      fader.connect(send).connect(reverb);
+      pan.connect(meter);
+      return { input, fader, preMeter, pan, send, meter };
+    } else {
+      guard.threshold.value = -3;
+      guard.ratio.value = 8;
+      guard.knee.value = 4;
+      guard.attack.value = 0.002;
+      guard.release.value = 0.06;
+    }
+    fader.connect(guard).connect(pan);
+    fader.connect(send).connect(reverb);
     pan.connect(meter);
-    return { input, pan, send, meter };
+    return { input, fader, preMeter, pan, send, meter };
+  }
+
+  /** Vintage direct preamp for Wurlitzer/Rhodes/Clavinet with reed bite, subtle warmth, velocity LPF, and tremolo. */
+  private createKeysPreamp(target: AudioNode): AudioNode {
+    const entry = this.context.createGain();
+    const hp = this.context.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 85;
+    hp.Q.value = 0.7;
+
+    const reedBite = this.context.createBiquadFilter();
+    reedBite.type = "peaking";
+    reedBite.frequency.value = 2150;
+    reedBite.Q.value = 1.0;
+    reedBite.gain.value = 2.2;
+
+    const warmth = this.context.createWaveShaper();
+    const curve = new Float32Array(new ArrayBuffer(1024 * 4));
+    for (let i = 0; i < 1024; i++) {
+      const x = (i * 2) / 1023 - 1;
+      curve[i] = Math.tanh(x * 1.45) / Math.tanh(1.45);
+    }
+    warmth.curve = curve;
+
+    const dynLpf = this.context.createBiquadFilter();
+    dynLpf.type = "lowpass";
+    dynLpf.frequency.value = 5800;
+    dynLpf.Q.value = 0.75;
+    this.keysDynamicLpf = dynLpf;
+
+    const tremGain = this.context.createGain();
+    tremGain.gain.value = 1;
+    const tremDepth = this.context.createGain();
+    tremDepth.gain.value = 0;
+    const lfo = this.context.createOscillator();
+    lfo.type = "sine";
+    lfo.frequency.value = 6.2;
+    lfo.connect(tremDepth).connect(tremGain.gain);
+    lfo.start();
+    this.tremoloDepth = tremDepth;
+
+    entry.connect(hp).connect(reedBite).connect(warmth).connect(dynLpf).connect(tremGain).connect(target);
+    return entry;
+  }
+
+  /** Adapts room reverb dryness, drum-bus compression, and keys preamp routing to the active style. */
+  setFeelProfile(feel: Feel): void {
+    const changed = this.currentFeel !== feel;
+    this.currentFeel = feel;
+    const scales: Record<Feel, number> = {
+      funk: 0.18,
+      samba: 0.55,
+      afro: 0.55,
+      bossa: 0.78,
+      swing: 1.0,
+      halftime: 1.0,
+      ballad: 1.25,
+    };
+    this.reverbStyleScale = scales[feel];
+    const now = this.context.currentTime;
+    if (this.drumsComp && this.drumsMakeup) {
+      if (feel === "funk") {
+        this.drumsComp.threshold.setTargetAtTime(-22, now, 0.03);
+        this.drumsComp.ratio.setTargetAtTime(4.5, now, 0.03);
+        this.drumsComp.knee.setTargetAtTime(5, now, 0.03);
+        this.drumsComp.attack.setTargetAtTime(0.008, now, 0.03);
+        this.drumsComp.release.setTargetAtTime(0.065, now, 0.03);
+        this.drumsMakeup.gain.setTargetAtTime(1.22, now, 0.03);
+      } else {
+        this.drumsComp.threshold.setTargetAtTime(-15, now, 0.03);
+        this.drumsComp.ratio.setTargetAtTime(3, now, 0.03);
+        this.drumsComp.knee.setTargetAtTime(6, now, 0.03);
+        this.drumsComp.attack.setTargetAtTime(0.012, now, 0.03);
+        this.drumsComp.release.setTargetAtTime(0.11, now, 0.03);
+        this.drumsMakeup.gain.setTargetAtTime(1.0, now, 0.03);
+      }
+    }
+    this.applyReverbSends();
+    if (changed) this.syncKeysRoute();
+  }
+
+  private applyReverbSends(): void {
+    const now = this.context.currentTime;
+    for (const { id } of CHANNELS) {
+      const strip = this.strips[id];
+      if (!strip) continue;
+      const { reverb } = this.mix.channels[id];
+      const drumScale = isDrumPart(id) ? channelGain(this.mix, "drums") : 1;
+      strip.send.gain.setTargetAtTime((reverb / 200) * this.reverbStyleScale * drumScale, now, 0.02);
+    }
+  }
+
+  private seedAutoTracking(mix: MixSettings): void {
+    this.autoMasterVol = mix.master;
+    this.masterCeilingVol = mix.master;
+    this.masterGuardDb = 0;
+    this.lastAutoGain = mix.autoGain;
+    this.channelBiasDb = {};
+    this.activeAuto = {};
+    for (const { id } of CHANNELS) this.autoVolumes[id] = mix.channels[id].volume;
+    this.trackingSeeded = true;
+  }
+
+  /** Resets any manual auto-balance offset after a fader double-click reset or full mixer reset. */
+  resetAutoTracking(id?: ChannelId | "master"): void {
+    if (!id) {
+      this.seedAutoTracking(this.mix);
+      this.faderCooldownUntil = {};
+      return;
+    }
+    if (id === "master") {
+      this.masterCeilingVol = this.mix.master;
+      this.autoMasterVol = this.mix.master;
+      this.masterGuardDb = 0;
+      this.faderCooldownUntil.master = 0;
+      this.activeAuto.master = false;
+      return;
+    }
+    this.channelBiasDb[id] = 0;
+    this.autoVolumes[id] = this.mix.channels[id].volume;
+    this.faderCooldownUntil[id] = 0;
+    this.activeAuto[id] = false;
   }
 
   /** Applies the mixer settings; safe to call while playing. */
   setMix(mix: MixSettings): void {
     this.mix = mix;
+    if (!this.trackingSeeded) {
+      this.seedAutoTracking(mix);
+    } else if (!this.lastAutoGain && mix.autoGain) {
+      this.seedAutoTracking(mix);
+    } else if (mix.autoGain) {
+      const nowMs = typeof performance !== "undefined" ? performance.now() : 0;
+      for (const { id } of CHANNELS) {
+        if (AUTO_TARGETS[id] === undefined) continue;
+        const newVol = mix.channels[id].volume;
+        const oldVol = this.autoVolumes[id] ?? newVol;
+        if (Math.abs(newVol - oldVol) >= 0.01) {
+          if (oldVol > 0 && newVol > 0) {
+            const deltaDb = faderDb(newVol) - faderDb(oldVol);
+            this.channelBiasDb[id] = Math.max(-24, Math.min(12, (this.channelBiasDb[id] ?? 0) + deltaDb));
+          }
+          this.autoVolumes[id] = newVol;
+          this.faderCooldownUntil[id] = nowMs + 350;
+        }
+      }
+      if (Math.abs(mix.master - this.autoMasterVol) >= 0.01) {
+        this.masterCeilingVol = mix.master;
+        this.autoMasterVol = mix.master;
+        this.masterGuardDb = 0;
+        this.faderCooldownUntil.master = nowMs + 350;
+      }
+    } else {
+      this.masterGuardDb = 0;
+      this.activeAuto = {};
+    }
+    this.lastAutoGain = mix.autoGain;
+
     if (!this.master) return;
     const now = this.context.currentTime;
     const ramp = (param: AudioParam, value: number) => param.setTargetAtTime(value, now, 0.01);
@@ -315,22 +577,95 @@ export class Player {
       if (!strip) continue;
       const { pan, reverb } = mix.channels[id];
       const gain = channelGain(mix, id);
-      ramp(strip.input.gain, gain);
+      ramp(strip.fader.gain, gain);
       ramp(strip.pan.pan, pan / 100);
-      // A drum part's reverb also follows the drum channel it feeds.
-      ramp(strip.send.gain, (reverb / 200) * (isDrumPart(id) ? channelGain(mix, "drums") : 1));
+      // A drum part's reverb also follows the drum channel it feeds and style dryness.
+      ramp(strip.send.gain, (reverb / 200) * this.reverbStyleScale * (isDrumPart(id) ? channelGain(mix, "drums") : 1));
     }
+  }
+
+  private measureAnalyser(analyser: AnalyserNode): { peak: number; rms: number } {
+    const samples = this.samples.subarray(0, analyser.fftSize);
+    analyser.getFloatTimeDomainData(samples);
+    let peak = 0;
+    let sumSq = 0;
+    for (const x of samples) {
+      const abs = Math.abs(x);
+      if (abs > peak) peak = abs;
+      sumSq += x * x;
+    }
+    return { peak, rms: Math.sqrt(sumSq / samples.length) };
+  }
+
+  private updateAutoGain(dtSec: number): void {
+    if (!this.mix.autoGain) return;
+    const now = this.context.currentTime;
+    const nowMs = typeof performance !== "undefined" ? performance.now() : 0;
+    for (const { id } of CHANNELS) {
+      const targetDb = AUTO_TARGETS[id];
+      const strip = this.strips[id];
+      if (targetDb === undefined || !strip?.preMeter) continue;
+      if (nowMs < (this.faderCooldownUntil[id] ?? 0) || channelGain(this.mix, id) <= 0) {
+        this.activeAuto[id] = false;
+        continue;
+      }
+      const { rms } = this.measureAnalyser(strip.preMeter);
+      const currVol = this.mix.channels[id].volume;
+      const bounds = AUTO_BOUNDS[id] ?? ([-8, 6] as const);
+      const downTau = id === "hihat" || id === "ride" || id === "crash" ? 0.85 : 1.4;
+      const nextVol = stepFaderAuto(currVol, rms, targetDb, this.channelBiasDb[id] ?? 0, dtSec, bounds, downTau);
+      if (Math.abs(nextVol - currVol) >= 0.01) {
+        this.mix.channels[id].volume = nextVol;
+        this.autoVolumes[id] = nextVol;
+        const g = faderGain(nextVol);
+        strip.fader.gain.setTargetAtTime(g, now, 0.08);
+        this.activeAuto[id] = true;
+        if (isDrumPart(id)) {
+          const drumGain = channelGain(this.mix, "drums");
+          strip.send.gain.setTargetAtTime((this.mix.channels[id].reverb / 200) * this.reverbStyleScale * drumGain, now, 0.08);
+        }
+        if (id === "drums") {
+          const drumGain = channelGain(this.mix, "drums");
+          for (const part of DRUM_CHANNELS) {
+            const pStrip = this.strips[part];
+            if (pStrip) pStrip.send.gain.setTargetAtTime((this.mix.channels[part].reverb / 200) * this.reverbStyleScale * drumGain, now, 0.08);
+          }
+        }
+      } else {
+        this.activeAuto[id] = false;
+      }
+    }
+    if (this.master && this.masterMeter && this.mix.master > 0 && nowMs >= (this.faderCooldownUntil.master ?? 0)) {
+      const { peak } = this.measureAnalyser(this.masterMeter);
+      const ceilingDb = faderDb(this.masterCeilingVol);
+      const currDb = faderDb(this.mix.master);
+      const nextDb = stepMasterGuard(currDb, peak, dtSec, ceilingDb);
+      const nextVol = dbToFader(nextDb);
+      this.masterGuardDb = nextDb - ceilingDb;
+      this.activeAuto.master = this.masterGuardDb <= -0.2;
+      if (Math.abs(nextVol - this.mix.master) >= 0.01) {
+        this.mix.master = nextVol;
+        this.autoMasterVol = nextVol;
+        this.master.gain.setTargetAtTime(MASTER_GAIN * faderGain(nextVol), now, 0.04);
+      }
+    }
+  }
+
+  /** Live auto-mix status for a bus: bias/guard dB offset and whether the fader is actively riding. */
+  autoState(id: ChannelId | "master"): { db: number; active: boolean } {
+    if (id === "master") return { db: this.masterGuardDb, active: this.activeAuto.master ?? false };
+    return { db: this.channelBiasDb[id] ?? 0, active: this.activeAuto[id] ?? false };
+  }
+
+  /** Live auto-gain compensation or user bias on a bus (dB). */
+  autoGainDb(id: ChannelId | "master"): number {
+    return this.autoState(id).db;
   }
 
   /** Peak of a channel over the last moment, 0 to 1. */
   level(id: ChannelId | "master"): number {
     const meter = id === "master" ? this.masterMeter : this.strips[id]?.meter;
-    if (!meter) return 0;
-    const samples = this.samples.subarray(0, meter.fftSize);
-    meter.getFloatTimeDomainData(samples);
-    let peak = 0;
-    for (const x of samples) peak = Math.max(peak, Math.abs(x));
-    return peak;
+    return meter ? this.measureAnalyser(meter).peak : 0;
   }
 
   private async loadCached<K extends string>(
@@ -350,29 +685,104 @@ export class Player {
     return instrument;
   }
 
-  /** Updates guitar amp, cabinet, spring reverb, chorus, and artifact levels live. */
+  private syncKeysRoute(): void {
+    if (!this.keysAmp || !this.keysDry) return;
+    const now = this.context.currentTime;
+    const forceDry =
+      this.currentCompSound === "clavinet" ||
+      (this.currentFeel === "funk" && this.guitarSettings.preset === "polytone");
+    const useAmp = this.guitarSettings.ampForKeys && !forceDry;
+    // Pad keys slightly (-2.5 dB) before the amp so dense 4-note chords stay clean in the headroom sweet spot.
+    this.keysAmp.gain.setTargetAtTime(useAmp ? 0.75 : 0, now, 0.015);
+    this.keysDry.gain.setTargetAtTime(useAmp ? 0 : 1, now, 0.015);
+    if (this.tremoloDepth) {
+      const hasTrem = this.currentCompSound === "epiano" || this.currentCompSound === "rhodes";
+      this.tremoloDepth.gain.setTargetAtTime(hasTrem ? 0.06 : 0, now, 0.03);
+    }
+  }
+
+  /** Updates guitar & keys amp, cabinet, spring reverb, chorus, and artifact levels live. */
   setGuitarRig(settings: GuitarRigSettings): void {
     this.guitarSettings = settings;
     this.guitarRig?.apply(settings);
+    this.syncKeysRoute();
   }
 
-  private createComp(sound: Exclude<CompSound, "piano">): { instrument: Smplr; volume?: number } {
-    const destination = this.strips.chords!.input;
+  /** Updates master bus glue, tape warmth, M/S width, and tone live. */
+  setMastering(settings: MasteringSettings): void {
+    this.masteringSettings = settings;
+    this.mastering?.apply(settings);
+  }
+
+  private async loadFatboyWithFallback(sfName: string, destination: AudioNode, volume: number): Promise<Smplr> {
     const storage = this.storage;
+    const url = `https://gleitz.github.io/midi-js-soundfonts/FatBoy/${sfName}-mp3.js`;
+    let instrument = Soundfont(this.context, { instrumentUrl: url, destination, storage });
+    try {
+      await instrument.ready;
+    } catch {
+      instrument = Soundfont(this.context, { kit: "FluidR3_GM", instrument: sfName, destination, storage });
+      await instrument.ready;
+    }
+    instrument.output.volume = volume;
+    return instrument;
+  }
+
+  private async ensureMutedGuitar(): Promise<void> {
+    if (this.mutedGuitar) return;
+    const dest = this.guitarRig?.input ?? this.strips.chords!.input;
+    const muted = Soundfont(this.context, { kit: "FluidR3_GM", instrument: "electric_guitar_muted", destination: dest, storage: this.storage });
+    try {
+      await muted.ready;
+      muted.output.volume = LEVEL.chords - 4;
+      this.mutedGuitar = muted;
+    } catch {
+      // Optional muted chuck layer.
+    }
+  }
+
+  private async loadCompSound(sound: CompSound): Promise<Smplr> {
+    if (sound === "piano") return this.comps.piano!;
+    if (sound === "guitar") {
+      if (this.currentFeel === "funk") void this.ensureMutedGuitar();
+      return this.loadGuitarPack(this.guitarSettings.pack);
+    }
+    const cached = this.comps[sound];
+    if (cached) {
+      await cached.ready;
+      return cached;
+    }
+    const destination = this.strips.chords!.input;
+    const keysDest = this.keysBus ?? destination;
+    const storage = this.storage;
+    let instrument: Smplr;
     if (sound === "epiano") {
-      return { instrument: ElectricPiano(this.context, { instrument: "WurlitzerEP200", destination, volume: LEVEL.chords, storage }) };
+      instrument = ElectricPiano(this.context, { instrument: "WurlitzerEP200", destination: keysDest, volume: LEVEL.chords, storage });
+      await instrument.ready;
+    } else if (sound === "cp80") {
+      instrument = ElectricPiano(this.context, { instrument: "CP80", destination: keysDest, volume: LEVEL.chords, storage });
+      await instrument.ready;
+    } else if (sound === "rhodes") {
+      instrument = await this.loadFatboyWithFallback("electric_piano_1", keysDest, LEVEL.chords);
+    } else if (sound === "clavinet") {
+      instrument = await this.loadFatboyWithFallback("clavinet", keysDest, LEVEL.chords - 4);
+    } else if (sound === "funk-guitar") {
+      const stratDest = this.guitarRig?.input ?? destination;
+      instrument = Soundfont(this.context, { kit: "FluidR3_GM", instrument: "electric_guitar_clean", destination: stratDest, storage });
+      await instrument.ready;
+      instrument.output.volume = LEVEL.chords - 2;
+      void this.ensureMutedGuitar();
+    } else if (sound === "vibraphone") {
+      instrument = Mallet(this.context, { instrument: "Vibraphone - Soft Mallets", destination, volume: LEVEL.chords, storage });
+      await instrument.ready;
+    } else {
+      const dest = sound === "organ" ? keysDest : sound === "nylon" || sound === "acoustic-guitar" ? (this.acousticDest ?? destination) : destination;
+      instrument = Soundfont(this.context, { instrument: COMP_SOUNDFONTS[sound], destination: dest, storage });
+      await instrument.ready;
+      instrument.output.volume = sound === "organ" ? LEVEL.chords - 12 : LEVEL.chords;
     }
-    if (sound === "cp80") {
-      return { instrument: ElectricPiano(this.context, { instrument: "CP80", destination, volume: LEVEL.chords, storage }) };
-    }
-    if (sound === "vibraphone") {
-      return { instrument: Mallet(this.context, { instrument: "Vibraphone - Soft Mallets", destination, volume: LEVEL.chords, storage }) };
-    }
-    const dest = sound === "nylon" || sound === "acoustic-guitar" ? (this.acousticDest ?? destination) : destination;
-    return {
-      instrument: Soundfont(this.context, { instrument: COMP_SOUNDFONTS[sound], destination: dest, storage }),
-      volume: sound === "organ" ? LEVEL.chords - 12 : LEVEL.chords,
-    };
+    this.comps[sound] = instrument;
+    return instrument;
   }
 
   private async loadGuitarPack(pack: GuitarSamplePack): Promise<Smplr> {
@@ -398,49 +808,66 @@ export class Player {
     return instrument;
   }
 
-  private createBass(sound: BassSound): { instrument: Smplr; volume?: number } {
+  private async loadBassSound(sound: BassSound): Promise<Smplr> {
+    const cached = this.basses[sound];
+    if (cached) {
+      await cached.ready;
+      return cached;
+    }
     const destination = this.strips.bass!.input;
     const storage = this.storage;
+    let instrument: Smplr;
     if (sound === "upright" || sound === "arco") {
-      return {
-        instrument: Smolken(this.context, {
-          instrument: sound === "arco" ? "Arco" : "Pizzicato",
-          volume: sound === "arco" ? LEVEL.bass + 6 : LEVEL.bass,
-          destination,
-          storage,
-        }),
+      instrument = Smolken(this.context, {
+        instrument: sound === "arco" ? "Arco" : "Pizzicato",
+        volume: sound === "arco" ? LEVEL.bass + 6 : LEVEL.bass,
+        destination,
+        storage,
+      });
+      await instrument.ready;
+    } else {
+      const sfMap: Record<Exclude<BassSound, "upright" | "arco">, string> = {
+        electric: "electric_bass_finger",
+        pick: "electric_bass_pick",
+        slap: "slap_bass_1",
+        fretless: "fretless_bass",
+        acoustic: "acoustic_bass",
       };
+      const rigDest = this.bassRig?.input ?? destination;
+      instrument = await this.loadFatboyWithFallback(sfMap[sound], rigDest, 92);
     }
-    const sfName = sound === "electric" ? "electric_bass_finger" : sound === "fretless" ? "fretless_bass" : "acoustic_bass";
-    return {
-      instrument: Soundfont(this.context, { instrument: sfName, destination, storage }),
-      volume: 94,
-    };
+    this.basses[sound] = instrument;
+    return instrument;
   }
 
-  /** Loads the chord instrument if needed and switches to it. */
+  /** Loads the chord instrument if needed and switches to it seamlessly (safe while playing). */
   async useSound(sound: CompSound): Promise<void> {
+    const req = ++this.compReq;
+    const instrument = await this.loadCompSound(sound);
+    if (req !== this.compReq) return;
     this.currentCompSound = sound;
-    const instrument =
-      sound === "guitar"
-        ? await this.loadGuitarPack(this.guitarSettings.pack)
-        : await this.loadCached(this.comps, sound, () => {
-            if (sound === "piano") return { instrument: this.comps.piano! };
-            return this.createComp(sound);
-          });
-    this.piano?.stop();
-    this.piano = instrument;
+    this.syncKeysRoute();
+    if (this.piano !== instrument) {
+      this.piano?.stop();
+      this.piano = instrument;
+    }
   }
 
-  /** Loads the bass instrument if needed and switches to it. */
+  /** Loads the bass instrument if needed and switches to it seamlessly (safe while playing). */
   async useBassSound(sound: BassSound): Promise<void> {
-    const instrument = await this.loadCached(this.basses, sound, () => this.createBass(sound));
-    this.bass?.stop();
-    this.bass = instrument;
+    const req = ++this.bassReq;
+    const instrument = await this.loadBassSound(sound);
+    if (req !== this.bassReq) return;
+    this.currentBassSound = sound;
+    if (this.bass !== instrument) {
+      this.bass?.stop();
+      this.bass = instrument;
+    }
   }
 
-  /** Loads the melody instrument if needed and switches to it. */
+  /** Loads the melody instrument if needed and switches to it seamlessly (safe while playing). */
   async useSoloist(name: Soloist): Promise<void> {
+    const req = ++this.soloistReq;
     const instrument = await this.loadCached(this.soloists, name, () => {
       const destination = this.strips.melody!.input;
       const storage = this.storage;
@@ -452,8 +879,11 @@ export class Player {
         volume: LEVEL.melody,
       };
     });
-    this.soloist?.stop();
-    this.soloist = instrument;
+    if (req !== this.soloistReq) return;
+    if (this.soloist !== instrument) {
+      this.soloist?.stop();
+      this.soloist = instrument;
+    }
   }
 
   /** Plays single notes on the instrument of a part, to hear what was written. */
@@ -533,9 +963,9 @@ export class Player {
         }
         while (this.nextArtifactIndex < this.artifactQueue.length && this.artifactQueue[this.nextArtifactIndex].start < limit) {
           const item = this.artifactQueue[this.nextArtifactIndex++];
-          const isGuitar = this.currentCompSound === "guitar" || this.currentCompSound === "nylon" || this.currentCompSound === "acoustic-guitar";
+          const isGuitar = this.currentCompSound === "guitar" || this.currentCompSound === "funk-guitar" || this.currentCompSound === "nylon" || this.currentCompSound === "acoustic-guitar";
           if (this.guitarRig && isGuitar) {
-            const dest = this.currentCompSound === "guitar" ? this.guitarRig.input : (this.acousticDest ?? this.strips.chords!.input);
+            const dest = this.currentCompSound === "guitar" || this.currentCompSound === "funk-guitar" ? this.guitarRig.input : (this.acousticDest ?? this.strips.chords!.input);
             this.guitarRig.triggerArtifact(item.a.kind, this.startTime + this.looped + item.start, item.a.velocity, item.a.pitchHint, dest);
           }
         }
@@ -556,6 +986,7 @@ export class Player {
       const position = played - this.looped;
       // Until the jump is heard, the sounding place is the one before it.
       const shown = played < this.jumpAt ? position + this.jumpShift : position;
+      this.updateAutoGain(TICK_MS / 1000);
       this.onBeat?.((shown * this.tempo) / 60);
       const last = this.queue[this.queue.length - 1];
       if (!this.loop && (!last || shown > last.start + last.duration + 3)) {
@@ -613,6 +1044,7 @@ export class Player {
     }
     this.track = undefined;
     this.piano?.stop();
+    this.mutedGuitar?.stop();
     this.bass?.stop();
     this.soloist?.stop();
     for (const kit of Object.values(this.kits)) kit?.stop();
@@ -620,18 +1052,74 @@ export class Player {
 
   private schedule(e: NoteEvent, time: number, duration: number): void {
     if (e.instrument === "drums") {
-      const map = DRUM_MAP[e.piece!];
-      // Suspended-cymbal stand-ins ring very long at fast tempos; cap ride hits gently.
-      const drumDuration = e.piece === "ride" ? 0.9 : e.piece === "rideBell" ? 1.0 : undefined;
+      const piece = e.piece!;
+      const map = DRUM_MAP[piece];
+      let velocity = Math.round(e.velocity * map.gain);
+      let drumDuration: number | undefined;
+      const straight = e.straight === 1;
+
+      if (piece === "hihat" || piece === "hihatFoot") {
+        // Anti-machine-gun dynamic tip-vs-shoulder filter and subtle velocity variation on 16ths.
+        const normVel = Math.max(0, Math.min(1, (e.velocity - 30) / 70));
+        const jitter = 0.91 + ((Math.round(time * 1237) % 19) / 100);
+        if (this.hihatDynamicLpf) {
+          const cutoff = (4400 + normVel * 6400) * jitter;
+          this.hihatDynamicLpf.frequency.setTargetAtTime(cutoff, Math.max(this.context.currentTime, time), 0.003);
+        }
+        const velJitter = 0.96 + ((Math.round(time * 733) % 9) / 100);
+        velocity = Math.max(1, Math.min(127, Math.round(velocity * velJitter)));
+      }
+
+      if (straight && this.currentFeel === "funk") {
+        // Tight 70s towel-damped kick, wallet-on-snare crack, and crisp closed 16th hat vs choked bark.
+        if (piece === "hihat") drumDuration = e.duration >= 0.35 ? 0.38 : 0.13;
+        else if (piece === "hihatFoot") drumDuration = 0.09;
+        else if (piece === "kick") drumDuration = 0.26;
+        else if (piece === "snare") drumDuration = e.tag === "hit" ? 0.36 : 0.22;
+        else if (piece === "snareGhost") drumDuration = 0.11;
+      } else if (straight) {
+        if (piece === "hihat") drumDuration = 0.18;
+        else if (piece === "snareGhost") drumDuration = 0.14;
+        else if (piece === "kick") drumDuration = 0.34;
+        else if (piece === "ride") drumDuration = 0.9;
+        else if (piece === "rideBell") drumDuration = 0.55;
+      } else {
+        // Suspended-cymbal stand-ins ring very long at fast tempos; cap ride hits gently.
+        drumDuration = piece === "ride" ? 0.9 : piece === "rideBell" ? 1.0 : undefined;
+      }
+
       this.kits[map.channel]?.start({
         note: map.note,
-        velocity: Math.round(e.velocity * map.gain),
+        velocity,
         time,
         ...(drumDuration !== undefined ? { duration: drumDuration } : {}),
       });
-    } else {
-      const target = e.instrument === "piano" ? this.piano : e.instrument === "bass" ? this.bass : this.soloist;
-      target?.start({ note: e.midi!, velocity: e.velocity, time, duration });
+      return;
     }
+
+    if (e.instrument === "bass") {
+      if (this.bassRig && this.currentBassSound !== "upright" && this.currentBassSound !== "arco") {
+        this.bassRig.shapeNote(time, e.velocity, duration, e.tag === "skip" || e.velocity < 66);
+      }
+      this.bass?.start({ note: e.midi!, velocity: e.velocity, time, duration });
+      return;
+    }
+
+    if (e.instrument === "piano") {
+      const isFunkChuck =
+        (this.currentCompSound === "funk-guitar" || (this.currentCompSound === "guitar" && this.currentFeel === "funk")) &&
+        e.tag === "approach" &&
+        e.duration <= 0.2 &&
+        this.mutedGuitar;
+      if (this.keysDynamicLpf && (this.currentCompSound === "epiano" || this.currentCompSound === "rhodes" || this.currentCompSound === "clavinet" || this.currentCompSound === "cp80" || this.currentCompSound === "organ")) {
+        const norm = Math.max(0, Math.min(1, (e.velocity - 32) / 68));
+        this.keysDynamicLpf.frequency.setTargetAtTime(1800 + norm * 4800, Math.max(this.context.currentTime, time), 0.005);
+      }
+      const target = isFunkChuck ? this.mutedGuitar : this.piano;
+      target?.start({ note: e.midi!, velocity: e.velocity, time, duration });
+      return;
+    }
+
+    this.soloist?.start({ note: e.midi!, velocity: e.velocity, time, duration });
   }
 }

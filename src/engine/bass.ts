@@ -74,7 +74,7 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
   const silent = (beat: number) =>
     timeline.hits.some((h) => beat > h.beat + 1e-9 && beat < h.beat + hitLength(h) - 1e-9);
   const hitWithin = (from: number, to: number) => timeline.hits.some((h) => h.beat >= from - 1e-9 && h.beat < to - 1e-9);
-  const strength = (beat: number) => (timeline.barAt(beat).expression.intensity - 0.5) * 16;
+  const strength = (beat: number) => (timeline.barAt(beat).expression.intensity - 0.5) * 44;
 
   interface PendingWalk extends WalkBeatSpec {
     holdBeats?: number;
@@ -139,6 +139,9 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
     pendingWalk = [];
   };
 
+  let funkPhraseStart = -1;
+  let funkPocket = 0;
+
   for (const bar of timeline.bars) {
     const start = bar.start;
 
@@ -182,7 +185,7 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
       // Occasional rhythmic "space" (a held half-note breath leaving beat 2 or beat 4 silent)
       // driven directly by the Style `bassSpace` curve.
       let skipBeat = -1;
-      const minGap = bassSpace > 0.7 ? 2 : 3;
+      const minGap = bassSpace > 0.6 ? 1 : 2;
       if (
         bar.meter.sig === "4/4" &&
         !isBusy(bar) &&
@@ -190,7 +193,7 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
         bar.index - lastBreathBar >= minGap &&
         !hitWithin(start, start + bar.beats + 0.5)
       ) {
-        const breathChance = bassSpace * 0.34;
+        const breathChance = bassSpace * 0.65;
         if (rng.chance(breathChance)) {
           if (!chordStartsAt(start + 1) && rng.chance(0.55)) skipBeat = 1;
           else if (!chordStartsAt(start + 3) && !bassFills(start + 3)) skipBeat = 3;
@@ -272,31 +275,35 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
     }
   }
 
-  /** Bossa nova: root and fifth on 1 and 3, each with a short pickup eighth before the next. */
+  /** Bossa nova: warm legato root and fifth on 1 and 3 with breathing space and gentle pickups. */
   function bossaBar(start: number) {
     const bar = timeline.barAt(start);
-    const velocity = () => rng.range(84, 92) + strength(start);
+    const { bassSpace } = bar.expression;
+    const velocity = () => rng.range(83, 91) + strength(start);
     const free = (beat: number) => !silent(beat) && !timeline.hits.some((h) => h.beat === beat);
+    const breatheFirst = bar.slots.length === 1 && bassSpace > 0.45 && rng.chance(0.45);
     for (const half of [0, 2]) {
       const beat = start + half;
       const chord = timeline.chordAt(beat);
       const root = nearest(low(chord), 36, BASS_LO, BASS_HI - 8);
       const fifth = nearest((chord.root + chordTones(chord)[2]) % 12, root + 5, BASS_LO, BASS_HI);
       const note = half === 0 || bar.slots.length === 2 ? root : fifth;
-      if (free(beat)) add(beat, note, hitWithin(beat + 0.5, beat + 2) ? 1 : 1.45, velocity());
+      const skipPickup = half === 0 && breatheFirst;
+      if (free(beat)) add(beat, note, hitWithin(beat + 0.5, beat + 2) ? 1 : skipPickup ? 1.88 : 1.55, velocity());
+      if (skipPickup) continue;
       const pickup = beat + 1.5;
       if (free(pickup) && !hitWithin(pickup, pickup + 0.5)) {
         const nextChord = timeline.chordAt(beat + 2);
         const towards = half === 0 && bar.slots.length === 1 ? fifth : nearest(low(nextChord), 36, BASS_LO, BASS_HI - 8);
-        add(pickup, towards, 0.45, velocity() - 22, "pickup");
+        add(pickup, towards, 0.45, velocity() - 20, "pickup");
       }
     }
   }
 
-  /** Samba: driving surdo 1 & 3 with buoyant 16th-note pickups into the next harmonic anchor. */
+  /** Samba: muffled beat-1 surdo de primeira vs deep open beat-3 surdo de segunda with 16th pickups. */
   function sambaBar(start: number) {
     const bar = timeline.barAt(start);
-    const vel = () => rng.range(84, 92) + strength(start);
+    const vel = () => rng.range(83, 91) + strength(start);
     const free = (beat: number) => !silent(beat) && !timeline.hits.some((h) => h.beat === beat);
     for (const half of [0, 2]) {
       const beat = start + half;
@@ -304,81 +311,227 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
       const root = nearest(low(chord), 36, BASS_LO, BASS_HI - 6);
       const fifth = nearest((chord.root + chordTones(chord)[2]) % 12, root + 5, BASS_LO, BASS_HI);
       const note = half === 0 || bar.slots.length === 2 ? root : fifth;
-      const accent = half === 2 ? 6 : 0; // beat 2 of the 2/4 samba cycle carries the open surdo
-      if (free(beat)) add(beat, note, hitWithin(beat + 0.5, beat + 2) ? 0.9 : 1.6, vel() + accent);
+      const accent = half === 2 ? 7 : -5;
+      const dur = hitWithin(beat + 0.5, beat + 2) ? 0.75 : half === 2 ? 1.6 : 0.85;
+      if (free(beat)) add(beat, note, dur, vel() + accent);
       const pickup = beat + 1.75;
       if (free(pickup) && !hitWithin(pickup, pickup + 0.25)) {
         const nextChord = timeline.chordAt(beat + 2);
         const towards = half === 0 && bar.slots.length === 1 ? fifth : nearest(low(nextChord), 36, BASS_LO, BASS_HI - 6);
-        add(pickup, towards, 0.22, vel() - 20, "pickup");
+        add(pickup, towards, 0.22, vel() - 18, "pickup");
       }
     }
   }
 
-  /** Afro-Cuban Tumbao: syncopated anticipation on the "and" of 2 and beat 4 into the next bar. */
+  /** Afro-Cuban Tumbao: ties across beat 1 after phrase/chorus starts, pushing on "and" of 2 and beat 4. */
   function afroBar(start: number) {
     const bar = timeline.barAt(start);
     const vel = () => rng.range(85, 93) + strength(start);
     const free = (beat: number) => !silent(beat) && !timeline.hits.some((h) => h.beat === beat);
     const c1 = timeline.chordAt(start);
+    const barStartChorus = bar.formBar === 1;
+    const hitBefore = hitWithin(start - 1.5, start);
     if (bar.slots.length >= 2) {
       const r1 = nearest(low(c1), 36, BASS_LO, BASS_HI - 4);
       const c2 = timeline.chordAt(start + 2);
       const r2 = nearest(low(c2), r1, BASS_LO, BASS_HI - 4);
-      if (free(start)) add(start, r1, 1.35, vel());
+      if ((barStartChorus || hitBefore || promised?.beat !== start) && free(start)) add(start, r1, 1.35, vel());
+      if (promised?.beat === start) promised = undefined;
       if (free(start + 1.5) && !hitWithin(start + 1.5, start + 2)) {
         add(start + 1.5, nearest((c1.root + chordTones(c1)[2]) % 12, r1 + 5, BASS_LO, BASS_HI), 0.42, vel() - 12, "pickup");
       }
       if (free(start + 2)) add(start + 2, r2, 1.35, vel() + 4);
       if (free(start + 3.5) && !hitWithin(start + 3.5, start + 4)) {
         const next = timeline.chordAt(start + 4);
-        add(start + 3.5, nearest(low(next), 36, BASS_LO, BASS_HI - 4), 0.45, vel() - 10, "pickup");
+        const antRoot = nearest(low(next), 36, BASS_LO, BASS_HI - 4);
+        add(start + 3.5, antRoot, 0.45, vel() - 10, "pickup");
+        promised = { beat: start + 4, midi: antRoot };
       }
       return;
     }
     const root = nearest(low(c1), 36, BASS_LO, BASS_HI - 4);
     const fifth = nearest((c1.root + chordTones(c1)[2]) % 12, root + 5, BASS_LO, BASS_HI);
-    if (chordStartsAt(start) && free(start)) add(start, root, 1.35, vel() - 4);
+    const needOne = barStartChorus || hitBefore || promised?.beat !== start;
+    if (needOne && free(start)) add(start, root, 1.35, vel() - 3);
+    if (promised?.beat === start) promised = undefined;
     if (free(start + 1.5) && !hitWithin(start + 1.5, start + 2.8)) add(start + 1.5, fifth, 1.35, vel() + 4);
     if (free(start + 3) && !hitWithin(start + 3, start + 4)) {
       const next = timeline.chordAt(start + 4);
       const antRoot = nearest(low(next), root, BASS_LO, BASS_HI - 4);
-      add(start + 3, antRoot, chordStartsAt(start + 4) ? 0.95 : 1.45, vel() + 6, "pickup");
+      add(start + 3, antRoot, 1.45, vel() + 6, "pickup");
+      promised = { beat: start + 4, midi: antRoot };
     }
   }
 
-  /** Jazz-Funk: locked beat 1, syncopated 16th ghost/octave bounce, and punchy "and" of 3. */
+  /**
+   * James Brown / Bootsy & Vulfpeck / Joe Dart Funk Box:
+   * - Stays anchored in the root/octave/low-b7 box (no boogie 1-3-5-6-b7 walking).
+   * - Leaves Beat 2 open for the snare backbeat, using tight staccato 16ths and Bar-2 pentatonic fills.
+   */
   function funkBar(start: number) {
     const bar = timeline.barAt(start);
-    const vel = () => rng.range(86, 95) + strength(start);
+    const { intensity, ornaments, bassMotion } = bar.expression;
+    const phrase = phraseOf(start);
+    if (phrase && phrase.startBar !== funkPhraseStart) {
+      funkPhraseStart = phrase.startBar;
+      funkPocket =
+        bassMotion > 0.62 || intensity > 0.68
+          ? rng.pick([1, 2])
+          : intensity < 0.38
+            ? 0
+            : rng.weighted([0, 1, 2, 3], (p) => (p === 2 ? (bassMotion > 0.45 ? 1.1 : 0.45) : 1.4));
+    }
+    const barInPair = bar.index % 2;
+    const vel = () => rng.range(85, 95) + strength(start);
     const free = (beat: number) => !silent(beat) && !timeline.hits.some((h) => h.beat === beat);
-    const c1 = timeline.chordAt(start);
-    const root = nearest(low(c1), 34, BASS_LO, BASS_HI - 8);
-    const oct = Math.min(BASS_HI, root + 12);
-    const fifth = nearest((c1.root + chordTones(c1)[2]) % 12, root + 5, BASS_LO, BASS_HI);
-    const seventh = nearest((c1.root + chordTones(c1)[3]) % 12, root + 10, BASS_LO, BASS_HI);
+    const place = (offset: number, midi: number, dur: number, velocity: number, tag?: string) => {
+      const beat = start + offset;
+      if (!free(beat)) return;
+      add(beat, Math.max(BASS_LO, Math.min(BASS_HI, midi)), dur, velocity, tag);
+    };
+    const can = (offset: number, span = 0.45) => !hitWithin(start + offset, start + offset + span);
 
-    if (free(start)) add(start, root, 0.72, vel() + 6);
-    if (bar.expression.ornaments > 0.25 && free(start + 0.75) && !hitWithin(start + 0.75, start + 1.25)) {
-      add(start + 0.75, oct, 0.2, vel() - 24, "skip");
-    }
-    if (free(start + 1.5) && !hitWithin(start + 1.5, start + 2)) {
-      add(start + 1.5, rng.chance(0.55) ? seventh : fifth, 0.48, vel() - 8);
-    }
+    const c1 = timeline.chordAt(start);
+    const root = promised?.beat === start ? promised.midi : nearest(low(c1), 35, 30, 41);
+    if (promised?.beat === start) promised = undefined;
+
+    const tones = chordTones(c1);
+    const oct = Math.min(BASS_HI, root + 12);
+    const fifth = nearest((c1.root + tones[2]) % 12, root + 7, BASS_LO, BASS_HI);
+    const highSeventh = nearest((c1.root + tones[3]) % 12, root + 10, BASS_LO, BASS_HI);
+    const isMajor = c1.quality === "maj7" || c1.quality === "maj6";
+    // Signature funk low b7 two frets below the root (e.g. Eb under F).
+    const lowSeventh = isMajor ? Math.max(BASS_LO, root - 5) : root - 2 >= BASS_LO ? root - 2 : highSeventh;
+    const minorThird = Math.min(BASS_HI, root + 3);
+    const majorThird = nearest((c1.root + tones[1]) % 12, root + 3.5, BASS_LO, BASS_HI);
+    const fourth = Math.min(BASS_HI, root + 5);
+
+    const next = timeline.chordAt(start + 4);
+    const nextRoot = nearest(low(next), 35, 30, 41);
+    const approach =
+      nextRoot === root
+        ? lowSeventh
+        : Math.max(BASS_LO, Math.min(BASS_HI, nextRoot + (nextRoot > root ? -1 : 1)));
+
     if (bar.slots.length >= 2) {
       const c2 = timeline.chordAt(start + 2);
-      const r2 = nearest(low(c2), root, BASS_LO, BASS_HI - 6);
-      if (free(start + 2)) add(start + 2, r2, 1.2, vel() + 3);
-      if (free(start + 3.5) && !hitWithin(start + 3.5, start + 4)) {
-        add(start + 3.5, nearest(low(timeline.chordAt(start + 4)), r2, BASS_LO, BASS_HI - 6), 0.4, vel() - 12, "pickup");
+      const t2 = chordTones(c2);
+      const r2 = nearest(low(c2), 35, 30, 41);
+      const oct2 = Math.min(BASS_HI, r2 + 12);
+      const isMaj2 = c2.quality === "maj7" || c2.quality === "maj6";
+      const low7_2 = isMaj2 ? Math.max(BASS_LO, r2 - 5) : r2 - 2 >= BASS_LO ? r2 - 2 : nearest((c2.root + t2[3]) % 12, r2 + 10, BASS_LO, BASS_HI);
+      place(0, root, 0.52, vel() + 8);
+      if (ornaments > 0.3 && can(0.75, 0.35)) place(0.75, oct, 0.17, vel() - 22, "skip");
+      const anticipate2 = ornaments > 0.52 && can(1.75, 0.5) && rng.chance(0.5);
+      if (!anticipate2 && can(1.5, 0.45)) place(1.5, lowSeventh, 0.2, vel() - 8);
+      if (anticipate2) place(1.75, r2, 0.52, vel() + 5);
+      else place(2, r2, 0.36, vel() + 5);
+      if (can(2.5, 0.5)) place(2.5, rng.chance(0.6) ? oct2 : r2, 0.24, vel() + 2);
+      if (can(3.5, 0.5)) {
+        place(3.5, low7_2, 0.19, vel() - 8);
+        place(3.75, approach, 0.19, vel() - 12, "pickup");
+        promised = { beat: start + 4, midi: nextRoot };
       }
       return;
     }
-    if (free(start + 2.5) && !hitWithin(start + 2.5, start + 3.5)) add(start + 2.5, fifth, 0.85, vel() + 2);
-    if (free(start + 3.75) && !hitWithin(start + 3.75, start + 4)) {
-      const next = timeline.chordAt(start + 4);
-      const target = nearest(low(next), root, BASS_LO + 2, BASS_HI - 6);
-      add(start + 3.75, Math.max(BASS_LO, target + (rng.chance(0.5) ? -2 : 0)), 0.22, vel() - 16, "pickup");
+
+    if (funkPocket === 1) {
+      // Archetype 1: Vulfpeck / Joe Dart "1612 / Back Pocket" bouncy staccato + Bar-2 pentatonic fill.
+      place(0, root, 0.3, vel() + 7);
+      if (can(0.75, 0.35)) place(0.75, root, 0.16, vel() - 22, "skip");
+      if (can(1.5, 0.24)) place(1.5, lowSeventh, 0.2, vel() - 5);
+      if (can(1.75, 0.5)) place(1.75, root, 0.3, vel() + 3);
+      if (barInPair === 0) {
+        if (can(2.5, 0.5)) place(2.5, oct, 0.24, vel() + 5);
+        if (can(3.5, 0.5)) {
+          place(3.5, lowSeventh, 0.19, vel() - 6);
+          place(3.75, approach, 0.2, vel() - 10, "pickup");
+          promised = { beat: start + 4, midi: nextRoot };
+        }
+      } else {
+        if (can(2.5, 1.5)) {
+          place(2.5, oct, 0.2, vel() + 5);
+          place(2.75, highSeventh, 0.2, vel() - 2);
+          place(3.0, fifth, 0.2, vel() + 2);
+          place(3.25, fourth, 0.2, vel() - 3);
+          place(3.5, minorThird, 0.2, vel() - 2);
+          place(3.75, nextRoot === root ? majorThird : approach, 0.2, vel() - 4, "pickup");
+          promised = { beat: start + 4, midi: nextRoot };
+        }
+      }
+      return;
+    }
+
+    if (funkPocket === 2) {
+      // Archetype 2: Joe Dart / Rocco "Dean Town" driving staccato 16th pedal (Beat 2 open for snare).
+      const pulse = [
+        [0, root, 0.19, 8],
+        [0.25, root, 0.19, -10],
+        [0.5, root, 0.19, -4],
+        [0.75, oct, 0.19, 2],
+        [1.25, root, 0.19, -8],
+        [1.5, lowSeventh, 0.19, 1],
+        [1.75, root, 0.19, 3],
+        [2.25, root, 0.19, -8],
+        [2.5, oct, 0.19, 5],
+        [2.75, root, 0.19, -6],
+      ] as const;
+      for (const [off, midi, dur, dVel] of pulse) {
+        if (can(off, 0.22)) place(off, midi, dur, vel() + dVel, off === 0.25 || off === 1.25 || off === 2.25 ? "skip" : undefined);
+      }
+      if (can(3.0, 1.0)) {
+        if (barInPair === 0) {
+          place(3.0, root, 0.19, vel() + 2);
+          place(3.25, lowSeventh, 0.19, vel() - 4);
+          place(3.5, root, 0.19, vel() + 1);
+          place(3.75, approach, 0.19, vel() - 6, "pickup");
+        } else {
+          place(3.0, fourth, 0.19, vel() + 2);
+          place(3.25, Math.min(BASS_HI, fourth + 1), 0.19, vel() + 1);
+          place(3.5, fifth, 0.19, vel() + 4);
+          place(3.75, approach, 0.19, vel() - 4, "pickup");
+        }
+        promised = { beat: start + 4, midi: nextRoot };
+      }
+      return;
+    }
+
+    if (funkPocket === 3) {
+      // Archetype 3: Meters / Cissy Strut syncopated pocket riff.
+      place(0, root, 0.42, vel() + 7);
+      if (can(0.75, 0.35)) place(0.75, oct, 0.2, vel() - 6);
+      if (can(1.5, 0.45)) place(1.5, highSeventh, 0.22, vel() - 2);
+      if (can(2.25, 0.24)) place(2.25, minorThird, 0.2, vel() - 4);
+      if (can(2.5, 0.5)) place(2.5, barInPair ? fifth : majorThird, 0.36, vel() + 3);
+      if (barInPair === 0) {
+        if (can(3.5, 0.45)) place(3.5, lowSeventh, 0.22, vel() - 6, "pickup");
+      } else if (can(3.5, 0.5)) {
+        place(3.5, lowSeventh, 0.19, vel() - 5);
+        place(3.75, approach, 0.2, vel() - 8, "pickup");
+        promised = { beat: start + 4, midi: nextRoot };
+      }
+      return;
+    }
+
+    // Archetype 0: James Brown / Bootsy "On The One" (Sex Machine / Cold Sweat) — fat 1, empty Beat 2.
+    place(0, root, 0.72, vel() + 9);
+    if (can(1.75, 0.45)) place(1.75, lowSeventh, 0.18, vel() - 6, ornaments > 0.4 ? "skip" : undefined);
+    if (barInPair === 0) {
+      if (can(2.5, 0.5)) place(2.5, rng.chance(0.55) ? root : oct, 0.34, vel() + 3);
+      if (can(3.25, 0.35)) place(3.25, lowSeventh, 0.18, vel() - 7);
+      if (can(3.75, 0.25)) {
+        place(3.75, approach, 0.2, vel() - 9, "pickup");
+        promised = { beat: start + 4, midi: nextRoot };
+      }
+    } else {
+      if (can(2.5, 0.24)) place(2.5, minorThird === majorThird ? oct : minorThird, 0.21, vel() + 2);
+      if (can(2.75, 0.4)) place(2.75, minorThird === majorThird ? highSeventh : majorThird, 0.2, vel() + 3);
+      if (can(3.25, 0.75)) {
+        place(3.25, highSeventh, 0.19, vel() + 1);
+        place(3.5, fifth, 0.19, vel() - 2);
+        place(3.75, lowSeventh, 0.2, vel() - 5, "pickup");
+        promised = { beat: start + 4, midi: nextRoot };
+      }
     }
   }
 
@@ -405,7 +558,13 @@ export function generateBass(timeline: Timeline, rng: Rng, phrases: Phrase[]): N
       const note = twoChords
         ? rootNote(c2)
         : nearest((c1.root + chordTones(c1)[rng.chance(0.7) ? 2 : 1]) % 12, prev + 3, BASS_LO, BASS_HI);
-      add(start + 2, note, hasPickup ? 1.35 : 1.85, vel() - 3);
+      const lyricalWalk = hasPickup && ornaments > 0.4 && rng.chance(0.45) && !hitWithin(start + 2.8, start + 4);
+      add(start + 2, note, lyricalWalk ? 0.95 : hasPickup ? 1.35 : 1.85, vel() - 3);
+      if (lyricalWalk && free(start + 3)) {
+        const target = nearest(low(timeline.chordAt(start + 4)), Math.round((prev * 2 + CENTER) / 3), BASS_LO + 1, BASS_HI - 2);
+        const step = target + (target >= note ? -2 : 2);
+        add(start + 3, Math.max(BASS_LO, Math.min(BASS_HI, step)), 0.48, vel() - 10, "pickup");
+      }
     }
     if (hasPickup && free(start + 3.5)) {
       const target = nearest(low(timeline.chordAt(start + 4)), Math.round((prev * 2 + CENTER) / 3), BASS_LO + 1, BASS_HI - 2);

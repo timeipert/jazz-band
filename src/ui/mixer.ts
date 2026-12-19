@@ -1,5 +1,5 @@
-// The mixer view: one strip per sound source with fader, level meter, pan,
-// reverb, mute and solo, plus the master fader.
+// The studio mixing console: grouped channel strips, LED peak meters,
+// M/S hardware switches, live Pan/Reverb readouts, and master bus fader.
 
 import { CHANNELS, defaultMix, faderGain, isDrumPart } from "../audio/mix";
 import type { ChannelId, ChannelSettings, MixSettings } from "../audio/mix";
@@ -17,6 +17,8 @@ const decibels = (volume: number) => {
   return `${db > 0.05 ? "+" : ""}${db.toFixed(1)} dB`;
 };
 
+const formatPan = (pan: number) => (pan === 0 ? "C" : pan < 0 ? `L${Math.abs(pan)}` : `R${pan}`);
+
 function slider(label: string, min: number, max: number, value: number, onInput: (value: number) => void, className = "") {
   const input = element("input", className);
   input.type = "range";
@@ -28,91 +30,224 @@ function slider(label: string, min: number, max: number, value: number, onInput:
   return input;
 }
 
-export function createMixer(container: HTMLElement, mix: MixSettings, onChange: () => void) {
-  const meters = new Map<ChannelId | "master", HTMLElement>();
+const formatAutoBadge = (id: ChannelId | "master", enabled: boolean, state: { db: number; active: boolean }) => {
+  if (!enabled) return id === "master" ? "Guard off" : "Manual";
+  if (id === "master") return state.db <= -0.2 ? `Guard ${state.db.toFixed(1)} dB` : "Guard";
+  return Math.abs(state.db) >= 0.3 ? `Auto ${state.db > 0 ? "+" : ""}${state.db.toFixed(1)} dB` : "Auto";
+};
 
-  function fader(id: ChannelId | "master", name: string, value: number, set: (value: number) => void) {
-    const output = element("output", "", decibels(value));
-    const input = slider(`${name} volume`, 0, 150, value, (v) => {
-      set(v);
-      output.textContent = decibels(v);
-      onChange();
-    }, "fader");
-    // A double click returns a control to its built-in value.
+export interface MixerCallbacks {
+  onFaderReset?: (id: ChannelId | "master") => void;
+  onResetAll?: () => void;
+}
+
+export function createMixer(container: HTMLElement, mix: MixSettings, onChange: () => void, callbacks?: MixerCallbacks) {
+  const meters = new Map<ChannelId | "master", HTMLElement>();
+  const trims = new Map<ChannelId | "master", HTMLElement>();
+  const faders = new Map<ChannelId | "master", { input: HTMLInputElement; output: HTMLOutputElement; get: () => number; dragging: boolean }>();
+  let showParts = true;
+
+  function fader(id: ChannelId | "master", name: string, get: () => number, set: (value: number) => void) {
+    const value = get();
+    const output = element("output", "mix-db", decibels(value));
+    const entry = { input: null as unknown as HTMLInputElement, output, get, dragging: false };
+    const input = slider(
+      `${name} volume`,
+      0,
+      150,
+      value,
+      (v) => {
+        set(v);
+        output.textContent = decibels(v);
+        onChange();
+      },
+      "fader",
+    );
+    input.step = "0.5";
+    input.value = String(value);
+    entry.input = input;
+    faders.set(id, entry);
+    input.addEventListener("pointerdown", () => {
+      entry.dragging = true;
+    });
+    const endDrag = () => {
+      entry.dragging = false;
+    };
+    input.addEventListener("pointerup", endDrag);
+    input.addEventListener("pointercancel", endDrag);
     input.addEventListener("dblclick", () => {
       input.value = "100";
       input.dispatchEvent(new Event("input"));
+      callbacks?.onFaderReset?.(id);
     });
+
     const meter = element("div", "meter");
-    meter.append(element("div"));
-    meters.set(id, meter.firstElementChild as HTMLElement);
+    const bar = element("div", "meter-bar");
+    meter.append(bar);
+    meters.set(id, bar);
+
+    const scale = element("div", "fader-scale");
+    scale.append(element("span", "tick-unity", "0"));
+
     const column = element("div", "fader-column");
-    column.append(input, meter);
-    return [column, output];
+    column.append(scale, input, meter);
+    return [column, output] as const;
   }
 
   function knob(name: string, channel: ChannelSettings, key: "pan" | "reverb", min: number, fallback: number) {
-    const label = element("label", "knob", key === "pan" ? "Pan" : "Reverb");
+    const wrap = element("label", "knob");
+    const head = element("span", "knob-head");
+    const labelText = key === "pan" ? "Pan" : "Rev";
+    const val = element("output", "knob-val", key === "pan" ? formatPan(channel[key]) : `${channel[key]}%`);
+    head.append(element("span", "", labelText), val);
+
     const input = slider(`${name} ${key}`, min, 100, channel[key], (v) => {
       channel[key] = v;
+      val.textContent = key === "pan" ? formatPan(v) : `${v}%`;
       onChange();
     });
     input.addEventListener("dblclick", () => {
       input.value = String(fallback);
       input.dispatchEvent(new Event("input"));
     });
-    label.append(input);
-    return label;
+    wrap.append(head, input);
+    return wrap;
   }
 
-  function toggle(name: string, channel: ChannelSettings, key: "mute" | "solo") {
-    const button = element("button", "", key === "mute" ? "M" : "S");
+  function toggle(name: string, channel: ChannelSettings, key: "mute" | "solo", onToggle: () => void) {
+    const button = element("button", key === "mute" ? "mix-mute" : "mix-solo", key === "mute" ? "M" : "S");
+    button.type = "button";
     button.setAttribute("aria-pressed", String(channel[key]));
     button.setAttribute("aria-label", `${key === "mute" ? "Mute" : "Solo"} ${name}`);
     button.addEventListener("click", () => {
       channel[key] = !channel[key];
       button.setAttribute("aria-pressed", String(channel[key]));
+      onToggle();
       onChange();
     });
     return button;
   }
 
+  function makeStrip(id: ChannelId, label: string, fallback: MixSettings) {
+    const channel = mix.channels[id];
+    const part = isDrumPart(id);
+    const strip = element("div", part ? "channel part" : "channel");
+    strip.dataset.channel = id;
+    const syncState = () => {
+      strip.classList.toggle("is-muted", channel.mute);
+      strip.classList.toggle("is-solo", channel.solo);
+    };
+    syncState();
+
+    const head = element("div", "ch-head");
+    const roleText = id === "drums" ? "Bus" : part ? "Kit" : "";
+    head.append(element("h3", "", label), ...(roleText ? [element("span", "ch-badge", roleText)] : []));
+
+    const buttons = element("div", "switches");
+    buttons.append(toggle(label, channel, "mute", syncState), toggle(label, channel, "solo", syncState));
+
+    const [col, db] = fader(id, label, () => channel.volume, (v) => (channel.volume = v));
+    const autoBadge = element("span", "mix-auto", formatAutoBadge(id, mix.autoGain, { db: 0, active: false }));
+    trims.set(id, autoBadge);
+    strip.append(
+      head,
+      col,
+      db,
+      autoBadge,
+      buttons,
+      knob(label, channel, "pan", -100, fallback.channels[id].pan),
+      knob(label, channel, "reverb", 0, fallback.channels[id].reverb),
+    );
+    return strip;
+  }
+
+  function renderGroup(title: string, cls: string, nodes: HTMLElement[]) {
+    const group = element("div", `mix-group ${cls}`);
+    group.append(element("div", "mix-group-title", title));
+    const row = element("div", "mix-group-row");
+    row.append(...nodes);
+    group.append(row);
+    return group;
+  }
+
   function render() {
+    meters.clear();
+    trims.clear();
+    faders.clear();
     const fallback = defaultMix();
-    const strips = CHANNELS.map(({ id, label }) => {
-      const channel = mix.channels[id];
-      const strip = element("div", isDrumPart(id) ? "channel part" : "channel");
-      const buttons = element("div", "switches");
-      buttons.append(toggle(label, channel, "mute"), toggle(label, channel, "solo"));
-      strip.append(
-        element("h3", "", label),
-        ...fader(id, label, channel.volume, (v) => (channel.volume = v)),
-        buttons,
-        knob(label, channel, "pan", -100, fallback.channels[id].pan),
-        knob(label, channel, "reverb", 0, fallback.channels[id].reverb),
-      );
-      return strip;
-    });
-    const master = element("div", "channel master");
-    master.append(element("h3", "", "Master"), ...fader("master", "Master", mix.master, (v) => (mix.master = v)));
-    container.replaceChildren(...strips, master);
+    const byId = new Map(CHANNELS.map((c) => [c.id, makeStrip(c.id, c.label, fallback)]));
+
+    const leadGroup = renderGroup("Solo & Lead", "band", [byId.get("melody")!, byId.get("you")!]);
+    const rhythmGroup = renderGroup("Harmony & Bass", "rhythm", [byId.get("chords")!, byId.get("bass")!]);
+    const drumNodes = [byId.get("drums")!, ...(showParts ? ["ride", "hihat", "snare", "kick", "crash"].map((id) => byId.get(id as ChannelId)!) : [])];
+    const drumsGroup = renderGroup(showParts ? "Drums Bus & Kit" : "Drums Bus", "drums", drumNodes);
+
+    const masterStrip = element("div", "channel master");
+    masterStrip.dataset.channel = "master";
+    const mHead = element("div", "ch-head");
+    mHead.append(element("h3", "", "Master"), element("span", "ch-badge", "Out"));
+    const [mCol, mDb] = fader("master", "Master", () => mix.master, (v) => (mix.master = v));
+    const mAuto = element("span", "mix-auto", formatAutoBadge("master", mix.autoGain, { db: 0, active: false }));
+    trims.set("master", mAuto);
+    masterStrip.append(mHead, mCol, mDb, mAuto);
+    const masterGroup = renderGroup("Output", "master-group", [masterStrip]);
+
+    container.replaceChildren(leadGroup, rhythmGroup, drumsGroup, masterGroup);
+  }
+
+  function syncFaders() {
+    for (const entry of faders.values()) {
+      if (entry.dragging) continue;
+      const val = entry.get();
+      const targetStr = String(Math.round(val * 2) / 2);
+      if (entry.input.value !== targetStr) entry.input.value = targetStr;
+      entry.output.textContent = decibels(val);
+    }
   }
 
   render();
   return {
+    setShowParts(show: boolean) {
+      showParts = show;
+      render();
+    },
+    setAutoGain(enabled: boolean) {
+      mix.autoGain = enabled;
+      for (const [id, badge] of trims) {
+        badge.textContent = formatAutoBadge(id, enabled, { db: 0, active: false });
+        badge.classList.remove("active");
+      }
+      onChange();
+    },
     reset() {
       const fresh = defaultMix();
       mix.master = fresh.master;
+      mix.autoGain = fresh.autoGain;
       Object.assign(mix.channels, fresh.channels);
       render();
       onChange();
+      callbacks?.onResetAll?.();
     },
-    /** `level` gives the peak of a channel between 0 and 1. */
-    showLevels(level: (id: ChannelId | "master") => number) {
+    syncFaders,
+    /** Updates live peak meters, fader positions moved by Auto balance, and status badges. */
+    showLevels(level: (id: ChannelId | "master") => number, autoState?: (id: ChannelId | "master") => { db: number; active: boolean }) {
+      syncFaders();
       for (const [id, bar] of meters) {
-        // Shown in decibels over a range of 48 dB.
-        const height = Math.max(0, 1 + (20 * Math.log10(level(id) || 1e-6)) / 48);
-        bar.style.height = `${Math.min(1, height) * 100}%`;
+        // Shown in decibels over a range of 48 dB using top-clip so green/amber/red zones stay calibrated.
+        const pct = Math.min(1, Math.max(0, 1 + (20 * Math.log10(level(id) || 1e-6)) / 48)) * 100;
+        bar.style.clipPath = `inset(${(100 - pct).toFixed(1)}% 0 0 0)`;
+      }
+      if (autoState) {
+        for (const [id, badge] of trims) {
+          if (!mix.autoGain) {
+            badge.textContent = formatAutoBadge(id, false, { db: 0, active: false });
+            badge.classList.remove("active");
+          } else {
+            const state = autoState(id);
+            badge.textContent = formatAutoBadge(id, true, state);
+            badge.classList.toggle("active", state.active || (id !== "master" && Math.abs(state.db) >= 0.3));
+          }
+        }
       }
     },
   };

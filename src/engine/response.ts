@@ -45,7 +45,7 @@ export const RESPONSE = {
   /** Chance that a phrase-end fill goes to the bass (triplet drop). */
   bassFill: (ornaments: number) => gated(ornaments, 0.05, 0.2, 0.88),
   /** Chance of a skip note within a walking bar. */
-  bassSkip: (ornaments: number) => gated(ornaments, 0.22, 0.003, 0.065),
+  bassSkip: (ornaments: number) => gated(ornaments, 0.14, 0.015, 0.24),
   /** Chance of a snare ghost note on a planned spot. */
   ghost: (density: number) => logScale(density, 0.15, 1),
 };

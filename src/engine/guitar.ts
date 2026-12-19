@@ -207,6 +207,7 @@ function tensionDropShapes(chord: Chord): number[][] {
 const shellCache = new Map<string, number[][]>();
 const drop3Cache = new Map<string, number[][]>();
 const richDropCache = new Map<string, number[][]>();
+const funkGripCache = new Map<string, number[][]>();
 
 function cached(cache: Map<string, number[][]>, key: string, compute: () => number[][]): number[][] {
   let hit = cache.get(key);
@@ -250,5 +251,27 @@ export function guitarRichCandidates(chord: Chord, alteredDom = false): number[]
     const drops = [...drop2Shapes(shapes), ...tensionDropShapes(chord)];
     const placed = placePlayable(chord, drops, 52, 81);
     return placed.length > 0 ? placed : guitarCandidates(chord, alteredDom);
+  });
+}
+
+/**
+ * High-mid 3-note and 4-note Jimmy Nolen / Cory Wong funk guitar grips on the top strings
+ * (always keeping 3rd and 7th, avoiding muddy low strings).
+ */
+export function guitarFunkCandidates(chord: Chord, alteredDom = false): number[][] {
+  return cached(funkGripCache, `${chord.symbol}|${alteredDom}`, () => {
+    const [third, seventh] = guideIntervals(chord);
+    const ninth = chord.quality === "min7b5" ? 17 : alteredDom ? 13 : 14;
+    const upper = chord.quality === "dom7" && !alteredDom ? 21 : CHORD_TONES[chord.quality][2] + 12;
+    const triadShapes = [
+      [third, seventh, ninth],
+      [seventh, third + 12, upper],
+      [seventh, ninth, third + 12],
+      [0, third, seventh],
+      ...(chord.color?.add.length ? tensionDropShapes(chord) : []),
+    ];
+    const dropShapes = drop2Shapes(alteredDom ? GUITAR_ALTERED_DOM : GUITAR_COLOR_DROP2[chord.quality]);
+    const placed = placePlayable(chord, [...triadShapes, ...dropShapes], 55, 82);
+    return placed.length > 0 ? placed : guitarRichCandidates(chord, alteredDom);
   });
 }

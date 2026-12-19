@@ -198,7 +198,7 @@ export function createLevels(container: HTMLElement, options: LevelOptions) {
     const curves = options.curves();
     const groupMean = mean(card.keys.map((k) => mean(curves[k].slice(a, b))));
     const val = String(Math.round(groupMean * 100));
-    card.levelInput.value = val;
+    if (document.activeElement !== card.levelInput) card.levelInput.value = val;
     card.levelOutput.textContent = val;
   }
 

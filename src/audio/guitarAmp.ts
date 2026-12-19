@@ -40,6 +40,8 @@ export interface GuitarRigSettings {
   pack: GuitarSamplePack;
   preset: GuitarAmpPreset;
   cab: GuitarCabinet;
+  ampForKeys: boolean;
+  autoGain: boolean;
   drive: number;
   bass: number;
   mid: number;
@@ -53,19 +55,27 @@ export interface GuitarRigSettings {
 export const GUITAR_PRESETS = {
   polytone: {
     label: "Polytone Jazz",
-    values: { cab: "1x15-warm", drive: 18, bass: 3, mid: 2, treble: -2, tone: 50, spring: 18, chorus: 8, artifacts: 55 },
+    values: { cab: "1x15-warm", drive: 10, bass: 3, mid: 2, treble: -2, tone: 54, spring: 18, chorus: 8, artifacts: 55 },
+  },
+  suitcase: {
+    label: "Suitcase E-Piano",
+    values: { cab: "2x12-open", drive: 6, bass: 2, mid: -1, treble: 2, tone: 80, spring: 22, chorus: 24, artifacts: 45 },
   },
   tweed: {
     label: "Tweed Tube",
-    values: { cab: "4x10-tweed", drive: 38, bass: 1, mid: 4, treble: 0, tone: 62, spring: 26, chorus: 0, artifacts: 60 },
+    values: { cab: "4x10-tweed", drive: 34, bass: 1, mid: 4, treble: 0, tone: 62, spring: 26, chorus: 0, artifacts: 60 },
   },
   twin: {
     label: "Twin Clean",
-    values: { cab: "2x12-open", drive: 12, bass: 2, mid: -3, treble: 3, tone: 76, spring: 36, chorus: 18, artifacts: 55 },
+    values: { cab: "2x12-open", drive: 8, bass: 2, mid: -3, treble: 3, tone: 76, spring: 36, chorus: 18, artifacts: 55 },
+  },
+  funkClean: {
+    label: "Funk Clean Strat",
+    values: { cab: "2x12-open", drive: 5, bass: -2, mid: 2, treble: 4, tone: 88, spring: 4, chorus: 0, artifacts: 65 },
   },
   studio: {
     label: "Warm Studio",
-    values: { cab: "1x12-jazz", drive: 8, bass: 1, mid: 0, treble: -1, tone: 70, spring: 14, chorus: 0, artifacts: 45 },
+    values: { cab: "1x12-jazz", drive: 4, bass: 1, mid: 0, treble: -1, tone: 74, spring: 14, chorus: 0, artifacts: 45 },
   },
   direct: {
     label: "Direct (Bypass)",
@@ -78,11 +88,41 @@ export function defaultGuitarRig(): GuitarRigSettings {
   return {
     pack: "fatboy-jazz",
     preset: "polytone",
+    ampForKeys: true,
+    autoGain: true,
     ...GUITAR_PRESETS.polytone.values,
   };
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+
+const CAB_GAIN_DB: Record<GuitarCabinet, number> = {
+  "1x15-warm": 1.6,
+  "1x12-jazz": 1.0,
+  "2x12-open": 0.6,
+  "4x10-tweed": 0.3,
+  off: 0,
+};
+
+/**
+ * Estimates the perceptual makeup gain (in dB) needed to keep amp loudness consistent
+ * across Drive, Tone knob, 3-band EQ, and Speaker Cabinet changes without pumping.
+ */
+export function computeAutoGainDb(settings: GuitarRigSettings): number {
+  const t = clamp(settings.drive, 0, 100) / 100;
+  const smallSignalRatio = ((0.35 + 1.4 * t) / (0.35 + 0.85 * t)) * (1 - 0.22 * t);
+  const driveCompDb = -20 * Math.log10(Math.max(0.25, smallSignalRatio));
+
+  // Weighted chord-band EQ shift (80% compensation keeps tonal character while steadying level).
+  const eqShiftDb = 0.22 * settings.bass + 0.52 * settings.mid + 0.26 * settings.treble;
+  const eqCompDb = -0.78 * eqShiftDb;
+
+  // Compensate high-frequency energy loss when rolling the tone knob down below 80%.
+  const toneCompDb = settings.tone < 80 ? ((80 - settings.tone) / 80) * 2.6 : 0;
+
+  const cabCompDb = CAB_GAIN_DB[settings.cab] ?? 0;
+  return clamp(Math.round((driveCompDb + eqCompDb + toneCompDb + cabCompDb) * 10) / 10, -9, 9) || 0;
+}
 
 export function normalizeGuitarRig(raw: unknown): GuitarRigSettings {
   const base = defaultGuitarRig();
@@ -92,6 +132,8 @@ export function normalizeGuitarRig(raw: unknown): GuitarRigSettings {
     pack: r.pack && r.pack in GUITAR_PACKS ? r.pack : base.pack,
     preset: r.preset && r.preset in GUITAR_PRESETS ? r.preset : base.preset,
     cab: r.cab && r.cab in GUITAR_CABINETS ? r.cab : base.cab,
+    ampForKeys: typeof r.ampForKeys === "boolean" ? r.ampForKeys : base.ampForKeys,
+    autoGain: typeof r.autoGain === "boolean" ? r.autoGain : base.autoGain,
     drive: typeof r.drive === "number" ? clamp(r.drive, 0, 100) : base.drive,
     bass: typeof r.bass === "number" ? clamp(r.bass, -12, 12) : base.bass,
     mid: typeof r.mid === "number" ? clamp(r.mid, -12, 12) : base.mid,
@@ -115,12 +157,12 @@ export interface GuitarArtifact {
  * muted ghost strums from a rendered performance's chord events.
  */
 export function extractGuitarArtifacts(events: NoteEvent[]): GuitarArtifact[] {
-  const strokes = new Map<number, { beat: number; midis: number[]; tag?: string }>();
+  const strokes = new Map<number, { beat: number; midis: number[]; tag?: string; straight?: number }>();
   for (const e of events) {
     if (e.instrument !== "piano" || e.midi === undefined || e.beat < 0) continue;
     const entry = strokes.get(e.beat);
     if (entry) entry.midis.push(e.midi);
-    else strokes.set(e.beat, { beat: e.beat, midis: [e.midi], tag: e.tag });
+    else strokes.set(e.beat, { beat: e.beat, midis: [e.midi], tag: e.tag, straight: e.straight });
   }
   const ordered = [...strokes.values()].sort((a, b) => a.beat - b.beat);
   const out: GuitarArtifact[] = [];
@@ -144,6 +186,17 @@ export function extractGuitarArtifacts(events: NoteEvent[]): GuitarArtifact[] {
           velocity: 46,
           pitchHint: avgFret > prev.avgFret ? 1.12 : 0.88,
         });
+      } else if (stroke.straight === 1 && dt >= 0.5 && dt <= 2.0 && stroke.tag !== "hit" && stroke.tag !== "ending") {
+        // Crisp Cory Wong / Jimmy Nolen muted 16th-note pick scratch before tight straight-feel chord hits.
+        const hash = ((Math.round(stroke.beat * 4) * 2654435761) >>> 0) % 100;
+        if (hash < 32) {
+          out.push({
+            beat: Math.max(0.05, stroke.beat - 0.25),
+            kind: "ghost",
+            velocity: 42,
+            pitchHint: 1,
+          });
+        }
       } else if (dt >= 1.5 && stroke.tag !== "hit" && stroke.tag !== "ending") {
         // Subtle deterministic muted pick chunk before ~26% of spaced chord hits.
         const hash = ((Math.round(stroke.beat * 4) * 2654435761) >>> 0) % 100;
@@ -251,12 +304,14 @@ function makeSpringImpulse(ctx: BaseAudioContext): AudioBuffer {
 function makeTubeCurve(drivePct: number): Float32Array<ArrayBuffer> {
   const n = 1024;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
-  const amount = 1 + (drivePct / 100) * 7.5;
-  const norm = Math.tanh(amount * 0.85);
+  const t = drivePct / 100;
+  const amount = 1 + Math.pow(t, 1.7) * 5.0;
+  const bias = 0.025 * t;
+  const slope = amount / Math.pow(Math.cosh(bias * amount), 2);
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1;
-    // Slight asymmetry (+0.07 bias) creates warm 2nd-harmonic triode richness.
-    curve[i] = drivePct <= 0 ? x : (Math.tanh((x + 0.07) * amount) - Math.tanh(0.07 * amount)) / norm;
+    // Quadratic drive curve with small-signal unity slope so low drive stays polyphonically clean.
+    curve[i] = drivePct <= 0 ? x : (Math.tanh((x + bias) * amount) - Math.tanh(bias * amount)) / slope;
   }
   return curve;
 }
@@ -371,9 +426,10 @@ export class GuitarRig {
     const ramp = (p: AudioParam, val: number) => p.setTargetAtTime(val, now, 0.015);
 
     this.shaper.curve = makeTubeCurve(settings.drive);
-    const driveGain = 0.8 + (settings.drive / 100) * 1.4;
+    const t = settings.drive / 100;
+    const driveGain = 0.35 + t * 1.4;
     ramp(this.preDrive.gain, driveGain);
-    ramp(this.postDrive.gain, 1 / Math.sqrt(driveGain));
+    ramp(this.postDrive.gain, 1 / (0.35 + t * 0.85));
 
     // Guitar tone pot: exponential sweep from warm 1300 Hz to open 7500 Hz.
     const cutoff = 1300 * Math.pow(7500 / 1300, settings.tone / 100);
@@ -401,6 +457,8 @@ export class GuitarRig {
 
     ramp(this.springSend.gain, (settings.spring / 100) * 0.65);
     ramp(this.chorusSend.gain, (settings.chorus / 100) * 0.42);
+    const autoDb = settings.autoGain ? computeAutoGainDb(settings) : 0;
+    ramp(this.output.gain, Math.pow(10, autoDb / 20));
     this.artifactScale = settings.artifacts / 100;
   }
 

@@ -34,25 +34,43 @@ export interface ChannelSettings {
 
 export interface MixSettings {
   master: number;
+  autoGain: boolean;
   channels: Record<ChannelId, ChannelSettings>;
 }
 
-const REVERB: Partial<Record<ChannelId, number>> = { melody: 24, you: 10, chords: 24, ride: 16, crash: 16 };
+const REVERB: Partial<Record<ChannelId, number>> = {
+  melody: 24,
+  you: 10,
+  chords: 22,
+  bass: 6,
+  ride: 18,
+  snare: 14,
+  crash: 18,
+};
+
+const PAN: Partial<Record<ChannelId, number>> = {
+  chords: -26,
+  ride: -32,
+  hihat: 34,
+  snare: 12,
+  crash: 26,
+};
 
 export function defaultMix(): MixSettings {
   const channels = Object.fromEntries(
-    CHANNELS.map(({ id }) => [id, { volume: 100, pan: 0, reverb: REVERB[id] ?? 0, mute: false, solo: false }]),
+    CHANNELS.map(({ id }) => [id, { volume: 100, pan: PAN[id] ?? 0, reverb: REVERB[id] ?? 0, mute: false, solo: false }]),
   ) as Record<ChannelId, ChannelSettings>;
-  return { master: 100, channels };
+  return { master: 100, autoGain: true, channels };
 }
 
 /** Reads stored settings; anything missing or out of range keeps the default. */
 export function readMix(data: unknown): MixSettings {
   const mix = defaultMix();
-  const stored = (data ?? {}) as { master?: unknown; channels?: Record<string, Partial<ChannelSettings>> };
+  const stored = (data ?? {}) as { master?: unknown; autoGain?: unknown; channels?: Record<string, Partial<ChannelSettings>> };
   const number = (value: unknown, min: number, max: number, fallback: number) =>
     typeof value === "number" && value >= min && value <= max ? value : fallback;
   mix.master = number(stored.master, 0, 150, mix.master);
+  if (typeof stored.autoGain === "boolean") mix.autoGain = stored.autoGain;
   for (const { id } of CHANNELS) {
     const from = stored.channels?.[id];
     const to = mix.channels[id];
@@ -69,6 +87,20 @@ export function readMix(data: unknown): MixSettings {
 /** Amplitude factor of a fader position: a squared law, so the lower half of the fader stays usable. */
 export const faderGain = (volume: number) => (volume / 100) ** 2;
 
+/** Maximum fader boost in dB (at volume = 150, ~+7.04 dB). */
+export const MAX_FADER_DB = 20 * Math.log10(faderGain(150));
+
+/** Gain in dB for a fader position (0..150). Returns -Infinity at 0. */
+export function faderDb(volume: number): number {
+  return volume <= 0 ? -Infinity : 20 * Math.log10(faderGain(volume));
+}
+
+/** Converts a fader gain in dB back to the 0..150 fader range. */
+export function dbToFader(db: number): number {
+  if (!Number.isFinite(db)) return 0;
+  return Math.max(0, Math.min(150, 100 * Math.sqrt(Math.pow(10, db / 20))));
+}
+
 /**
  * The amplitude factor of a channel. With any solo, only soloed channels sound;
  * soloing "Drums" keeps all its parts, soloing a part keeps the drum channel open.
@@ -83,4 +115,92 @@ export function channelGain(mix: MixSettings, id: ChannelId): number {
     if (!heard) return 0;
   }
   return faderGain(channel.volume);
+}
+
+/** Target pre-fader RMS loudness (dBFS) per main bus and drum sub-channel so kits & instruments stay balanced. */
+export const AUTO_TARGETS: Partial<Record<ChannelId, number>> = {
+  melody: -18,
+  you: -18,
+  chords: -21,
+  bass: -19,
+  drums: -18,
+  kick: -23,
+  snare: -24,
+  ride: -25,
+  hihat: -28.5,
+  crash: -29,
+};
+
+/** Asymmetric [minDb, maxDb] auto-trim bounds so cymbals tame loud 16ths without boosting quiet foot chicks. */
+export const AUTO_BOUNDS: Partial<Record<ChannelId, readonly [number, number]>> = {
+  hihat: [-12, 1.5],
+  crash: [-10, 0],
+  ride: [-10, 2.5],
+  snare: [-8, 4.5],
+  kick: [-8, 4.5],
+};
+
+function smoothAutoDb(
+  currDb: number,
+  levelDb: number,
+  wantedDb: number,
+  minDb: number,
+  maxDb: number,
+  dtSec: number,
+  downTau = 1.4,
+): number {
+  const errorDb = wantedDb - levelDb;
+  if (Math.abs(errorDb) < 1.2) return currDb;
+  const desired = Math.max(minDb, Math.min(maxDb, currDb + errorDb));
+  const tau = errorDb < 0 ? downTau : 3.2;
+  const alpha = 1 - Math.exp(-dtSec / tau);
+  return Math.max(minDb, Math.min(maxDb, currDb + (desired - currDb) * alpha));
+}
+
+/**
+ * Updates a slow-moving channel auto-trim (in dB) from pre-fader RMS without pumping rests.
+ * Holds steady below -40 dBFS or inside a ±1.2 dB deadzone, trims down faster than up, and clamps to [-8, +6] dB.
+ */
+export function stepAutoGain(currentDb: number, rms: number, targetDb: number, dtSec: number): number {
+  if (rms < 0.01 || dtSec <= 0) return currentDb;
+  return smoothAutoDb(currentDb, 20 * Math.log10(rms), targetDb, -8, 6, dtSec);
+}
+
+/**
+ * Adjusts a channel's actual fader position (0..150) toward `targetDb + biasDb` from raw pre-fader RMS.
+ * Gates on raw signal (< -40 dBFS) so resting or turned-down instruments never pump, and respects user fader bias.
+ */
+export function stepFaderAuto(
+  currentVol: number,
+  rawRms: number,
+  targetDb: number,
+  biasDb: number,
+  dtSec: number,
+  bounds: readonly [number, number] = [-8, 6],
+  downTau = 1.4,
+): number {
+  if (rawRms < 0.01 || dtSec <= 0 || currentVol <= 0) return currentVol;
+  const currDb = faderDb(currentVol);
+  const levelDb = 20 * Math.log10(rawRms) + currDb;
+  const minDb = Math.max(-36, bounds[0] + biasDb);
+  const maxDb = Math.min(MAX_FADER_DB, bounds[1] + biasDb);
+  return dbToFader(smoothAutoDb(currDb, levelDb, targetDb + biasDb, minDb, maxDb, dtSec, downTau));
+}
+
+/** Smoothly pulls down master headroom below `ceilingDb` if peaks exceed -1.8 dBFS (0.81), preventing clipping cleanly. */
+export function stepMasterGuard(currentDb: number, peak: number, dtSec: number, ceilingDb = 0): number {
+  if (dtSec <= 0 || !Number.isFinite(currentDb)) return currentDb;
+  const ceiling = 0.81;
+  const minDb = Math.max(-24, ceilingDb - 10);
+  if (peak > ceiling) {
+    const overDb = 20 * Math.log10(peak / ceiling);
+    const target = Math.max(minDb, currentDb - overDb);
+    const alpha = 1 - Math.exp(-dtSec / 0.12);
+    return Math.min(ceilingDb, Math.max(minDb, currentDb + (target - currentDb) * alpha));
+  }
+  if (currentDb < ceilingDb && peak < 0.65) {
+    const alpha = 1 - Math.exp(-dtSec / 4.5);
+    return Math.min(ceilingDb, currentDb + (ceilingDb - currentDb) * alpha);
+  }
+  return Math.min(ceilingDb, currentDb);
 }

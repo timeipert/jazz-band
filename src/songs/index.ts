@@ -9,6 +9,8 @@ import type { Arrangement, Feel, Song } from "../engine/types";
 
 export interface Scheme extends Song {
   id: string;
+  /** Idiomatic starting tempo (BPM) for this chart. */
+  tempo?: number;
   /** The feel the scheme starts with in each chorus. */
   feels: [Feel, Feel, Feel];
 }
@@ -22,6 +24,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "f-blues",
     title: "Jazz blues in F",
+    tempo: 132,
     form: bars("F7|Bb7|F7|Cm7 F7|Bb7|Bdim7|F7|Am7b5 D7|Gm7|C7|F7 D7|Gm7 C7"),
     ending: "F6",
     feels: SWING,
@@ -29,6 +32,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "bb-blues",
     title: "Jazz blues in Bb",
+    tempo: 144,
     form: bars("Bb7|Eb7|Bb7|Fm7 Bb7|Eb7|Edim7|Bb7|Dm7b5 G7|Cm7|F7|Bb7 G7|Cm7 F7"),
     ending: "Bb6",
     feels: SWING,
@@ -36,6 +40,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "minor-blues",
     title: "Minor blues in C",
+    tempo: 124,
     form: bars("Cm7|Dm7b5 G7|Cm7|Gm7 C7|Fm7|Fm7|Cm7|Cm7|Ab7|G7|Cm7|Dm7b5 G7"),
     ending: "Cm7",
     feels: SWING,
@@ -43,6 +48,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "rhythm-changes",
     title: "Rhythm changes in Bb (AABA)",
+    tempo: 188,
     form: bars(
       "Bbmaj7 G7|Cm7 F7|Dm7 G7|Cm7 F7|Fm7 Bb7|Eb7 Edim7|Dm7 G7|Cm7 F7|" +
         "Bbmaj7 G7|Cm7 F7|Dm7 G7|Cm7 F7|Fm7 Bb7|Eb7 Edim7|Cm7 F7|Bbmaj7|" +
@@ -55,6 +61,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "two-five-one",
     title: "ii–V–I through keys",
+    tempo: 138,
     form: bars("Dm7|G7|Cmaj7|Cmaj7|Cm7|F7|Bbmaj7|Bbmaj7|Bbm7|Eb7|Abmaj7|Abmaj7|Am7b5|D7|Gm7|A7"),
     ending: "Dm7",
     feels: SWING,
@@ -62,6 +69,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "modal",
     title: "Modal, D and Eb minor (AABA)",
+    tempo: 148,
     form: bars("Dm7|Dm7|Dm7|Dm7|Dm7|Dm7|Dm7|Dm7|Ebm7|Ebm7|Ebm7|Ebm7|Dm7|Dm7|Dm7|Dm7"),
     ending: "Dm7",
     feels: ["swing", "swing", "swing"],
@@ -69,6 +77,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "bossa",
     title: "Bossa nova in C",
+    tempo: 126,
     form: bars("Cmaj7|Cmaj7|D7|D7|Dm7|G7|Cmaj7|G7|Fmaj7|Bb7|Ebmaj7|Ab7|Dm7|G7|Cmaj7|Dm7 G7"),
     ending: "C6",
     feels: STRAIGHT,
@@ -76,6 +85,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "bossa-minor",
     title: "Bossa nova in A minor",
+    tempo: 118,
     form: bars("Am7|Am7|Dm7|Dm7|Bm7b5|E7|Am7|E7|Am7|Am7|Dm7|G7|Cmaj7|Fmaj7|Bm7b5|E7"),
     ending: "Am7",
     feels: STRAIGHT,
@@ -83,6 +93,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "samba",
     title: "Jazz samba in F",
+    tempo: 172,
     form: bars("Fmaj7|Fmaj7|G7|G7|Gm7|C7|Fmaj7|D7|Gm7|C7|Am7|D7|Gm7|C7|Fmaj7|Gm7 C7"),
     ending: "F6",
     feels: ["samba", "samba", "samba"],
@@ -90,6 +101,7 @@ export const SCHEMES: Scheme[] = [
   {
     id: "ballad",
     title: "Jazz ballad in Eb",
+    tempo: 68,
     form: bars("Ebmaj7|Cm7|Fm7|Bb7|Ebmaj7|Fm7 Bb7|Ebmaj7|Bb7|Bbm7|Eb7|Abmaj7|Db7|Ebmaj7 Cm7|Fm7 Bb7|Ebmaj7|Fm7 Bb7"),
     ending: "Ebmaj7",
     feels: ["ballad", "ballad", "ballad"],
@@ -97,15 +109,25 @@ export const SCHEMES: Scheme[] = [
   {
     id: "afro",
     title: "Afro-Cuban in C minor",
+    tempo: 152,
     form: bars("Cm7|Cm7|Fm7|Fm7|Dm7b5|G7|Cm7|G7|Ab7|G7|Cm7|Cm7|Fm7|G7|Cm7|Dm7b5 G7"),
     ending: "Cm7",
     feels: ["afro", "afro", "afro"],
   },
   {
     id: "funk",
-    title: "Jazz-funk in F7",
-    form: bars("F7|F7|Bb7|Bb7|F7|F7|C7|Bb7|F7|F7|Bb7|Bdim7|F7|C7|F7|Bb7 C7"),
-    ending: "F7",
+    title: "Pocket funk in F9",
+    tempo: 102,
+    form: bars("F9|F9|F9|Bb9|F9|F9|F9|Ab9 G9|Bb9|Bb9|F9|F9|Gm7|Abmaj7|C9sus|C9"),
+    ending: "F9",
+    feels: ["funk", "funk", "funk"],
+  },
+  {
+    id: "vulf-funk",
+    title: "16th-pocket soul-funk in C minor",
+    tempo: 98,
+    form: bars("Cm7|Cm7|Fm7|G7#9|Cm7|Cm7|Abmaj7|G7sus G7#9|Fm7|Bb9|Ebmaj7|Abmaj7|Dm7b5|G7#9|Cm7|Fm7 G7#9"),
+    ending: "Cm9",
     feels: ["funk", "funk", "funk"],
   },
 ];
@@ -124,7 +146,7 @@ export function randomScheme(seed: number): Scheme {
     form.push([chord], [chord]);
     root = (root + rng.weighted([5, 10, 2, 1, 11, 3, 8], (step) => (step === 5 ? 4 : 1))) % 12;
   }
-  return { id: "random", title: "Random chords (from the seed)", form, ending: form[0][0], feels: ["swing", "swing", "swing"] };
+  return { id: "random", title: "Random chords (from the seed)", tempo: 136, form, ending: form[0][0], feels: ["swing", "swing", "swing"] };
 }
 
 /** Three choruses, the last with a hit on the "and" of beat 4 of its last bar; the style follows a preset. */

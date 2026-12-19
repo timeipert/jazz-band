@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeAutoGainDb,
   defaultGuitarRig,
   extractGuitarArtifacts,
   GUITAR_CABINETS,
@@ -7,6 +8,9 @@ import {
   GUITAR_PRESETS,
   normalizeGuitarRig,
 } from "../src/audio/guitarAmp";
+import { defaultMastering, MASTERING_PRESETS, normalizeMastering } from "../src/audio/mastering";
+import { bassPluckCutoffHz } from "../src/audio/bassAmp";
+import { AUTO_BOUNDS, AUTO_TARGETS, dbToFader, defaultMix, faderDb, readMix, stepAutoGain, stepFaderAuto, stepMasterGuard } from "../src/audio/mix";
 import { perform } from "../src/engine/arrange";
 import { parseChord } from "../src/engine/chords";
 import { chordTabSummary, fretAssignment, GUITAR_TUNING, guitarCandidates, guitarShellCandidates } from "../src/engine/guitar";
@@ -95,15 +99,99 @@ describe("guitar fretboard and voicings", () => {
   it("normalizes guitar amp, cabinet, pack, and artifact settings safely", () => {
     const base = defaultGuitarRig();
     expect(base.pack).toBe("fatboy-jazz");
+    expect(base.ampForKeys).toBe(true);
+    expect(base.autoGain).toBe(true);
     expect(Object.keys(GUITAR_PACKS)).toContain("fluid-clean");
     expect(Object.keys(GUITAR_CABINETS)).toContain("1x15-warm");
     expect(Object.keys(GUITAR_PRESETS)).toContain("tweed");
 
-    const parsed = normalizeGuitarRig({ pack: "invalid", drive: 250, bass: -40, tone: 75, artifacts: 80 });
+    const parsed = normalizeGuitarRig({ pack: "invalid", ampForKeys: false, autoGain: false, drive: 250, bass: -40, tone: 75, artifacts: 80 });
     expect(parsed.pack).toBe("fatboy-jazz");
+    expect(parsed.ampForKeys).toBe(false);
+    expect(parsed.autoGain).toBe(false);
     expect(parsed.drive).toBe(100);
     expect(parsed.bass).toBe(-12);
     expect(parsed.tone).toBe(75);
     expect(parsed.artifacts).toBe(80);
+  });
+
+  it("computes perceptual auto-gain compensation for EQ, tone, cabinet, and drive", () => {
+    const direct = normalizeGuitarRig({ preset: "direct", ...GUITAR_PRESETS.direct.values });
+    expect(computeAutoGainDb(direct)).toBe(0);
+
+    // Scooping mids or darkening tone boosts makeup gain; boosting mids/drive trims it.
+    const darkScooped = normalizeGuitarRig({ cab: "1x15-warm", drive: 5, bass: 0, mid: -8, treble: 0, tone: 20 });
+    const loudHot = normalizeGuitarRig({ cab: "off", drive: 60, bass: 4, mid: 8, treble: 4, tone: 100 });
+    expect(computeAutoGainDb(darkScooped)).toBeGreaterThan(4);
+    expect(computeAutoGainDb(loudHot)).toBeLessThan(-3);
+  });
+
+  it("provides mastering presets, normalization, and a stereo jazz quartet default mix", () => {
+    const m = defaultMastering();
+    expect(m.preset).toBe("jazz-club");
+    expect(Object.keys(MASTERING_PRESETS)).toEqual(["jazz-club", "studio-tape", "modern-punch", "transparent"]);
+    const norm = normalizeMastering({ preset: "unknown", glue: 999, width: -10, warmth: 9 });
+    expect(norm.preset).toBe("jazz-club");
+    expect(norm.glue).toBe(100);
+    expect(norm.width).toBe(0);
+    expect(norm.warmth).toBe(6);
+
+    const mix = defaultMix();
+    expect(mix.autoGain).toBe(true);
+    expect(mix.channels.bass.pan).toBe(0);
+    expect(mix.channels.kick.pan).toBe(0);
+    expect(mix.channels.ride.pan).toBeLessThan(0);
+    expect(mix.channels.hihat.pan).toBeGreaterThan(0);
+    expect(mix.channels.chords.pan).toBeLessThan(0);
+    expect(readMix({ autoGain: false }).autoGain).toBe(false);
+  });
+
+  it("levels hot/quiet channels slowly without pumping rests and guards master peaks", () => {
+    // Silence (< -40 dBFS) holds trim steady instead of pumping.
+    expect(stepAutoGain(-2.5, 0.002, -19, 0.5)).toBe(-2.5);
+    // Hot signal (-10 dBFS, rms ~ 0.316) trims downward toward -19 dBFS.
+    expect(stepAutoGain(0, 0.316, -19, 0.5)).toBeLessThan(-1);
+    // Quiet signal (-30 dBFS, rms ~ 0.0316) lifts gently upward toward -19 dBFS.
+    expect(stepAutoGain(0, 0.0316, -19, 0.5)).toBeGreaterThan(0.5);
+    // Master peak exceeding ceiling (0.98 > 0.81) pulls master guard down quickly.
+    expect(stepMasterGuard(0, 0.98, 0.1)).toBeLessThan(-0.5);
+  });
+
+  it("rides actual channel and master faders while preserving user offsets and master ceiling", () => {
+    expect(faderDb(100)).toBeCloseTo(0, 4);
+    expect(dbToFader(0)).toBeCloseTo(100, 4);
+    expect(dbToFader(faderDb(75))).toBeCloseTo(75, 4);
+
+    // Hot signal (-10 dBFS, rawRms ~ 0.316) turns channel fader below 100.
+    expect(stepFaderAuto(100, 0.316, -19, 0, 0.5)).toBeLessThan(95);
+    // Quiet signal (-30 dBFS, rawRms ~ 0.0316) raises channel fader above 100.
+    expect(stepFaderAuto(100, 0.0316, -19, 0, 0.5)).toBeGreaterThan(105);
+    // Silence (< -40 dBFS) or zeroed fader stays untouched.
+    expect(stepFaderAuto(112, 0.002, -19, 0, 0.5)).toBe(112);
+    expect(stepFaderAuto(0, 0.316, -19, 0, 0.5)).toBe(0);
+
+    // User +4 dB bias on a signal already hitting -19 dBFS pushes fader higher instead of fighting down.
+    const rawForMinus19 = 0.1122;
+    expect(stepFaderAuto(100, rawForMinus19, -19, 4, 0.5)).toBeGreaterThan(103);
+
+    // Master guard pulls down below user's -6 dB ceiling on clipping and recovers toward -6 dB, never above.
+    const ducked = stepMasterGuard(-6, 0.98, 0.1, -6);
+    expect(ducked).toBeLessThan(-6.5);
+    const recovered = stepMasterGuard(ducked, 0.3, 1.0, -6);
+    expect(recovered).toBeGreaterThan(ducked);
+    expect(recovered).toBeLessThanOrEqual(-6);
+  });
+
+  it("auto-mixes dense drum sub-channels asymmetrically and shapes electric bass pluck brightness", () => {
+    // Loud 16th hi-hat (rms ~ 0.18 -> -14.9 dBFS) vs -28.5 dBFS target trims down rapidly below 85.
+    const tamedHat = stepFaderAuto(100, 0.18, AUTO_TARGETS.hihat!, 0, 1.0, AUTO_BOUNDS.hihat!, 0.85);
+    expect(tamedHat).toBeLessThan(85);
+    // Quiet foot-chick hi-hat (rms ~ 0.015 -> -36.5 dBFS) never boosts above +1.5 dB ceiling.
+    const gentleHat = stepFaderAuto(100, 0.015, AUTO_TARGETS.hihat!, 0, 10.0, AUTO_BOUNDS.hihat!, 0.85);
+    expect(gentleHat).toBeLessThanOrEqual(dbToFader(1.5) + 0.01);
+
+    // Electric bass pluck LPF darkens ghost notes and opens on accented pops.
+    expect(bassPluckCutoffHz(50, true)).toBeLessThan(1000);
+    expect(bassPluckCutoffHz(105, false)).toBeGreaterThan(2200);
   });
 });

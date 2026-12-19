@@ -93,10 +93,13 @@ export type Feel = "swing" | "halftime" | "bossa" | "samba" | "ballad" | "afro" 
 export type CompInstrument =
   | "piano"
   | "epiano"
+  | "rhodes"
+  | "clavinet"
   | "cp80"
   | "organ"
   | "vibraphone"
   | "guitar"
+  | "funk-guitar"
   | "guitar-four"
   | "acoustic-guitar";
 

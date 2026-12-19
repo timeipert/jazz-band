@@ -132,7 +132,16 @@ export function createRepertoire(options: RepertoireOptions) {
         status.textContent = `Backup read: ${merged.added} pieces added, ${merged.known} already there.`;
       } else {
         const result = readIreal(text);
-        const merged = addPieces(options.pieces(), result.charts.map((c) => chartToPiece(c, c.playlist ? [c.playlist] : [])));
+        // One chart that this app cannot play must not cost the rest of the playlist.
+        const pieces = [];
+        for (const chart of result.charts) {
+          try {
+            pieces.push(chartToPiece(chart, chart.playlist ? [chart.playlist] : []));
+          } catch (err) {
+            result.skipped.push({ title: chart.title, reason: err instanceof Error ? err.message : String(err) });
+          }
+        }
+        const merged = addPieces(options.pieces(), pieces);
         if (!save(merged.library, options.setlists())) return;
         const simplified = result.charts.filter((c) => c.notes.length > 0).length;
         const skipped = result.skipped.slice(0, 5).map((s) => `${s.title} (${s.reason})`).join(", ");
@@ -171,6 +180,20 @@ export function createRepertoire(options: RepertoireOptions) {
     const dropped = data?.files[0];
     const text = dropped ? (dropped.size <= 20_000_000 ? await dropped.text() : "") : (data?.getData("text/uri-list") || data?.getData("text/plain") || "");
     importText(text);
+  });
+  // Playlists that ship with the app: the standard libraries of iReal Pro, saved as the links the app offers on
+  // https://www.irealpro.com/main-playlists. The files are read when asked for, not with the page.
+  const bundled = $<HTMLButtonElement>("importBundled");
+  bundled.addEventListener("click", async () => {
+    status.textContent = "Loading the library …";
+    try {
+      const response = await fetch("./library/irealprolinks.txt");
+      const text = await response.text();
+      if (!response.ok || !text.includes("irealb://")) throw new Error("The library file is not part of this page.");
+      importText(text);
+    } catch (err) {
+      status.textContent = `Library not loaded: ${err instanceof Error ? err.message : String(err)}`;
+    }
   });
   $("importLinks").addEventListener("click", () => importText($<HTMLTextAreaElement>("irealText").value));
   const file = $<HTMLInputElement>("libraryFile");

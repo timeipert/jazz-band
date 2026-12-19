@@ -90,7 +90,7 @@ export function applyEnsemblePocket(
   for (const e of events) {
     if (e.instrument === "melody" || e.beat < 0) continue;
     const idx = Math.min(steps - 1, Math.max(0, Math.round(e.beat * 2)));
-    const scale = 0.25 + pocketAt(e.beat) * 1.5;
+    const scale = 0.08 + pocketAt(e.beat) * 1.84;
     e.jitterMs += pocket[idx] * scale;
   }
 }

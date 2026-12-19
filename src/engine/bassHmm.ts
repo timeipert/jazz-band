@@ -120,21 +120,21 @@ function intervalLogProb(
   motion = 0.5,
 ): number {
   if (d === 0) return isNewChord ? -6.0 : -5.0; // avoid static repeated notes
-  const leapScale = 0.35 + motion * 1.3; // 0 => tight stepwise, 1 => bold leaps
-  if (openStringDrop) return -0.25 + 0.75 * motion; // dropping from high G-string onto an open string
-  if (idiomaticLift) return -0.45 + 0.75 * motion; // octave / fifth lift into the upper position
+  const leapScale = 0.25 + motion * 1.6; // 0 => tight stepwise, 1 => bold leaps
+  if (openStringDrop) return -0.35 + 1.15 * motion; // dropping from high G-string onto an open string
+  if (idiomaticLift) return -0.55 + 1.15 * motion; // octave / fifth lift into the upper position
 
   const abs = Math.abs(d);
   // Stepwise motion (~47.5% in FiloBass) is the backbone of walking lines.
-  const stepBoost = (1 - motion) * 0.45;
+  const stepBoost = (1 - motion) * 1.15;
   if (abs === 1) return 0.6 + stepBoost;
   if (abs === 2) return 0.75 + stepBoost;
   // Chord-tone arpeggios (3rds, 4ths, 5ths within the harmony) punctuate stepwise lines cleanly.
   if (bothChordTones && (abs === 3 || abs === 4 || abs === 5 || abs === 7)) {
-    return (d > 0 ? 0.0 : -0.15) + (motion - 0.5) * 0.45;
+    return (d > 0 ? 0.0 : -0.15) + (motion - 0.5) * 0.7;
   }
   // Asymmetric leaps: ascending 3rds and 4ths (+5 semitones peak in FiloBass) are more common than descending leaps.
-  const leapBias = (leapScale - 1) * 0.65;
+  const leapBias = (leapScale - 1) * 1.1;
   if (d === 3 || d === 4) return -0.35 + leapBias * 0.4;
   if (d === 5) return -0.15 + leapBias * 0.5; // FiloBass ascending perfect-4th peak
   if (d === -3 || d === -4) return -0.75 + leapBias * 0.35;

@@ -176,7 +176,7 @@ export function createLanes(container: HTMLElement, options: LaneOptions) {
     for (const { key, slider, output } of lanes) {
       const [a, b] = activeRange(curves[key].length);
       const val = String(Math.round(mean(curves[key].slice(a, b)) * 100));
-      slider.value = val;
+      if (document.activeElement !== slider) slider.value = val;
       output.textContent = val;
     }
   }

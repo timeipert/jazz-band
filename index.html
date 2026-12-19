@@ -12,12 +12,16 @@
         <h1>Jazz band <span class="sub">play-along</span></h1>
         <label>Chords <select id="scheme"></select></label>
         <label>Chords <select id="comp">
+          <option value="auto" selected>Auto (by style)</option>
           <option value="piano">Grand Piano</option>
           <option value="epiano">Wurlitzer EP200</option>
+          <option value="rhodes">Fender Rhodes MK1</option>
+          <option value="clavinet">Hohner Clavinet D6</option>
           <option value="cp80">Yamaha CP80</option>
           <option value="organ">Hammond Organ</option>
           <option value="vibraphone">Vibraphone (VCSL)</option>
           <option value="guitar">Jazz Guitar</option>
+          <option value="funk-guitar">Funk Clean Guitar</option>
           <option value="guitar-four">Jazz Guitar (Four)</option>
           <option value="acoustic-guitar">Acoustic Steel Guitar</option>
         </select></label>
@@ -26,6 +30,8 @@
           <option value="upright">Upright (Pizzicato)</option>
           <option value="arco">Upright (Arco)</option>
           <option value="electric">Electric (Finger)</option>
+          <option value="pick">Electric (Pick)</option>
+          <option value="slap">Slap Bass</option>
           <option value="fretless">Fretless Bass</option>
           <option value="acoustic">Acoustic Bass</option>
         </select></label>
@@ -177,6 +183,7 @@
         <textarea id="irealText" rows="3" spellcheck="false" aria-label="iReal links"></textarea>
         <div class="controls">
           <button id="importLinks">Import links</button>
+          <button id="importBundled" title="The standard playlists of iReal Pro, kept on this page (about 1 MB)">Load the iReal Pro libraries</button>
           <button id="importFile">Load file</button>
           <input id="libraryFile" type="file" accept=".html,.htm,.txt,.json" hidden />
           <button id="exportLibrary">Save a backup</button>
@@ -306,12 +313,22 @@
       </section>
 
       <section id="view-mixer" class="view" role="tabpanel" aria-label="Mixer" hidden>
-        <div id="mixer" class="mixer"></div>
-        <div class="controls">
-          <button id="resetMix">Reset mixer</button>
-          <span class="hint">M mutes, S plays alone. A double click returns a control to its built-in value.</span>
+        <div class="mix-topbar">
+          <div class="mix-title-group">
+            <h2>Mixing Console</h2>
+            <span class="hint">M Mute · S Solo · Double-click any fader or knob to reset</span>
+          </div>
+          <div class="mix-actions">
+            <button id="toggleAutoGain" type="button" aria-pressed="true" title="Automatically rides channel faders to balance instruments and pulls down Master to prevent clipping">Auto balance</button>
+            <button id="toggleKitParts" type="button" aria-pressed="true">Drum pieces</button>
+            <button id="resetMix" type="button">Reset mixer</button>
+          </div>
         </div>
-        <div id="guitarAmp"></div>
+        <div id="mixer" class="mixer"></div>
+        <div class="mix-racks">
+          <div id="guitarAmp"></div>
+          <div id="masteringPanel"></div>
+        </div>
       </section>
 
       <section id="view-solo" class="view solo" role="tabpanel" aria-label="Solo" hidden>
@@ -414,13 +431,12 @@
 
     <footer class="transport">
       <div class="bar">
-        <button id="load" class="primary">Load sounds</button>
-        <button id="play" class="primary" disabled>Play</button>
-        <button id="stop" disabled>Stop</button>
+        <button id="play" class="primary">Play</button>
+        <button id="stop">Stop</button>
         <span id="setlistSteps" hidden><button id="previousPiece" aria-label="Previous piece of the setlist">⏮</button>
           <button id="nextPiece" aria-label="Next piece of the setlist">⏭</button></span>
-        <label class="tempo">Tempo <input id="tempoSlider" type="range" min="60" max="320" value="140" aria-label="Tempo" />
-          <input id="tempo" type="number" min="60" max="320" value="140" /> bpm</label>
+        <label class="tempo">Tempo <input id="tempoSlider" type="range" min="60" max="320" value="132" aria-label="Tempo" />
+          <input id="tempo" type="number" min="60" max="320" value="132" /> bpm</label>
         <span class="seed" title="The seed fixes every chance decision of the band: the same seed plays the same again.">
           <label>Take <input id="seed" type="number" value="1" /></label>
           <button id="newSeed" aria-label="New random take">New</button>

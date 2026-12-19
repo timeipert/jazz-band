@@ -3,10 +3,10 @@
 // 3rd, 7th and colour tones (9th, 13th). Form A starts on the 3rd, form B on the 7th.
 
 import { CHORD_TONES, colored } from "./chords";
-import { guitarCandidates as playableGuitarDrops, guitarRichCandidates, guitarShellCandidates } from "./guitar";
+import { guitarCandidates as playableGuitarDrops, guitarFunkCandidates, guitarRichCandidates, guitarShellCandidates } from "./guitar";
 import { DEFAULT_WEIGHTS, total } from "./rules";
 import type { Penalties, RuleId, RuleWeights } from "./rules";
-import type { Chord, ChordQuality } from "./types";
+import type { Chord, ChordQuality, Feel } from "./types";
 import type { Rng } from "./rng";
 
 /** Intervals above the root, low to high, for forms A and B. */
@@ -275,6 +275,8 @@ export interface VoiceRequest {
   target: number;
   /** Sounding melody MIDI notes at this stroke, if a melody is present. */
   melody?: number[];
+  /** Musical feel of the phrase, used to bias register, density, and grip style. */
+  feel?: Feel;
 }
 
 export type Family = "shell" | "rootless" | "rich" | "spread";
@@ -293,25 +295,65 @@ export interface Candidate {
  * if that leaves nothing, the rootless voicings are used.
  */
 export function candidatesFor(request: VoiceRequest, weights: RuleWeights = DEFAULT_WEIGHTS): Candidate[] {
-  const { chord, next, color, intensity } = request;
+  const { chord, next, color, intensity, feel } = request;
   // A family with a weight below 1 is chosen less readily, above 1 more readily.
   const family = (name: Family, list: number[][], style: number) =>
     weights[name] > 0 ? list.map((notes) => ({ notes, family: name, style: style + (1 - weights[name]) * 5 + unwritten(chord, notes) })) : [];
   const rootless = voicingCandidates(chord, next);
   const alteredDom = chord.quality === "dom7" && !!next && resolvesToMinor(chord, next);
+  const funk = feel === "funk";
+  const ballad = feel === "ballad";
+  const afro = feel === "afro";
+  const latin = feel === "bossa" || feel === "samba";
+
   const guitarDrops = request.guitar ? playableGuitarDrops(chord, alteredDom) : [];
   const guitarShells = request.guitar ? guitarShellCandidates(chord, alteredDom) : [];
+  const guitarFunk = request.guitar && funk ? guitarFunkCandidates(chord, alteredDom) : [];
+
+  const keysShellRaw = !request.guitar ? place(chord, shellShapes(chord, next)) : [];
+  const keysRootless = !request.guitar ? rootless : [];
+  const keysRich = !request.guitar && color > 0.3 ? place(chord, richShapes(chord, next)) : [];
+  const keysUpper = (list: number[][]) => {
+    if (!funk && !afro) return list;
+    const tight = funk ? list.filter((notes) => notes.length <= 4 && notes[0] >= 52) : list.filter((notes) => notes[0] >= 52);
+    if (tight.length > 0) return tight;
+    const high = list.filter((notes) => notes[0] >= 52);
+    return high.length > 0 ? high : list;
+  };
+  const keysShell = keysUpper(keysShellRaw);
+  const keysRoot = keysUpper(keysRootless);
+  const keysRichUpper = funk
+    ? keysRich.filter((notes) => notes.length <= 4 && notes[0] >= 52)
+    : keysUpper(keysRich);
+
+  const spreadPenalty = funk ? 14 : afro ? 8 : latin ? 5 : 0;
+  const spreadStyle = ballad
+    ? Math.abs(intensity - 0.45) * 2.5 + (1 - color) * 1.5
+    : Math.abs(intensity - 0.7) * 5 + (1 - color) * 2 + spreadPenalty;
+  const richStyle = ballad
+    ? (1 - color) * 4
+    : latin
+      ? (1 - color) * 5.5
+      : (1 - color) * 8;
+
   const all = request.guitar
-    ? [
-        ...family("shell", guitarShells, color * 6 + intensity * 2.5),
-        ...family("rootless", guitarDrops, Math.abs(color - 0.5) * 3),
-        ...(color > 0.35 ? family("rich", guitarRichCandidates(chord, alteredDom), (1 - color) * 4) : []),
-      ]
+    ? funk
+      ? [
+          ...family("shell", guitarFunk.filter((n) => n.length <= 3), Math.max(0, color * 2 - 0.5)),
+          ...family("rootless", guitarFunk, Math.abs(color - 0.5) * 2.5),
+          ...family("shell", guitarShells, 9),
+          ...family("rootless", guitarDrops, 10),
+        ]
+      : [
+          ...family("shell", guitarShells, color * 8 + intensity * 2.5),
+          ...family("rootless", guitarDrops, Math.abs(color - 0.5) * 4),
+          ...(color > 0.3 ? family("rich", guitarRichCandidates(chord, alteredDom), (1 - color) * 6) : []),
+        ]
     : [
-        ...family("shell", place(chord, shellShapes(chord, next)), color * 9 + intensity * 4),
-        ...family("rootless", rootless, Math.abs(color - 0.45) * 4),
-        ...(color > 0.3 ? family("rich", place(chord, richShapes(chord, next)), (1 - color) * 6) : []),
-        ...family("spread", spreadCandidates(chord, next), Math.abs(intensity - 0.7) * 5 + (1 - color) * 2),
+        ...family("shell", keysShell, funk ? color * 3 + intensity : color * 11 + intensity * 4),
+        ...family("rootless", keysRoot, funk ? Math.abs(color - 0.45) * 2.5 : latin ? Math.abs(color - 0.45) * 3.5 : Math.abs(color - 0.45) * 5),
+        ...(color > 0.3 ? family("rich", keysRichUpper, richStyle) : []),
+        ...(funk ? [] : family("spread", spreadCandidates(chord, next), spreadStyle)),
       ];
   // Voicings with none of what the symbol writes are only a last resort.
   const wanted = chord.color?.add ?? [];

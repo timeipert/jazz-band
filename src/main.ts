@@ -6,8 +6,8 @@ import { autoSwing } from "./engine/timing";
 import { PARAMETERS, PRESETS, presetCurves, spliceChorus } from "./engine/curves";
 import type { FormShapeInfo, Preset } from "./engine/curves";
 import type { ChorusPlan, CompInstrument, Feel, Hit, HitStrength, Instrument } from "./engine/types";
-import { compSound, Player, resolveBassSound, SOLOISTS } from "./audio/player";
-import type { BassChoice, Loop, Soloist } from "./audio/player";
+import { compSound, Player, resolveBassSound, resolveCompInstrument, SOLOISTS } from "./audio/player";
+import type { BassChoice, CompChoice, Loop, Soloist } from "./audio/player";
 import { isBluetooth, Listener } from "./audio/listener";
 import { noteName } from "./engine/heard";
 import { analyseTake, estimateOffset, judgeNotes, moreFeedback, snapshotTimeline } from "./engine/analysis";
@@ -56,9 +56,10 @@ import { checkSetlists } from "./songs/library";
 import type { Setlists } from "./songs/library";
 import { createRepertoire } from "./ui/repertoire";
 import { createMixer } from "./ui/mixer";
-import { createGuitarAmpPanel } from "./ui/guitarAmp";
+import { createGuitarAmpPanel, createMasteringPanel } from "./ui/guitarAmp";
 import { createTabs, createTheme } from "./ui/views";
 import { normalizeGuitarRig } from "./audio/guitarAmp";
+import { normalizeMastering } from "./audio/mastering";
 import { readMix } from "./audio/mix";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -92,7 +93,8 @@ const bassSoundSelect = $<HTMLSelectElement>("bassSound");
 let scheme: Scheme = SCHEMES[0];
 /** The hits of the form, each for every chorus or for some. */
 let hits: Hit[] = defaultArrangement(scheme).hits;
-const comp = () => compSelect.value as CompInstrument;
+const compChoice = () => compSelect.value as CompChoice;
+const comp = (): CompInstrument => resolveCompInstrument(compChoice(), choruses[0]?.bass ?? "swing");
 const bassChoice = () => bassSoundSelect.value as BassChoice;
 const FEEL_NAMES: Record<Feel, string> = {
   swing: "swing",
@@ -190,10 +192,12 @@ const lens = createLens($<HTMLDivElement>("lens"), {
     return `${where}, beat ${Math.floor(beat - bar.start) + 1}${beat % 1 ? " and" : ""}`;
   },
   listen: (notes) => {
-    if (player) player.audition(notes);
-    else status.textContent = "Click “Load sounds” to listen.";
+    void ensureLoaded().then((p) => {
+      void p.context.resume();
+      p.audition(notes);
+    });
   },
-  isGuitar: () => comp() === "guitar" || comp() === "guitar-four" || comp() === "acoustic-guitar",
+  isGuitar: () => comp() === "guitar" || comp() === "funk-guitar" || comp() === "guitar-four" || comp() === "acoustic-guitar",
 });
 /** The lens is only drawn while its view is shown. */
 const lensVisible = () => tabs.active() === "voicings";
@@ -342,7 +346,7 @@ const form = createForm($<HTMLDivElement>("form"), {
     if (part === "both" || part === "drums") choruses[index].drums = feel;
     refresh();
     renderChoruses();
-    if (index === 0 && part !== "drums" && !player?.playing) void prepareSound();
+    if (index === 0 && part !== "drums") void prepareSound();
   },
   repeat(index) {
     changeChorus(index, "copy");
@@ -441,7 +445,7 @@ const form = createForm($<HTMLDivElement>("form"), {
     }
     refresh();
     renderChoruses();
-    if (start === 0 && part !== "drums" && !player?.playing) void prepareSound();
+    if (start === 0 && part !== "drums") void prepareSound();
   },
 });
 
@@ -484,15 +488,42 @@ try {
   // Unreadable settings: the built-in mix applies.
 }
 const mix = readMix(stored);
-const mixer = createMixer($<HTMLDivElement>("mixer"), mix, () => {
-  player?.setMix(mix);
+function saveMix() {
   try {
     localStorage.setItem(MIX_KEY, JSON.stringify(mix));
   } catch {
     // Saving is optional.
   }
+}
+const mixer = createMixer(
+  $<HTMLDivElement>("mixer"),
+  mix,
+  () => {
+    player?.setMix(mix);
+    saveMix();
+  },
+  {
+    onFaderReset: (id) => player?.resetAutoTracking(id),
+    onResetAll: () => player?.resetAutoTracking(),
+  },
+);
+const toggleAutoGain = $<HTMLButtonElement>("toggleAutoGain");
+toggleAutoGain.setAttribute("aria-pressed", String(mix.autoGain));
+toggleAutoGain.addEventListener("click", () => {
+  const next = toggleAutoGain.getAttribute("aria-pressed") !== "true";
+  toggleAutoGain.setAttribute("aria-pressed", String(next));
+  mixer.setAutoGain(next);
 });
-$("resetMix").addEventListener("click", () => mixer.reset());
+$("resetMix").addEventListener("click", () => {
+  mixer.reset();
+  toggleAutoGain.setAttribute("aria-pressed", String(mix.autoGain));
+});
+const toggleKitParts = $<HTMLButtonElement>("toggleKitParts");
+toggleKitParts.addEventListener("click", () => {
+  const next = toggleKitParts.getAttribute("aria-pressed") !== "true";
+  toggleKitParts.setAttribute("aria-pressed", String(next));
+  mixer.setShowParts(next);
+});
 
 const GUITAR_RIG_KEY = "jazz-band-guitar-rig";
 let storedRig: unknown;
@@ -514,16 +545,35 @@ createGuitarAmpPanel(
     }
   },
   () => {
-    if (player && compSound(comp(), choruses[0].bass === "bossa" || choruses[0].bass === "samba") === "guitar") {
+    const s = compSound(comp(), choruses[0].bass === "bossa" || choruses[0].bass === "samba");
+    if (player && (s === "guitar" || s === "funk-guitar")) {
       void prepareSound();
     }
   },
 );
 
-/** Level meters move only while the mixer is shown. */
+const MASTERING_KEY = "jazz-band-mastering";
+let storedMastering: unknown;
+try {
+  storedMastering = JSON.parse(localStorage.getItem(MASTERING_KEY) ?? "null");
+} catch {
+  // Invalid saved settings fall back to defaults.
+}
+const mastering = normalizeMastering(storedMastering);
+createMasteringPanel($<HTMLDivElement>("masteringPanel"), mastering, () => {
+  player?.setMastering(mastering);
+  try {
+    localStorage.setItem(MASTERING_KEY, JSON.stringify(mastering));
+  } catch {
+    // Saving is optional.
+  }
+});
+
+/** Level meters and auto-balanced faders move smoothly while the mixer is shown. */
 function drawMeters() {
   if (tabs.active() !== "mixer") return;
-  if (player) mixer.showLevels((id) => player!.level(id));
+  if (player) mixer.showLevels((id) => player!.level(id), (id) => player!.autoState(id));
+  else mixer.syncFaders();
   requestAnimationFrame(drawMeters);
 }
 
@@ -624,8 +674,11 @@ const sheet = createSheet($<HTMLDivElement>("score"), $<HTMLDivElement>("noteToo
 });
 
 function hear(part: Part, midis: number[]) {
-  if (!player) scoreStatus.textContent = "Click “Load sounds” to hear the notes.";
-  else if (!player.playing) player.preview(part, midis);
+  void ensureLoaded().then((p) => {
+    if (p.playing) return;
+    void p.context.resume();
+    p.preview(part, midis);
+  });
 }
 
 const SCORE_KEY = "jazz-band-score";
@@ -1041,8 +1094,9 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   ended();
   lanes.draw();
   listPieces(nextPiece ? `my:${nextPiece.title}` : next.id);
-  if (nextPiece?.tempo) {
-    tempoInput.value = tempoSlider.value = String(Math.min(320, Math.max(60, nextPiece.tempo)));
+  const targetTempo = nextPiece?.tempo ?? next.tempo;
+  if (targetTempo) {
+    tempoInput.value = tempoSlider.value = String(Math.min(320, Math.max(60, targetTempo)));
     updateSwingDisplay();
     perf = current();
   }
@@ -1177,53 +1231,63 @@ function openFromAddress() {
 }
 window.addEventListener("hashchange", openFromAddress);
 
-/** Loads the sounds that the chosen instruments and feel need. */
+let soundReq = 0;
+
+/** Loads the sounds that the chosen instruments and feel need, keeping playback uninterrupted until ready. */
 async function prepareSound() {
   if (!player) return;
+  const req = ++soundReq;
   const bassFeel = choruses[0].bass;
+  player.setFeelProfile(choruses[0].drums);
   const sound = compSound(comp(), bassFeel === "bossa" || bassFeel === "samba");
   const bass = resolveBassSound(bassChoice(), bassFeel);
+  const wasStatus = status.textContent;
   status.textContent = "Loading sound …";
   try {
     await Promise.all([player.useSound(sound), player.useBassSound(bass), prepareSoloist()]);
-    status.textContent = "Ready.";
+    if (req === soundReq) status.textContent = "Ready.";
   } catch (err) {
-    status.textContent = `Loading failed: ${String(err)}`;
+    if (req === soundReq) status.textContent = `Loading failed: ${String(err)}`;
+    else status.textContent = wasStatus;
   }
 }
 
 schemeSelect.addEventListener("change", chooseScheme);
 compSelect.addEventListener("change", async () => {
-  player?.stop();
-  ended();
   refresh();
   await prepareSound();
 });
 bassSoundSelect.addEventListener("change", async () => {
-  player?.stop();
-  ended();
   await prepareSound();
 });
 
-$("load").addEventListener("click", async () => {
-  $<HTMLButtonElement>("load").disabled = true;
-  player = new Player();
-  // Development only: the player is reachable from the browser console for inspection.
-  if (import.meta.env.DEV) Object.assign(window, { player });
-  try {
-    await player.load((text) => (status.textContent = text));
-  } catch (err) {
+let playerReady: Promise<Player> | undefined;
+/** Automatically initializes the Web Audio engine and caches initial samples in the background. */
+function ensureLoaded(): Promise<Player> {
+  if (playerReady) return playerReady;
+  playerReady = (async () => {
+    const p = new Player();
+    if (import.meta.env.DEV) Object.assign(window, { player: p });
+    await p.load((text) => (status.textContent = text));
+    p.setMix(mix);
+    p.setGuitarRig(guitarRig);
+    p.setMastering(mastering);
+    player = p;
+    setupListener(p);
+    await prepareSound();
+    return p;
+  })().catch((err) => {
+    playerReady = undefined;
     status.textContent = `Loading failed: ${String(err)}`;
-    return;
-  }
-  player.setMix(mix);
-  player.setGuitarRig(guitarRig);
-  await prepareSound();
-  $<HTMLButtonElement>("play").disabled = false;
-  $<HTMLButtonElement>("stop").disabled = false;
-  $("load").remove();
-  setupListener(player);
-});
+    throw err;
+  });
+  return playerReady;
+}
+
+// Unlock Web Audio seamlessly on the first user gesture anywhere in the app.
+for (const evt of ["pointerdown", "keydown"] as const) {
+  window.addEventListener(evt, () => void player?.context.resume(), { once: true, capture: true });
+}
 
 // --- your playing: the microphone, the latency and the lane --------------------
 
@@ -2081,6 +2145,8 @@ function ended() {
   perf = current();
   renderChoruses();
   showNow(0);
+  mixer.syncFaders();
+  saveMix();
 }
 
 /** Turns to the sounding chorus and marks its bar. */
@@ -2101,8 +2167,23 @@ function followScore(songBeat: number) {
   followed = formBar;
 }
 
-$("play").addEventListener("click", () => {
-  if (!player) return;
+let playWanted = false;
+const playButton = $<HTMLButtonElement>("play");
+
+playButton.addEventListener("click", async () => {
+  playWanted = true;
+  if (!player) {
+    playButton.disabled = true;
+    try {
+      await ensureLoaded();
+    } catch {
+      playButton.disabled = false;
+      return;
+    }
+    playButton.disabled = false;
+  }
+  if (!player || !playWanted) return;
+  await player.context.resume();
   barNow = -1;
   if (seedEachPlay.checked) useSeed(randomSeed());
   take = [];
@@ -2127,6 +2208,7 @@ $("play").addEventListener("click", () => {
     const bar = perf.timeline.barAt(songBeat);
     if (bar.index === barNow) return;
     barNow = bar.index;
+    player?.setFeelProfile(bar.plan.drums);
     strip.querySelectorAll("button").forEach((b, i) => b.classList.toggle("playing", i === bar.chorus));
     form.mark(bar.chorus);
     if (bar.isEnding) {
@@ -2141,12 +2223,14 @@ $("play").addEventListener("click", () => {
   player.onEnd = ended;
   void prepareSoloist();
   markButtons.forEach((b) => (b.disabled = false));
+  player.setFeelProfile(choruses[0]?.drums ?? "swing");
   player.play(perf.events, timing(), loopSpan());
   void keepAwake(true);
   renderChoruses();
 });
 
 $("stop").addEventListener("click", () => {
+  playWanted = false;
   player?.stop();
   ended();
 });
@@ -2416,3 +2500,4 @@ function openLast() {
 }
 openLast();
 openFromAddress();
+void ensureLoaded();
