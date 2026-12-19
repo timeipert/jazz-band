@@ -190,12 +190,15 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
       const feet = common ? [[0, 62], [1.5, 40], [2, 62], [3.5, 40]] : [[0, 62], [meter.split, 62]];
       for (const [pos, vel] of feet) if (keep(start + pos)) add(start + pos, "kick", vel + level, 0.4);
     } else if (samba) {
-      // Fast driving samba: brisk hi-hat shaker (8ths + 16th lift), 2-bar partido-alto rim, muffled/open surdo contrast.
+      // Fast driving samba: crisp 8th-note closed hi-hat (avoiding 16th machine-gun at 170+ BPM),
+      // occasional offbeat ganzá brush, 2-bar partido-alto rim, and muffled/open surdo contrast.
       const level = (intensity - 0.5) * 38;
       for (let e = 0; e < beats * 2; e++) {
-        if (keep(start + e / 2)) add(start + e / 2, "hihat", (e % 2 ? 52 : 64) + level + rng.range(-4, 4), 0.25);
-        if (rideDrive > 0.35 && keep(start + e / 2 + 0.25)) {
-          add(start + e / 2 + 0.25, "hihat", 34 + rideDrive * 18 + level * 0.5, 0.18);
+        if (keep(start + e / 2)) add(start + e / 2, "hihat", (e % 2 ? 46 : 62) + level + rng.range(-4, 4), 0.16);
+      }
+      if (common && rideDrive > 0.65) {
+        for (const skip16 of barInGroup === 0 ? [2.75] : [1.75, 3.75]) {
+          if (keep(start + skip16)) add(start + skip16, "hihat", 32 + rideDrive * 12 + level * 0.4, 0.12);
         }
       }
       const rim = !common ? [0, meter.split] : barInGroup === 0 ? [0, 1.5, 3] : [0.75, 2, 3.25];
@@ -228,7 +231,7 @@ export function generateDrums(timeline: Timeline, rng: Rng, countInBars: number,
       const clyde = rideDrive > 0.5;
       if (clyde && common) {
         // Continuous 16th hi-hat with hand-to-hand dynamics + open bark on 4& choked by foot on 4a in Bar 2.
-        const contour = [76, 40, 58, 42];
+        const contour = [72, 34, 54, 38];
         for (let s = 0; s < beats * 4; s++) {
           const pos = s / 4;
           if (!keep(start + pos)) continue;

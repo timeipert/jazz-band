@@ -69,12 +69,14 @@ function buildKnobGrid<K extends string>(
   return grid;
 }
 
-const AMP_KNOBS: KnobSpec<"drive" | "bass" | "mid" | "treble" | "tone" | "spring" | "chorus" | "artifacts">[] = [
+const AMP_KNOBS: KnobSpec<"drive" | "bass" | "mid" | "treble" | "tone" | "wah" | "phaser" | "spring" | "chorus" | "artifacts">[] = [
   { key: "drive", label: "Drive", min: 0, max: 100, unit: "%" },
   { key: "bass", label: "Bass", min: -12, max: 12, unit: " dB" },
   { key: "mid", label: "Mid", min: -12, max: 12, unit: " dB" },
   { key: "treble", label: "Treble", min: -12, max: 12, unit: " dB" },
   { key: "tone", label: "Tone knob", min: 0, max: 100, unit: "%" },
+  { key: "wah", label: "Auto-Wah", min: 0, max: 100, unit: "%", help: "Mu-Tron style envelope wah sweep on each stab" },
+  { key: "phaser", label: "Phaser", min: 0, max: 100, unit: "%" },
   { key: "spring", label: "Spring", min: 0, max: 100, unit: "%" },
   { key: "chorus", label: "Chorus", min: 0, max: 100, unit: "%" },
   { key: "artifacts", label: "Fret & slide noise", min: 0, max: 100, unit: "%", help: "Finger slides & muted strums (guitars only)" },

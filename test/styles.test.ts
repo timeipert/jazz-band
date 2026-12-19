@@ -13,6 +13,9 @@ describe("new jazz and latin styles", () => {
     expect(music.every((e) => e.straight === 1)).toBe(true);
     expect(music.some((e) => e.instrument === "drums" && e.piece === "crossStick")).toBe(true);
     expect(music.some((e) => e.instrument === "drums" && e.piece === "hihat")).toBe(true);
+    // Samba hi-hat stays in brisk 8ths (no 16th-note machine-gun across every beat at 172 BPM).
+    const sambaHats = music.filter((e) => e.instrument === "drums" && e.piece === "hihat");
+    expect(sambaHats.length).toBeLessThanOrEqual(p.timeline.bars.length * 9.5);
     expect(music.some((e) => e.instrument === "bass" && e.tag === "pickup" && Math.abs((e.beat - p.songStart) % 1 - 0.75) < 1e-6)).toBe(true);
   });
 

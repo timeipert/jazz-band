@@ -104,14 +104,17 @@ describe("guitar fretboard and voicings", () => {
     expect(Object.keys(GUITAR_PACKS)).toContain("fluid-clean");
     expect(Object.keys(GUITAR_CABINETS)).toContain("1x15-warm");
     expect(Object.keys(GUITAR_PRESETS)).toContain("tweed");
+    expect(Object.keys(GUITAR_PRESETS)).toContain("funkWah");
 
-    const parsed = normalizeGuitarRig({ pack: "invalid", ampForKeys: false, autoGain: false, drive: 250, bass: -40, tone: 75, artifacts: 80 });
+    const parsed = normalizeGuitarRig({ pack: "invalid", ampForKeys: false, autoGain: false, drive: 250, bass: -40, tone: 75, wah: 130, phaser: -10, artifacts: 80 });
     expect(parsed.pack).toBe("fatboy-jazz");
     expect(parsed.ampForKeys).toBe(false);
     expect(parsed.autoGain).toBe(false);
     expect(parsed.drive).toBe(100);
     expect(parsed.bass).toBe(-12);
     expect(parsed.tone).toBe(75);
+    expect(parsed.wah).toBe(100);
+    expect(parsed.phaser).toBe(0);
     expect(parsed.artifacts).toBe(80);
   });
 

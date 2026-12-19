@@ -688,10 +688,7 @@ export class Player {
   private syncKeysRoute(): void {
     if (!this.keysAmp || !this.keysDry) return;
     const now = this.context.currentTime;
-    const forceDry =
-      this.currentCompSound === "clavinet" ||
-      (this.currentFeel === "funk" && this.guitarSettings.preset === "polytone");
-    const useAmp = this.guitarSettings.ampForKeys && !forceDry;
+    const useAmp = this.guitarSettings.ampForKeys;
     // Pad keys slightly (-2.5 dB) before the amp so dense 4-note chords stay clean in the headroom sweet spot.
     this.keysAmp.gain.setTargetAtTime(useAmp ? 0.75 : 0, now, 0.015);
     this.keysDry.gain.setTargetAtTime(useAmp ? 0 : 1, now, 0.015);
@@ -1078,7 +1075,7 @@ export class Player {
         else if (piece === "snare") drumDuration = e.tag === "hit" ? 0.36 : 0.22;
         else if (piece === "snareGhost") drumDuration = 0.11;
       } else if (straight) {
-        if (piece === "hihat") drumDuration = 0.18;
+        if (piece === "hihat") drumDuration = this.currentFeel === "samba" ? 0.12 : 0.16;
         else if (piece === "snareGhost") drumDuration = 0.14;
         else if (piece === "kick") drumDuration = 0.34;
         else if (piece === "ride") drumDuration = 0.9;
@@ -1106,6 +1103,7 @@ export class Player {
     }
 
     if (e.instrument === "piano") {
+      this.guitarRig?.triggerWah(time, e.velocity);
       const isFunkChuck =
         (this.currentCompSound === "funk-guitar" || (this.currentCompSound === "guitar" && this.currentFeel === "funk")) &&
         e.tag === "approach" &&

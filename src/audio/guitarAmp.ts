@@ -49,37 +49,43 @@ export interface GuitarRigSettings {
   tone: number;
   spring: number;
   chorus: number;
+  wah: number;
+  phaser: number;
   artifacts: number;
 }
 
 export const GUITAR_PRESETS = {
   polytone: {
     label: "Polytone Jazz",
-    values: { cab: "1x15-warm", drive: 10, bass: 3, mid: 2, treble: -2, tone: 54, spring: 18, chorus: 8, artifacts: 55 },
+    values: { cab: "1x15-warm", drive: 10, bass: 3, mid: 2, treble: -2, tone: 54, spring: 18, chorus: 8, wah: 0, phaser: 0, artifacts: 55 },
   },
   suitcase: {
     label: "Suitcase E-Piano",
-    values: { cab: "2x12-open", drive: 6, bass: 2, mid: -1, treble: 2, tone: 80, spring: 22, chorus: 24, artifacts: 45 },
+    values: { cab: "2x12-open", drive: 6, bass: 2, mid: -1, treble: 2, tone: 80, spring: 22, chorus: 24, wah: 0, phaser: 0, artifacts: 45 },
   },
   tweed: {
     label: "Tweed Tube",
-    values: { cab: "4x10-tweed", drive: 34, bass: 1, mid: 4, treble: 0, tone: 62, spring: 26, chorus: 0, artifacts: 60 },
+    values: { cab: "4x10-tweed", drive: 34, bass: 1, mid: 4, treble: 0, tone: 62, spring: 26, chorus: 0, wah: 0, phaser: 0, artifacts: 60 },
   },
   twin: {
     label: "Twin Clean",
-    values: { cab: "2x12-open", drive: 8, bass: 2, mid: -3, treble: 3, tone: 76, spring: 36, chorus: 18, artifacts: 55 },
+    values: { cab: "2x12-open", drive: 8, bass: 2, mid: -3, treble: 3, tone: 76, spring: 36, chorus: 18, wah: 0, phaser: 0, artifacts: 55 },
   },
   funkClean: {
     label: "Funk Clean Strat",
-    values: { cab: "2x12-open", drive: 5, bass: -2, mid: 2, treble: 4, tone: 88, spring: 4, chorus: 0, artifacts: 65 },
+    values: { cab: "2x12-open", drive: 8, bass: -2, mid: 2, treble: 4, tone: 88, spring: 4, chorus: 0, wah: 0, phaser: 15, artifacts: 65 },
+  },
+  funkWah: {
+    label: "Funk Wah",
+    values: { cab: "2x12-open", drive: 14, bass: -1, mid: 3, treble: 3, tone: 90, spring: 6, chorus: 0, wah: 78, phaser: 22, artifacts: 70 },
   },
   studio: {
     label: "Warm Studio",
-    values: { cab: "1x12-jazz", drive: 4, bass: 1, mid: 0, treble: -1, tone: 74, spring: 14, chorus: 0, artifacts: 45 },
+    values: { cab: "1x12-jazz", drive: 4, bass: 1, mid: 0, treble: -1, tone: 74, spring: 14, chorus: 0, wah: 0, phaser: 0, artifacts: 45 },
   },
   direct: {
     label: "Direct (Bypass)",
-    values: { cab: "off", drive: 0, bass: 0, mid: 0, treble: 0, tone: 100, spring: 0, chorus: 0, artifacts: 0 },
+    values: { cab: "off", drive: 0, bass: 0, mid: 0, treble: 0, tone: 100, spring: 0, chorus: 0, wah: 0, phaser: 0, artifacts: 0 },
   },
 } as const;
 export type GuitarAmpPreset = keyof typeof GUITAR_PRESETS;
@@ -110,7 +116,7 @@ const CAB_GAIN_DB: Record<GuitarCabinet, number> = {
  */
 export function computeAutoGainDb(settings: GuitarRigSettings): number {
   const t = clamp(settings.drive, 0, 100) / 100;
-  const smallSignalRatio = ((0.35 + 1.4 * t) / (0.35 + 0.85 * t)) * (1 - 0.22 * t);
+  const smallSignalRatio = ((0.85 + 3.8 * t) / (0.85 + 2.1 * t)) * (1 - 0.18 * t);
   const driveCompDb = -20 * Math.log10(Math.max(0.25, smallSignalRatio));
 
   // Weighted chord-band EQ shift (80% compensation keeps tonal character while steadying level).
@@ -141,6 +147,8 @@ export function normalizeGuitarRig(raw: unknown): GuitarRigSettings {
     tone: typeof r.tone === "number" ? clamp(r.tone, 0, 100) : base.tone,
     spring: typeof r.spring === "number" ? clamp(r.spring, 0, 100) : base.spring,
     chorus: typeof r.chorus === "number" ? clamp(r.chorus, 0, 100) : base.chorus,
+    wah: typeof r.wah === "number" ? clamp(r.wah, 0, 100) : base.wah,
+    phaser: typeof r.phaser === "number" ? clamp(r.phaser, 0, 100) : base.phaser,
     artifacts: typeof r.artifacts === "number" ? clamp(r.artifacts, 0, 100) : base.artifacts,
   };
 }
@@ -332,6 +340,9 @@ export class GuitarRig {
   readonly input: GainNode;
   readonly output: GainNode;
 
+  private readonly wahDry: GainNode;
+  private readonly wahWet: GainNode;
+  private readonly wahFilter: BiquadFilterNode;
   private readonly preDrive: GainNode;
   private readonly shaper: WaveShaperNode;
   private readonly postDrive: GainNode;
@@ -344,17 +355,31 @@ export class GuitarRig {
   private readonly cabConvolver: ConvolverNode;
   private readonly springSend: GainNode;
   private readonly chorusSend: GainNode;
+  private readonly phaserSend: GainNode;
   private readonly chorusLfo: OscillatorNode;
+  private readonly phaserLfo: OscillatorNode;
   private readonly cabCache = new Map<Exclude<GuitarCabinet, "off">, AudioBuffer>();
   private readonly noise: AudioBuffer;
   private currentCab: GuitarCabinet = "1x15-warm";
   private artifactScale = 0.55;
+  private wahAmount = 0;
 
   constructor(private readonly ctx: AudioContext, destination: AudioNode, initial: GuitarRigSettings) {
     this.input = ctx.createGain();
     this.output = ctx.createGain();
     this.output.connect(destination);
     this.noise = makeNoiseBuffer(ctx, 0.18);
+
+    // Pre-amp CryBaby / Mu-Tron III envelope wah filter.
+    this.wahDry = ctx.createGain();
+    this.wahWet = ctx.createGain();
+    this.wahFilter = ctx.createBiquadFilter();
+    this.wahFilter.type = "lowpass";
+    this.wahFilter.frequency.value = 420;
+    this.wahFilter.Q.value = 4.2;
+    const wahSum = ctx.createGain();
+    this.input.connect(this.wahDry).connect(wahSum);
+    this.input.connect(this.wahFilter).connect(this.wahWet).connect(wahSum);
 
     this.preDrive = ctx.createGain();
     this.shaper = ctx.createWaveShaper();
@@ -385,7 +410,7 @@ export class GuitarRig {
     this.cabConvolver = ctx.createConvolver();
     this.cabConvolver.normalize = false;
 
-    this.input
+    wahSum
       .connect(this.preDrive)
       .connect(this.shaper)
       .connect(this.postDrive)
@@ -398,7 +423,7 @@ export class GuitarRig {
     cabSplit.connect(this.cabDry).connect(cabSum);
     cabSplit.connect(this.cabConvolver).connect(this.cabWet).connect(cabSum);
 
-    // Direct signal + dedicated Spring Reverb tank + subtle Mod Chorus.
+    // Direct signal + Spring Reverb + Mod Chorus + 4-stage Vintage Phaser.
     cabSum.connect(this.output);
 
     this.springSend = ctx.createGain();
@@ -418,18 +443,54 @@ export class GuitarRig {
     this.chorusLfo.start();
     cabSum.connect(this.chorusSend).connect(delay).connect(this.output);
 
+    this.phaserSend = ctx.createGain();
+    const stages = Array.from({ length: 4 }, () => {
+      const ap = ctx.createBiquadFilter();
+      ap.type = "allpass";
+      ap.frequency.value = 1100;
+      ap.Q.value = 0.7;
+      return ap;
+    });
+    this.phaserLfo = ctx.createOscillator();
+    this.phaserLfo.type = "sine";
+    this.phaserLfo.frequency.value = 0.42;
+    const phaserDepth = ctx.createGain();
+    phaserDepth.gain.value = 680;
+    this.phaserLfo.connect(phaserDepth);
+    for (let i = 0; i < stages.length; i++) {
+      phaserDepth.connect(stages[i].frequency);
+      if (i > 0) stages[i - 1].connect(stages[i]);
+    }
+    this.phaserLfo.start();
+    cabSum.connect(this.phaserSend).connect(stages[0]);
+    stages[stages.length - 1].connect(this.output);
+
     this.apply(initial);
+  }
+
+  /** Triggers a Mu-Tron III style envelope wah sweep timed to an incoming chord stroke. */
+  triggerWah(time: number, velocity: number): void {
+    if (this.wahAmount <= 0.01) return;
+    const start = Math.max(this.ctx.currentTime, time);
+    const peakHz = 520 + (clamp(velocity, 1, 127) / 127) * (1600 + this.wahAmount * 1500);
+    this.wahFilter.frequency.setTargetAtTime(peakHz, start, 0.005);
+    this.wahFilter.frequency.setTargetAtTime(340, start + 0.025, 0.085);
   }
 
   apply(settings: GuitarRigSettings): void {
     const now = this.ctx.currentTime;
     const ramp = (p: AudioParam, val: number) => p.setTargetAtTime(val, now, 0.015);
 
+    this.wahAmount = settings.wah / 100;
+    ramp(this.wahDry.gain, 1 - this.wahAmount * 0.85);
+    ramp(this.wahWet.gain, this.wahAmount * 1.15);
+    ramp(this.wahFilter.Q, 3.2 + this.wahAmount * 4.5);
+
     this.shaper.curve = makeTubeCurve(settings.drive);
     const t = settings.drive / 100;
-    const driveGain = 0.35 + t * 1.4;
+    const driveGain = 0.85 + t * 3.8;
     ramp(this.preDrive.gain, driveGain);
-    ramp(this.postDrive.gain, 1 / (0.35 + t * 0.85));
+    ramp(this.postDrive.gain, 1 / (0.85 + t * 2.1));
 
     // Guitar tone pot: exponential sweep from warm 1300 Hz to open 7500 Hz.
     const cutoff = 1300 * Math.pow(7500 / 1300, settings.tone / 100);
@@ -457,6 +518,7 @@ export class GuitarRig {
 
     ramp(this.springSend.gain, (settings.spring / 100) * 0.65);
     ramp(this.chorusSend.gain, (settings.chorus / 100) * 0.42);
+    ramp(this.phaserSend.gain, (settings.phaser / 100) * 0.58);
     const autoDb = settings.autoGain ? computeAutoGainDb(settings) : 0;
     ramp(this.output.gain, Math.pow(10, autoDb / 20));
     this.artifactScale = settings.artifacts / 100;
