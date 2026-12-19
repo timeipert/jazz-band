@@ -146,6 +146,38 @@ export const SCHEMES: Scheme[] = [
     ending: "F#m11",
     feels: ["funk", "funk", "funk"],
   },
+  {
+    id: "f-it-up-fusion",
+    title: "Descending Synth-Funk (Louis Cole / F It Up)",
+    tempo: 122,
+    form: bars("Ebmaj9|Bbmaj7/D|Dbmaj9|Bmaj7#11|Ebmaj9|Bbmaj7/D|Db9sus|Eb9sus|Abmaj9|Bb9sus|Gm7|Cm11|Fm11|Bb9sus|Ebmaj9|Bb7#9"),
+    ending: "Ebmaj9",
+    feels: ["funk", "funk", "funk"],
+  },
+  {
+    id: "weird-night-fusion",
+    title: "Bouncy Synth-Pop Fusion (Louis Cole / Weird Part)",
+    tempo: 112,
+    form: bars("Gmaj9|Gmaj9/B|Am11|Cmaj9|Gmaj9|Em11|Am11|D9sus|Bm7|Em9|Am11|D9sus|Gmaj9|Fmaj9#11|Cmaj9/E|D9sus"),
+    ending: "Gmaj9",
+    feels: ["funk", "funk", "funk"],
+  },
+  {
+    id: "let-it-happen-fusion",
+    title: "Lush Neo-Soul Fusion (Louis Cole / Let It Happen)",
+    tempo: 104,
+    form: bars("Em11|G69|A|Dmaj9/F#|Bm7|Em11|A9sus|Dmaj9|Gmaj9|F#m7|Bm9|E9sus|Em11|A9sus|Dmaj9|Dmaj9"),
+    ending: "Dmaj9",
+    feels: ["funk", "funk", "funk"],
+  },
+  {
+    id: "park-your-car-fusion",
+    title: "Sus4 & #9 Funk (Louis Cole / Park Your Car)",
+    tempo: 120,
+    form: bars("Ab9sus|Ab9|B9sus|B9|Ab9sus/Bb|Bb9|Ab9sus/Eb|Eb7#9|Ab9sus|Ab9|B9sus|B9|Abadd9/Bb|Ab9sus/Eb|Eb7#9|Eb7#9"),
+    ending: "Eb7#9",
+    feels: ["funk", "funk", "funk"],
+  },
 ];
 
 /**
