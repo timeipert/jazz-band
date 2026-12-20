@@ -1,6 +1,14 @@
 // Practice panel for the Play view: derives scale exercises and isolated
 // chord-transition loops directly from the currently loaded piece.
 
+import {
+  buildScaleExercise,
+  describeMode,
+  MELODIC_MINOR_MODES,
+  PITCH_NAMES,
+  SCALE_PATTERNS,
+} from "../engine/melodicMinor";
+import type { ScalePatternKind } from "../engine/melodicMinor";
 import { parseMidiToTranscription } from "../engine/midiImport";
 import { extractPieceScales, extractTransitions } from "../engine/practice";
 import { normalize, TICKS } from "../engine/score";
@@ -130,7 +138,7 @@ export interface PracticeHubCallbacks {
   openAndLoop: (item: PracticeSourceItem, fromBar?: number, toBar?: number) => void;
 }
 
-type HubDrill = "session" | "solos" | "transitions" | "scales" | "pieces";
+type HubDrill = "session" | "lab" | "solos" | "transitions" | "scales" | "pieces";
 
 const SOLO_IMPORT_KEY = "jazz-band-transcriptions";
 const SOLO_PROGRESS_KEY = "jazz-band-solo-progress";
@@ -188,6 +196,10 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let phraseClick = true;
   let phraseTranspose = 0;
   let rotateMode: "off" | "4th" | "half" = "off";
+  let labRootPc = 0;
+  let labModeId = "lydian-dom";
+  let labPattern: ScalePatternKind = "triadPair";
+  let labBpm = 104;
 
   function stopSessionTimer() {
     sessionRunning = false;
@@ -704,6 +716,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     tabs.setAttribute("role", "tablist");
     for (const [id, label] of [
       ["session", "Session Plan"],
+      ["lab", "Melodic Minor Lab"],
       ["solos", `Solos & Tabs (${allSolos().length})`],
       ["transitions", `Transitions (${transList.length})`],
       ["scales", `Scales (${sortedScales.length})`],
@@ -714,7 +727,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", String(drill === id));
       b.addEventListener("click", () => {
-        if (id !== "solos") stopPreview();
+        if (id !== "solos" && id !== "lab") stopPreview();
         drill = id;
         render();
       });
@@ -870,8 +883,174 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       body.append(queue);
     }
 
+    function renderLabTab() {
+      const mode = MELODIC_MINOR_MODES.find((m) => m.id === labModeId) ?? MELODIC_MINOR_MODES[3];
+      const info = describeMode(mode, labRootPc);
+      const phrase = buildScaleExercise(mode, labRootPc, labPattern);
+
+      // Instrument bar (including Bass 4 / 5 / 6)
+      const instBar = el("div", "solo-inst-bar lab-row");
+      for (const m of INSTRUMENT_MODES) {
+        const btn = el("button", "phub-chip", m.short);
+        btn.type = "button";
+        btn.title = m.label;
+        btn.setAttribute("aria-pressed", String(instMode === m.id));
+        btn.addEventListener("click", () => {
+          instMode = m.id;
+          writeJsonStorage(SOLO_INST_KEY, instMode);
+          render();
+        });
+        instBar.append(btn);
+      }
+
+      // Root key chips (all 12 keys)
+      const rootBar = el("div", "phub-sources");
+      PITCH_NAMES.forEach((name, pc) => {
+        const btn = el("button", "solo-tempo-chip", name);
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(labRootPc === pc));
+        btn.addEventListener("click", () => {
+          stopPreview();
+          labRootPc = pc;
+          render();
+        });
+        rootBar.append(btn);
+      });
+
+      // 7 Melodic Minor mode chips
+      const modeBar = el("div", "lab-mode-grid");
+      for (const m of MELODIC_MINOR_MODES) {
+        const btn = el("button", "lab-mode-card");
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(m.id === mode.id));
+        btn.append(
+          el("span", "practice-badge", `${m.degree} · ${m.chords}`),
+          el("strong", "", m.name),
+          el("span", "hint", m.parentHint),
+        );
+        btn.addEventListener("click", () => {
+          stopPreview();
+          labModeId = m.id;
+          render();
+        });
+        modeBar.append(btn);
+      }
+
+      // Pattern selector
+      const patBar = el("div", "solo-ladder lab-row");
+      patBar.append(el("span", "hint solo-ladder-label", "Pattern:"));
+      for (const p of SCALE_PATTERNS) {
+        const btn = el("button", "phub-chip", p.label);
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(labPattern === p.id));
+        btn.addEventListener("click", () => {
+          stopPreview();
+          labPattern = p.id;
+          render();
+        });
+        patBar.append(btn);
+      }
+
+      // Main card with parent-scale shortcut, triad pair, live VexFlow TAB, and playback
+      const card = el("div", "solo-chunk is-active lab-card");
+      card.append(
+        el("strong", "session-hero-title", phrase.title),
+        el("div", "practice-notes", info.notes.join(" · ")),
+        el("div", "practice-guide", `Parent: ${info.parentScale} · Triad Pair: ${info.triadPairLabel} · Fits: ${mode.chords}`),
+        el("div", "solo-focus", mode.tip),
+        phraseStaff(phrase, instMode),
+      );
+
+      const actions = el("div", "solo-actions");
+      const isPlaying = playingPhraseId === phrase.id;
+      const playBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop" : `▶ Listen (${labBpm} BPM)`);
+      playBtn.type = "button";
+      playBtn.setAttribute("aria-pressed", String(isPlaying));
+      playBtn.addEventListener("click", () => {
+        if (playingPhraseId === phrase.id) {
+          stopPreview();
+          render();
+          return;
+        }
+        stopPreview();
+        playingPhraseId = phrase.id;
+        activePlayer = playPhrasePreview(phrase, {
+          bpm: labBpm,
+          tempoPct: 100,
+          loop: phraseLoop,
+          click: phraseClick,
+          onBar: highlightPlayingBar,
+          onStop: () => {
+            highlightPlayingBar(null);
+            if (playingPhraseId === phrase.id) {
+              playingPhraseId = "";
+              activePlayer = null;
+              render();
+            }
+          },
+        });
+        render();
+      });
+
+      const slowBtn = el("button", "solo-opt-btn", labBpm === 80 ? "80 BPM" : labBpm === 104 ? "104 BPM" : `${labBpm} BPM`);
+      slowBtn.type = "button";
+      slowBtn.title = "Cycle tempo: 80 → 104 → 128 BPM";
+      slowBtn.addEventListener("click", () => {
+        stopPreview();
+        labBpm = labBpm === 80 ? 104 : labBpm === 104 ? 128 : 80;
+        render();
+      });
+
+      const next4th = el("button", "solo-opt-btn", "Next key (+4th)");
+      next4th.type = "button";
+      next4th.addEventListener("click", () => {
+        stopPreview();
+        labRootPc = (labRootPc + 5) % 12;
+        render();
+      });
+
+      const vampBtn = el("button", "practice-loop-btn", `Vamp ${prettyChord(info.vampSymbol)} in Play`);
+      vampBtn.type = "button";
+      vampBtn.addEventListener("click", () => {
+        stopPreview();
+        const form = [[info.vampSymbol], [info.vampSymbol], [info.vampSymbol], [info.vampSymbol]];
+        cb.openAndLoop(
+          {
+            id: `vamp:${mode.id}:${labRootPc}`,
+            title: `${info.rootName} ${mode.name} Vamp`,
+            form,
+            style: "Funk",
+            key: info.rootName,
+            piece: {
+              title: `${info.rootName} ${mode.name} Vamp`,
+              style: "Funk",
+              key: info.rootName,
+              tempo: labBpm,
+              chart: `${info.vampSymbol} | ${info.vampSymbol} | ${info.vampSymbol} | ${info.vampSymbol}`,
+            } as Piece,
+          },
+          1,
+          4,
+        );
+      });
+
+      actions.append(playBtn, slowBtn, next4th, vampBtn);
+      card.append(actions);
+
+      body.replaceChildren(
+        el("p", "hint", "Hadrien Feraud & modern fusion vocabulary: all 7 Melodic Minor modes with parent-scale shortcuts, triad pairs, quartal lines, and 4/5/6-string bass TABs."),
+        instBar,
+        rootBar,
+        modeBar,
+        patBar,
+        card,
+      );
+    }
+
     if (drill === "session") {
       renderSessionTab();
+    } else if (drill === "lab") {
+      renderLabTab();
     } else if (drill === "solos") {
       renderSolosTab(body);
     } else if (items.length === 0) {

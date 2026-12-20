@@ -8,7 +8,7 @@ import { transposeSymbol } from "../engine/transpose";
 import { barSymbols, prettyChord } from "./symbols";
 import { spell } from "../engine/spelling";
 import { TICKS } from "../engine/score";
-import { assignMonophonicTab, INSTRUMENT_MODES } from "../engine/transcriptions";
+import { assignMonophonicTab, INSTRUMENT_MODES, isBassTab, isTabInstrument } from "../engine/transcriptions";
 import type { InstrumentTabMode, SoloNote, SoloPhrase, TabAssignment } from "../engine/transcriptions";
 import type { Figure, Part } from "../engine/score";
 import type { Meter } from "../engine/meter";
@@ -346,7 +346,9 @@ export function phraseStaff(phrase: SoloPhrase, mode: InstrumentTabMode): HTMLEl
   wrap.setAttribute("role", "img");
   wrap.setAttribute("aria-label", `${phrase.title} (${mode})`);
 
-  const isTab = mode === "guitar" || mode === "bass";
+  const isTab = isTabInstrument(mode);
+  const bassMode = isBassTab(mode);
+  const tabLines = mode === "bass" ? 4 : mode === "bass5" ? 5 : 6;
   const tabAssignments: TabAssignment[] | null = isTab ? assignMonophonicTab(phrase.notes, mode) : null;
   const modeDef = INSTRUMENT_MODES.find((m) => m.id === mode);
   const transpose = modeDef?.transpose ?? 0;
@@ -360,7 +362,7 @@ export function phraseStaff(phrase: SoloPhrase, mode: InstrumentTabMode): HTMLEl
 
   const sortedPitches = phrase.notes.map((n) => n.midi + transpose).sort((a, b) => a - b);
   const median = sortedPitches.length ? sortedPitches[Math.floor(sortedPitches.length / 2)] : 60;
-  const clef = mode === "bass" || ((mode === "keys" || mode === "concert") && median < 55) ? "bass" : "treble";
+  const clef = bassMode || ((mode === "keys" || mode === "concert") && median < 55) ? "bass" : "treble";
 
   void vexflow("print").then(({ Accidental, Beam, Formatter, Renderer, Stave, StaveConnector, StaveNote, TabNote, TabStave, Voice }) => {
     wrap.replaceChildren();
@@ -373,7 +375,7 @@ export function phraseStaff(phrase: SoloPhrase, mode: InstrumentTabMode): HTMLEl
       const chordText = prettyChord(transposeSymbol(phrase.chords[i] ?? "–", transpose));
       const noteCount = Math.max(1, entries.length);
       const width = Math.max(185, Math.min(340, 82 + noteCount * 30));
-      const height = isTab ? (mode === "bass" ? 196 : 214) : 118;
+      const height = isTab ? 168 + tabLines * 9 : 118;
 
       const renderer = new Renderer(box, Renderer.Backends.SVG);
       renderer.resize(width, height);
@@ -392,7 +394,7 @@ export function phraseStaff(phrase: SoloPhrase, mode: InstrumentTabMode): HTMLEl
 
       const tabStave = isTab ? new TabStave(8, 100, width - 16) : null;
       if (tabStave) {
-        if (mode === "bass") tabStave.setNumLines(4);
+        tabStave.setNumLines(tabLines);
         if (i === 0) tabStave.addTabGlyph();
         tabStave.setContext(ctx).draw();
         new StaveConnector(stave, tabStave).setType(StaveConnector.type.SINGLE_LEFT).setContext(ctx).draw();
@@ -418,7 +420,7 @@ export function phraseStaff(phrase: SoloPhrase, mode: InstrumentTabMode): HTMLEl
       }
 
       const cmnNotes = entries.map(({ note, tab }) => {
-        const midi = mode === "guitar" && tab ? tab.midi + 12 : mode === "bass" && tab ? tab.midi : note.midi + transpose;
+        const midi = mode === "guitar" && tab ? tab.midi + 12 : bassMode && tab ? tab.midi : note.midi + transpose;
         const spelled = spell(midi, spellChord);
         const sn = new StaveNote({ clef, keys: [key(spelled)], duration: durToVex(note.dur) });
         if (spelled.alter) sn.addModifier(new Accidental(ACCIDENTAL[spelled.alter]), 0);

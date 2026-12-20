@@ -5,7 +5,7 @@ import { transposeSymbol } from "./transpose";
 // and original built-in practice etudes.
 // Compatible with exports from scripts/export_wjd.py (Weimar Jazz Database, ODbL).
 
-export type InstrumentTabMode = "guitar" | "bass" | "keys" | "concert" | "bb" | "eb";
+export type InstrumentTabMode = "guitar" | "bass" | "bass5" | "bass6" | "keys" | "concert" | "bb" | "eb";
 
 export interface SoloNote {
   /** 1-based bar number inside the solo/form. */
@@ -81,9 +81,36 @@ export const BASS_STRINGS: readonly StringDef[] = [
   { str: 1, midi: 43, name: "G" },
 ];
 
+export const BASS5_STRINGS: readonly StringDef[] = [
+  { str: 5, midi: 23, name: "B" },
+  { str: 4, midi: 28, name: "E" },
+  { str: 3, midi: 33, name: "A" },
+  { str: 2, midi: 38, name: "D" },
+  { str: 1, midi: 43, name: "G" },
+];
+
+export const BASS6_STRINGS: readonly StringDef[] = [
+  { str: 6, midi: 23, name: "B" },
+  { str: 5, midi: 28, name: "E" },
+  { str: 4, midi: 33, name: "A" },
+  { str: 3, midi: 38, name: "D" },
+  { str: 2, midi: 43, name: "G" },
+  { str: 1, midi: 48, name: "C" },
+];
+
+export type TabInstrument = "guitar" | "bass" | "bass5" | "bass6";
+
+export const isBassTab = (mode: InstrumentTabMode): mode is "bass" | "bass5" | "bass6" =>
+  mode === "bass" || mode === "bass5" || mode === "bass6";
+
+export const isTabInstrument = (mode: InstrumentTabMode): mode is TabInstrument =>
+  mode === "guitar" || isBassTab(mode);
+
 export const INSTRUMENT_MODES: readonly { id: InstrumentTabMode; label: string; short: string; transpose: number }[] = [
   { id: "guitar", label: "Guitar (6-str TAB)", short: "Guitar", transpose: 0 },
-  { id: "bass", label: "Bass (4-str TAB)", short: "Bass", transpose: 0 },
+  { id: "bass", label: "Bass 4-str (E–A–D–G)", short: "Bass 4", transpose: 0 },
+  { id: "bass5", label: "Bass 5-str (B–E–A–D–G)", short: "Bass 5", transpose: 0 },
+  { id: "bass6", label: "Bass 6-str (B–E–A–D–G–C)", short: "Bass 6", transpose: 0 },
   { id: "keys", label: "Keys / Piano (C)", short: "Keys", transpose: 0 },
   { id: "concert", label: "Concert Pitch (C)", short: "C", transpose: 0 },
   { id: "bb", label: "B♭ Horn (Trp/Tenor)", short: "B♭", transpose: 2 },
@@ -120,17 +147,21 @@ export function candidatePositions(midi: number, strings: readonly StringDef[], 
  * Uses dynamic programming to find a smooth monophonic TAB fingering across a phrase,
  * preferring middle neck positions and minimizing left-hand position jumps.
  */
-export function assignMonophonicTab(notes: readonly SoloNote[], mode: "guitar" | "bass"): TabAssignment[] {
+export function assignMonophonicTab(notes: readonly SoloNote[], mode: TabInstrument): TabAssignment[] {
   if (notes.length === 0) return [];
-  const strings = mode === "bass" ? BASS_STRINGS : GUITAR_STRINGS;
-  const maxFret = mode === "bass" ? 15 : 17;
-  const preferredCenter = mode === "bass" ? 5 : 7;
+  const strings =
+    mode === "bass6" ? BASS6_STRINGS : mode === "bass5" ? BASS5_STRINGS : mode === "bass" ? BASS_STRINGS : GUITAR_STRINGS;
+  const maxFret = mode === "guitar" ? 17 : mode === "bass6" ? 20 : 17;
+  const preferredCenter = mode === "guitar" ? 7 : mode === "bass6" ? 7 : 5;
 
   // For horn/piano solos played on bass, shift down by octaves based on median pitch.
   const sortedPitches = [...notes].map((n) => n.midi).sort((a, b) => a - b);
   const median = sortedPitches[Math.floor(sortedPitches.length / 2)];
   let octaveShift = 0;
-  if (mode === "bass") {
+  if (mode === "bass6") {
+    while (median + octaveShift > 64) octaveShift -= 12;
+    while (median + octaveShift < 33) octaveShift += 12;
+  } else if (isBassTab(mode)) {
     while (median + octaveShift > 52) octaveShift -= 12;
     while (median + octaveShift < 33) octaveShift += 12;
   } else {
@@ -482,6 +513,70 @@ export const DEMO_TRANSCRIPTIONS: SoloTranscription[] = [
           { bar: 8, beat: 0, dur: 0.5, midi: 66 },
           { bar: 8, beat: 0.5, dur: 0.5, midi: 63 },
           { bar: 8, beat: 1, dur: 1, midi: 60 },
+        ],
+      },
+    ],
+  },
+  {
+    id: "demo-feraud-lydian-dom",
+    title: "Lydian Dominant Fusion Line (C7#11)",
+    artist: "Modern Fusion Study",
+    instrument: "Bass 5/6 / Guitar",
+    style: "Funk",
+    bpm: 112,
+    key: "C",
+    source: "demo",
+    license: "Original / CC0",
+    form: [["C7"], ["C7"], ["F7"], ["C7"]],
+    phrases: [
+      {
+        id: "demo-feraud-lydian-dom:p1",
+        title: "Bars 1–2 · C + D Triad Pair over C7#11",
+        barStart: 1,
+        barEnd: 2,
+        chords: ["C7", "C7"],
+        focus: "G Melodic Minor parent scale · alternating C & D major triads",
+        notes: [
+          { bar: 1, beat: 0, dur: 0.5, midi: 48 },
+          { bar: 1, beat: 0.5, dur: 0.5, midi: 52 },
+          { bar: 1, beat: 1, dur: 0.5, midi: 55 },
+          { bar: 1, beat: 1.5, dur: 0.5, midi: 54 },
+          { bar: 1, beat: 2, dur: 0.5, midi: 50 },
+          { bar: 1, beat: 2.5, dur: 0.5, midi: 54 },
+          { bar: 1, beat: 3, dur: 0.5, midi: 57 },
+          { bar: 1, beat: 3.5, dur: 0.5, midi: 55 },
+          { bar: 2, beat: 0, dur: 0.5, midi: 62 },
+          { bar: 2, beat: 0.5, dur: 0.5, midi: 57 },
+          { bar: 2, beat: 1, dur: 0.5, midi: 54 },
+          { bar: 2, beat: 1.5, dur: 0.5, midi: 52 },
+          { bar: 2, beat: 2, dur: 0.5, midi: 58 },
+          { bar: 2, beat: 2.5, dur: 0.5, midi: 55 },
+          { bar: 2, beat: 3, dur: 0.5, midi: 52 },
+          { bar: 2, beat: 3.5, dur: 0.5, midi: 48 },
+        ],
+      },
+      {
+        id: "demo-feraud-lydian-dom:p2",
+        title: "Bars 3–4 · Quartal Leap & Resolution",
+        barStart: 3,
+        barEnd: 4,
+        chords: ["F7", "C7"],
+        focus: "Wide 4ths / 6-string bass register sweep back to C7#11",
+        notes: [
+          { bar: 3, beat: 0, dur: 0.5, midi: 53 },
+          { bar: 3, beat: 0.5, dur: 0.5, midi: 57 },
+          { bar: 3, beat: 1, dur: 0.5, midi: 60 },
+          { bar: 3, beat: 1.5, dur: 0.5, midi: 59 },
+          { bar: 3, beat: 2, dur: 0.5, midi: 55 },
+          { bar: 3, beat: 2.5, dur: 0.5, midi: 58 },
+          { bar: 3, beat: 3, dur: 0.5, midi: 62 },
+          { bar: 3, beat: 3.5, dur: 0.5, midi: 63 },
+          { bar: 4, beat: 0, dur: 0.5, midi: 62 },
+          { bar: 4, beat: 0.5, dur: 0.5, midi: 57 },
+          { bar: 4, beat: 1, dur: 0.5, midi: 54 },
+          { bar: 4, beat: 1.5, dur: 0.5, midi: 55 },
+          { bar: 4, beat: 2, dur: 1, midi: 52 },
+          { bar: 4, beat: 3, dur: 1, midi: 48 },
         ],
       },
     ],
