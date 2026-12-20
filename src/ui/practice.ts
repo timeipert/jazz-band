@@ -1,7 +1,12 @@
 // Practice panel for the Play view: derives scale exercises and isolated
 // chord-transition loops directly from the currently loaded piece.
 
+import { parseMidiToTranscription } from "../engine/midiImport";
 import { extractPieceScales, extractTransitions } from "../engine/practice";
+import { normalize, TICKS } from "../engine/score";
+import type { BarEntry, Bars, Melody } from "../engine/score";
+import { buildSessionPlan, formatDueLabel, formatTimer, rateReview } from "../engine/sessionPlan";
+import type { ReviewRating, ReviewState, SessionBlock } from "../engine/sessionPlan";
 import {
   DEMO_TRANSCRIPTIONS,
   INSTRUMENT_MODES,
@@ -125,25 +130,55 @@ export interface PracticeHubCallbacks {
   openAndLoop: (item: PracticeSourceItem, fromBar?: number, toBar?: number) => void;
 }
 
-type HubDrill = "transitions" | "scales" | "pieces" | "solos";
+type HubDrill = "session" | "solos" | "transitions" | "scales" | "pieces";
 
 const SOLO_IMPORT_KEY = "jazz-band-transcriptions";
 const SOLO_PROGRESS_KEY = "jazz-band-solo-progress";
 const SOLO_INST_KEY = "jazz-band-practice-inst";
+const SESSION_REVIEWS_KEY = "jazz-band-session-reviews";
 
 function defaultProgress(): PhraseProgress {
   return { status: "new", tempoPct: 60, loopsDone: 0, lastPracticed: 0 };
 }
 
+/** Converts a SoloTranscription's notes (optionally transposed) into a real engine `Melody`. */
+function soloToMelody(solo: SoloTranscription, semitones = 0): Melody {
+  const byBar = new Map<number, BarEntry[]>();
+  for (const phrase of solo.phrases) {
+    const view = semitones ? transposePhrase(phrase, semitones) : phrase;
+    for (const n of view.notes) {
+      const list = byBar.get(n.bar) ?? [];
+      list.push({
+        tick: Math.max(0, Math.round(n.beat * TICKS)),
+        ticks: Math.max(1, Math.round(n.dur * TICKS)),
+        midis: [n.midi],
+      });
+      byBar.set(n.bar, list);
+    }
+  }
+  const bars: Bars = {};
+  for (const [barNum, entries] of byBar.entries()) {
+    bars[String(barNum)] = normalize(entries);
+  }
+  return { bars, choruses: [1, 2, 3, 4] };
+}
+
 export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbacks) {
   let source = "favorites";
-  let drill: HubDrill = "transitions";
+  let drill: HubDrill = "solos";
   let instMode: InstrumentTabMode = (() => {
     const saved = readJsonStorage<string>(SOLO_INST_KEY, "guitar");
     return INSTRUMENT_MODES.some((m) => m.id === saved) ? (saved as InstrumentTabMode) : "guitar";
   })();
   let importedSolos: SoloTranscription[] = readJsonStorage<SoloTranscription[]>(SOLO_IMPORT_KEY, []);
   let soloProgress: Record<string, PhraseProgress> = readJsonStorage<Record<string, PhraseProgress>>(SOLO_PROGRESS_KEY, {});
+  let reviews: Record<string, ReviewState> = readJsonStorage<Record<string, ReviewState>>(SESSION_REVIEWS_KEY, {});
+  let sessionMinutes = 20;
+  let sessionBlocks: SessionBlock[] = [];
+  let sessionIndex = 0;
+  let sessionRemaining = 0;
+  let sessionRunning = false;
+  let sessionTimer: number | undefined;
   let activeSoloId = DEMO_TRANSCRIPTIONS[0]?.id ?? "";
   let activePhraseId = DEMO_TRANSCRIPTIONS[0]?.phrases[0]?.id ?? "";
   let importStatus = "";
@@ -152,6 +187,61 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let phraseLoop = true;
   let phraseClick = true;
   let phraseTranspose = 0;
+
+  function stopSessionTimer() {
+    sessionRunning = false;
+    if (sessionTimer !== undefined) {
+      window.clearInterval(sessionTimer);
+      sessionTimer = undefined;
+    }
+  }
+
+  function startSessionTimer() {
+    if (sessionBlocks.length === 0) return;
+    stopSessionTimer();
+    sessionRunning = true;
+    sessionTimer = window.setInterval(() => {
+      if (!sessionRunning) return;
+      sessionRemaining = Math.max(0, sessionRemaining - 1);
+      const clock = container.querySelector<HTMLElement>(".session-clock");
+      if (clock) clock.textContent = formatTimer(sessionRemaining);
+      if (sessionRemaining === 0) {
+        stopSessionTimer();
+        render();
+      }
+    }, 1000);
+  }
+
+  function applyRating(blockId: string, rating: ReviewRating) {
+    reviews[blockId] = rateReview(reviews[blockId], rating);
+    writeJsonStorage(SESSION_REVIEWS_KEY, reviews);
+    if (sessionIndex + 1 < sessionBlocks.length) {
+      sessionIndex += 1;
+      sessionRemaining = sessionBlocks[sessionIndex].durationSec;
+    } else {
+      stopSessionTimer();
+    }
+    render();
+  }
+
+  async function importSoloFile(file: File) {
+    const lower = file.name.toLowerCase();
+    const res =
+      lower.endsWith(".mid") || lower.endsWith(".midi")
+        ? parseMidiToTranscription(await file.arrayBuffer(), file.name)
+        : parseTranscriptionJson(await file.text());
+    if (!res.ok) {
+      importStatus = `Import failed: ${res.error}`;
+      render();
+      return;
+    }
+    importedSolos = [res.data, ...importedSolos.filter((s) => s.id !== res.data.id)];
+    writeJsonStorage(SOLO_IMPORT_KEY, importedSolos);
+    activeSoloId = res.data.id;
+    activePhraseId = res.data.phrases[0]?.id ?? "";
+    importStatus = `Imported “${res.data.title}” (${res.data.phrases.length} chunks, ${res.data.bpm} BPM).`;
+    render();
+  }
 
   function highlightPlayingBar(barNum: number | null) {
     container.querySelectorAll<HTMLElement>(".phrase-bar-svg").forEach((box) => {
@@ -207,31 +297,29 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       instBar.append(btn);
     }
 
-    const importLabel = el("label", "solo-import-btn", "Import WJD / JSON");
+    const importLabel = el("label", "solo-import-btn", "Import WJD / MIDI / JSON");
     const fileInput = document.createElement("input");
     fileInput.type = "file";
-    fileInput.accept = ".json,application/json";
+    fileInput.accept = ".json,.mid,.midi,application/json,audio/midi";
     fileInput.hidden = true;
     fileInput.addEventListener("change", () => {
       const file = fileInput.files?.[0];
       if (!file) return;
-      void file.text().then((text) => {
-        const res = parseTranscriptionJson(text);
-        if (!res.ok) {
-          importStatus = `Import failed: ${res.error}`;
-          render();
-          return;
-        }
-        importedSolos = [res.data, ...importedSolos.filter((s) => s.id !== res.data.id)];
-        writeJsonStorage(SOLO_IMPORT_KEY, importedSolos);
-        activeSoloId = res.data.id;
-        activePhraseId = res.data.phrases[0]?.id ?? "";
-        importStatus = `Imported “${res.data.title}” (${res.data.phrases.length} chunks).`;
-        render();
-      });
+      void importSoloFile(file);
     });
     importLabel.append(fileInput);
     toolbar.append(instBar, importLabel);
+    toolbar.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      toolbar.classList.add("is-dragover");
+    });
+    toolbar.addEventListener("dragleave", () => toolbar.classList.remove("is-dragover"));
+    toolbar.addEventListener("drop", (e) => {
+      e.preventDefault();
+      toolbar.classList.remove("is-dragover");
+      const file = e.dataTransfer?.files?.[0];
+      if (file) void importSoloFile(file);
+    });
     body.append(toolbar);
 
     if (importStatus) {
@@ -422,13 +510,15 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           render();
         });
 
-        const loopBtn = el("button", "practice-loop-btn", "Loop changes in Play");
+        const loopBtn = el("button", "practice-loop-btn", "Play with band (Melody)");
         loopBtn.type = "button";
         loopBtn.disabled = activeSolo.form.length === 0;
+        loopBtn.title = "Loads the solo line as the Melody track inside the full jazz band (with Mute/Solo in Mixer)";
         loopBtn.addEventListener("click", () => {
           stopPreview();
           updatePhrase(phrase.id, { status: st.status === "new" ? "learning" : st.status, loopsDone: st.loopsDone + 1 });
           const chart = activeSolo.form.map((bar) => bar.join(" ")).join(" | ");
+          const melody = soloToMelody(activeSolo, phraseTranspose);
           cb.openAndLoop(
             {
               id: activeSolo.id,
@@ -442,6 +532,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
                 key: activeSolo.key,
                 tempo: targetBpm,
                 chart,
+                melody,
               } as Piece,
             },
             phrase.barStart,
@@ -586,6 +677,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     const tabs = el("div", "phub-tabs");
     tabs.setAttribute("role", "tablist");
     for (const [id, label] of [
+      ["session", "Session Plan"],
       ["solos", `Solos & Tabs (${allSolos().length})`],
       ["transitions", `Transitions (${transList.length})`],
       ["scales", `Scales (${sortedScales.length})`],
@@ -604,7 +696,157 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     }
 
     const body = el("div", "phub-body");
-    if (drill === "solos") {
+    function renderSessionTab() {
+      const lengthRow = el("div", "session-length-row");
+      lengthRow.append(el("span", "hint", "Session length:"));
+      for (const mins of [10, 20, 30]) {
+        const btn = el("button", "phub-chip", `${mins} min`);
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", String(sessionMinutes === mins));
+        btn.addEventListener("click", () => {
+          stopSessionTimer();
+          sessionMinutes = mins;
+          sessionBlocks = [];
+          render();
+        });
+        lengthRow.append(btn);
+      }
+      const regen = el("button", "solo-opt-btn", "Build plan");
+      regen.type = "button";
+      regen.addEventListener("click", () => {
+        stopSessionTimer();
+        sessionBlocks = buildSessionPlan({
+          minutes: sessionMinutes,
+          scales: sortedScales.map((sc) => ({
+            id: `scale:${sc.symbol}:${sc.scaleName}`,
+            title: `${prettyChord(sc.symbol)} (${sc.scaleName})`,
+            detail: `${sc.notes.join(" · ")} — guide ${sc.guideTones[0]}/${sc.guideTones[1]}`,
+            pieceId: sc.first.item.id,
+            bar: sc.first.bar,
+          })),
+          transitions: transList.map(({ item, tr }) => ({
+            id: `trans:${item.id}:${tr.label}`,
+            title: tr.chords.map(prettyChord).join(" → "),
+            detail: `${item.title} · 3/7: ${tr.guideLine}`,
+            pieceId: item.id,
+            fromBar: tr.fromBar,
+            toBar: tr.toBar,
+          })),
+          solos: allSolos(),
+          reviews,
+        });
+        sessionIndex = 0;
+        sessionRemaining = sessionBlocks[0]?.durationSec ?? 0;
+        render();
+      });
+      lengthRow.append(regen);
+      body.append(lengthRow);
+
+      if (sessionBlocks.length === 0) {
+        sessionBlocks = buildSessionPlan({
+          minutes: sessionMinutes,
+          scales: sortedScales.map((sc) => ({
+            id: `scale:${sc.symbol}:${sc.scaleName}`,
+            title: `${prettyChord(sc.symbol)} (${sc.scaleName})`,
+            detail: `${sc.notes.join(" · ")} — guide ${sc.guideTones[0]}/${sc.guideTones[1]}`,
+            pieceId: sc.first.item.id,
+            bar: sc.first.bar,
+          })),
+          transitions: transList.map(({ item, tr }) => ({
+            id: `trans:${item.id}:${tr.label}`,
+            title: tr.chords.map(prettyChord).join(" → "),
+            detail: `${item.title} · 3/7: ${tr.guideLine}`,
+            pieceId: item.id,
+            fromBar: tr.fromBar,
+            toBar: tr.toBar,
+          })),
+          solos: allSolos(),
+          reviews,
+        });
+        sessionIndex = 0;
+        sessionRemaining = sessionBlocks[0]?.durationSec ?? 0;
+      }
+
+      const active = sessionBlocks[sessionIndex];
+      if (active) {
+        const hero = el("div", "session-hero");
+        const top = el("div", "session-hero-top");
+        top.append(
+          el("span", "practice-badge", `${active.kind} · ${sessionIndex + 1}/${sessionBlocks.length}`),
+          el("span", "practice-bars", active.dueLabel),
+          el("span", "session-clock", formatTimer(sessionRemaining)),
+        );
+        hero.append(top, el("strong", "session-hero-title", active.title), el("div", "hint", active.detail));
+
+        const ctrl = el("div", "solo-actions");
+        const startPause = el("button", "solo-play-btn", sessionRunning ? "⏸ Pause" : "▶ Start timer");
+        startPause.type = "button";
+        startPause.setAttribute("aria-pressed", String(sessionRunning));
+        startPause.addEventListener("click", () => {
+          if (sessionRunning) stopSessionTimer();
+          else startSessionTimer();
+          render();
+        });
+        ctrl.append(startPause);
+
+        if (active.soloId && active.phraseId) {
+          const openBtn = el("button", "practice-loop-btn", "Open Solo TAB");
+          openBtn.type = "button";
+          openBtn.addEventListener("click", () => {
+            activeSoloId = active.soloId!;
+            activePhraseId = active.phraseId!;
+            drill = "solos";
+            render();
+          });
+          ctrl.append(openBtn);
+        } else if (active.pieceId) {
+          const found = items.find((i) => i.id === active.pieceId);
+          if (found) {
+            const openBtn = el("button", "practice-loop-btn", "Open Loop in Play");
+            openBtn.type = "button";
+            openBtn.addEventListener("click", () => cb.openAndLoop(found, active.fromBar, active.toBar));
+            ctrl.append(openBtn);
+          }
+        }
+
+        const rateRow = el("div", "session-rate-row");
+        rateRow.append(el("span", "hint", "Mark & schedule next review:"));
+        for (const [rating, label] of [
+          ["again", "Again (10m)"],
+          ["good", "Good"],
+          ["easy", "Easy"],
+        ] as const) {
+          const rb = el("button", `session-rate-btn rate-${rating}`, label);
+          rb.type = "button";
+          rb.addEventListener("click", () => applyRating(active.id, rating));
+          rateRow.append(rb);
+        }
+        hero.append(ctrl, rateRow);
+        body.append(hero);
+      }
+
+      const queue = el("div", "session-queue");
+      sessionBlocks.forEach((b, idx) => {
+        const row = el("div", idx === sessionIndex ? "session-row is-active" : "session-row");
+        row.addEventListener("click", () => {
+          stopSessionTimer();
+          sessionIndex = idx;
+          sessionRemaining = b.durationSec;
+          render();
+        });
+        row.append(
+          el("span", "practice-badge", b.kind),
+          el("span", "session-row-title", b.title),
+          el("span", "practice-bars", `${formatTimer(b.durationSec)} · ${formatDueLabel(reviews[b.id])}`),
+        );
+        queue.append(row);
+      });
+      body.append(queue);
+    }
+
+    if (drill === "session") {
+      renderSessionTab();
+    } else if (drill === "solos") {
       renderSolosTab(body);
     } else if (items.length === 0) {
       const empty = el("div", "card phub-empty");
