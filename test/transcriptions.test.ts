@@ -6,6 +6,7 @@ import {
   nextPracticePhrase,
   nextTempoStep,
   parseTranscriptionJson,
+  transposePhrase,
 } from "../src/engine/transcriptions";
 
 describe("transcriptions engine", () => {
@@ -76,5 +77,13 @@ describe("transcriptions engine", () => {
 
     const bad = parseTranscriptionJson("{not json");
     expect(bad.ok).toBe(false);
+  });
+
+  it("transposes phrase notes and chords cleanly by semitones", () => {
+    const p = DEMO_TRANSCRIPTIONS[0].phrases[0];
+    const up = transposePhrase(p, 5);
+    expect(up.notes[0].midi).toBe(p.notes[0].midi + 5);
+    expect(up.chords[0]).toBe("Eb7");
+    expect(transposePhrase(p, 0)).toBe(p);
   });
 });

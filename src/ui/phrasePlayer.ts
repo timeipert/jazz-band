@@ -11,6 +11,7 @@ export interface PhrasePlayerOptions {
   tempoPct: number;
   loop?: boolean;
   click?: boolean;
+  onBar?: (barNum: number | null) => void;
   onStop?: () => void;
 }
 
@@ -40,6 +41,7 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
 
   let stopped = false;
   let timer: number | undefined;
+  const barTimers: number[] = [];
   const activeNodes: AudioNode[] = [];
 
   const track = <T extends AudioNode>(node: T): T => {
@@ -108,6 +110,16 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
       scheduleNote(t0 + offsetBeats * secPerBeat, midiToFreq(n.midi), n.dur * secPerBeat);
     }
 
+    if (opts.onBar) {
+      for (let i = 0; i < barCount; i++) {
+        const barNum = phrase.barStart + i;
+        const bt = window.setTimeout(() => {
+          if (!stopped) opts.onBar?.(barNum);
+        }, Math.max(0, (0.05 + i * 4 * secPerBeat) * 1000));
+        barTimers.push(bt);
+      }
+    }
+
     timer = window.setTimeout(() => {
       if (stopped) return;
       if (opts.loop) {
@@ -122,6 +134,9 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
     if (stopped) return;
     stopped = true;
     if (timer !== undefined) window.clearTimeout(timer);
+    for (const bt of barTimers) window.clearTimeout(bt);
+    barTimers.length = 0;
+    opts.onBar?.(null);
     for (const node of activeNodes) {
       try {
         if ("stop" in node && typeof (node as OscillatorNode).stop === "function") {

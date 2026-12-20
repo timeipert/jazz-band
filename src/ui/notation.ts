@@ -369,6 +369,7 @@ export function phraseStaff(phrase: SoloPhrase, mode: InstrumentTabMode): HTMLEl
     bars.forEach(([barNum, entries], i) => {
       const box = document.createElement("div");
       box.className = "phrase-bar-svg";
+      box.dataset.bar = String(barNum);
       const chordText = prettyChord(transposeSymbol(phrase.chords[i] ?? "–", transpose));
       const noteCount = Math.max(1, entries.length);
       const width = Math.max(185, Math.min(340, 82 + noteCount * 30));

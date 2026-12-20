@@ -8,6 +8,7 @@ import {
   nextPracticePhrase,
   nextTempoStep,
   parseTranscriptionJson,
+  transposePhrase,
 } from "../engine/transcriptions";
 import type { InstrumentTabMode, PhraseProgress, SoloTranscription } from "../engine/transcriptions";
 import type { Setlists } from "../songs/library";
@@ -150,8 +151,16 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let playingPhraseId = "";
   let phraseLoop = true;
   let phraseClick = true;
+  let phraseTranspose = 0;
+
+  function highlightPlayingBar(barNum: number | null) {
+    container.querySelectorAll<HTMLElement>(".phrase-bar-svg").forEach((box) => {
+      box.classList.toggle("is-playing", barNum !== null && box.dataset.bar === String(barNum));
+    });
+  }
 
   function stopPreview() {
+    highlightPlayingBar(null);
     if (activePlayer) {
       const p = activePlayer;
       activePlayer = null;
@@ -309,16 +318,17 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       const tempoTxt = el("span", "practice-bars", `${st.tempoPct}% · ${targetBpm} BPM`);
       top.append(titleBtn, badge, tempoTxt);
 
-      const chordsRow = el("div", "practice-guide", `Changes: ${phrase.chords.map((c) => prettyChord(c)).join(" | ")}`);
+      const activeViewPhrase = isActive ? transposePhrase(phrase, phraseTranspose) : phrase;
+      const chordsRow = el("div", "practice-guide", `Changes: ${activeViewPhrase.chords.map((c) => prettyChord(c)).join(" | ")}`);
       card.append(top, chordsRow);
       if (phrase.focus) card.append(el("div", "solo-focus", phrase.focus));
 
       if (isActive) {
-        card.append(phraseStaff(phrase, instMode));
+        card.append(phraseStaff(activeViewPhrase, instMode));
 
-        // Direct tempo ladder chips (60% → 100%)
+        // Direct tempo ladder chips (60% → 100%) + 12-key transpose controls
         const ladderRow = el("div", "solo-ladder");
-        ladderRow.append(el("span", "hint solo-ladder-label", "Tempo ladder:"));
+        ladderRow.append(el("span", "hint solo-ladder-label", "Tempo:"));
         for (const pct of [60, 70, 80, 90, 100]) {
           const chip = el("button", "solo-tempo-chip", `${pct}%`);
           chip.type = "button";
@@ -330,6 +340,35 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
             render();
           });
           ladderRow.append(chip);
+        }
+
+        const keySep = el("span", "hint solo-ladder-label solo-key-label", `Key ${phraseTranspose === 0 ? "orig" : `${phraseTranspose > 0 ? "+" : ""}${phraseTranspose} st`}:`);
+        ladderRow.append(keySep);
+        for (const [label, delta, title] of [
+          ["−1", -1, "Down half-step"],
+          ["+1", 1, "Up half-step"],
+          ["+4th", 5, "Up a fourth (circle of fourths)"],
+        ] as const) {
+          const kBtn = el("button", "solo-tempo-chip", label);
+          kBtn.type = "button";
+          kBtn.title = title;
+          kBtn.addEventListener("click", () => {
+            stopPreview();
+            phraseTranspose = ((phraseTranspose + delta + 18) % 24) - 12;
+            render();
+          });
+          ladderRow.append(kBtn);
+        }
+        if (phraseTranspose !== 0) {
+          const rst = el("button", "solo-tempo-chip", "0");
+          rst.type = "button";
+          rst.title = "Reset to original key";
+          rst.addEventListener("click", () => {
+            stopPreview();
+            phraseTranspose = 0;
+            render();
+          });
+          ladderRow.append(rst);
         }
         card.append(ladderRow);
 
@@ -347,12 +386,14 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           }
           stopPreview();
           playingPhraseId = phrase.id;
-          activePlayer = playPhrasePreview(phrase, {
+          activePlayer = playPhrasePreview(activeViewPhrase, {
             bpm: activeSolo.bpm,
             tempoPct: st.tempoPct,
             loop: phraseLoop,
             click: phraseClick,
+            onBar: highlightPlayingBar,
             onStop: () => {
+              highlightPlayingBar(null);
               if (playingPhraseId === phrase.id) {
                 playingPhraseId = "";
                 activePlayer = null;

@@ -1,3 +1,5 @@
+import { transposeSymbol } from "./transpose";
+
 // Solo transcription model, monophonic TAB position solver (guitar & bass),
 // transposing instrument helpers (C / Bb / Eb), session queue helpers,
 // and original built-in practice etudes.
@@ -244,6 +246,32 @@ export function nextTempoStep(currentPct: number): number {
     if (s > currentPct) return s;
   }
   return 100;
+}
+
+/** Transposes a phrase's notes and bar chord symbols by `semitones` for 12-key practice. */
+export function transposePhrase(phrase: SoloPhrase, semitones: number): SoloPhrase {
+  if (!semitones) return phrase;
+  return {
+    ...phrase,
+    chords: phrase.chords.map((c) =>
+      c
+        .split("/")
+        .map((part) => {
+          const sym = part.trim();
+          if (!sym || sym === "–" || sym === "NC") return sym;
+          try {
+            return transposeSymbol(sym, semitones);
+          } catch {
+            return sym;
+          }
+        })
+        .join(" / "),
+    ),
+    notes: phrase.notes.map((n) => ({
+      ...n,
+      midi: n.midi + semitones,
+    })),
+  };
 }
 
 /** Validates and parses a JSON solo transcription (e.g. from scripts/export_wjd.py). */

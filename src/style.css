@@ -762,12 +762,14 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .solo-status-badge.status-learned { background: color-mix(in srgb, #10b981 20%, var(--surface)); color: var(--fg); }
 .solo-focus { font-size: 0.78rem; color: var(--muted); font-style: italic; }
 .phrase-staff-wrap { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0.35rem 0.2rem; overflow-x: auto; }
-.phrase-bar-svg { background: #fff; border: 1px solid var(--faint); border-radius: 6px; padding: 0.15rem; flex: 0 0 auto; }
+.phrase-bar-svg { background: #fff; border: 1px solid var(--faint); border-radius: 6px; padding: 0.15rem; flex: 0 0 auto; transition: border-color 90ms ease, box-shadow 90ms ease; }
+.phrase-bar-svg.is-playing { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .phrase-bar-svg svg { display: block; max-width: 100%; height: auto; }
 .solo-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; padding-top: 0.25rem; }
 .solo-actions button { font-size: 0.8rem; padding: 0.28rem 0.65rem; }
 .solo-ladder { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
 .solo-ladder-label { font-size: 0.76rem; margin-right: 0.15rem; }
+.solo-key-label { margin-left: 0.65rem; }
 .solo-tempo-chip { font-size: 0.74rem; padding: 0.16rem 0.55rem; border-radius: 999px; font-variant-numeric: tabular-nums; }
 .solo-tempo-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 700; }
 .solo-play-btn { font-weight: 650; }
