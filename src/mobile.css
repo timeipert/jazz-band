@@ -175,8 +175,8 @@
   }
   .transport .bar {
     display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 0.4rem 0.55rem;
+    grid-template-columns: 1fr auto auto;
+    gap: 0.4rem 0.5rem;
     align-items: center;
     padding: 0.5rem 0.75rem;
   }
@@ -187,10 +187,11 @@
     border-radius: 12px;
     box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 32%, transparent);
   }
-  .transport #stop {
+  .transport #stop,
+  .transport #tapTempo {
     min-height: 44px;
-    min-width: 4.8rem;
-    font-size: 0.94rem;
+    min-width: 4.1rem;
+    font-size: 0.92rem;
     font-weight: 600;
     border-radius: 12px;
   }

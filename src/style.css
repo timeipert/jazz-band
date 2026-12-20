@@ -294,7 +294,9 @@ main { padding-top: 0.9rem; padding-bottom: 7.5rem; }
 .beat-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); transition: background 80ms, transform 80ms; }
 .beat-dot.on { background: var(--accent); transform: scale(1.22); }
 .beat-dot.on:first-child { background: var(--bass-accent); }
-body.sound-loading header select { opacity: 0.65; }
+@keyframes softPulse { 0%, 100% { opacity: 0.6; } 50% { opacity: 0.9; } }
+body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinite; }
+#tapTempo { font-size: 0.86rem; font-weight: 600; min-width: 3.4rem; }
 #retryLoad { font-size: 0.8rem; padding: 0.22rem 0.6rem; border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .now-rhythm { flex: 1; min-width: 16rem; }
 

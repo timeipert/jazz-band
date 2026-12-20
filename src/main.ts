@@ -1186,9 +1186,9 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   ended();
   lanes.draw();
   listPieces(nextPiece ? `my:${nextPiece.title}` : next.id);
+  const explicitTempo = nextPiece?.tempo ?? next.tempo;
   const targetTempo =
-    nextPiece?.tempo ??
-    next.tempo ??
+    explicitTempo ??
     estimateTempo({
       feel: choruses[0]?.drums ?? "swing",
       style: nextPiece?.style,
@@ -1197,6 +1197,7 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
       meters: next.meters,
     });
   tempoInput.value = tempoSlider.value = String(Math.min(320, Math.max(60, targetTempo)));
+  tempoInput.title = explicitTempo ? "Piece tempo" : `Estimated from style and chord density (~${targetTempo} bpm)`;
   updateSwingDisplay();
   perf = current();
   if (!nextPiece) {
@@ -2426,6 +2427,23 @@ playButton.addEventListener("click", async () => {
   player.play(perf.events, timing(), loopSpan());
   void keepAwake(true);
   renderChoruses();
+});
+
+const tapTempoBtn = $<HTMLButtonElement>("tapTempo");
+let tapTimes: number[] = [];
+tapTempoBtn.addEventListener("click", () => {
+  const now = performance.now();
+  if (tapTimes.length > 0 && now - tapTimes[tapTimes.length - 1] > 2500) tapTimes = [];
+  tapTimes.push(now);
+  if (tapTimes.length > 6) tapTimes.shift();
+  if (tapTimes.length >= 2) {
+    let total = 0;
+    for (let i = 1; i < tapTimes.length; i++) total += tapTimes[i] - tapTimes[i - 1];
+    const bpm = Math.round(Math.max(60, Math.min(320, 60000 / (total / (tapTimes.length - 1)))));
+    tempoInput.value = tempoSlider.value = String(bpm);
+    tempoInput.title = "Set via Tap Tempo";
+    timeChanged();
+  }
 });
 
 $("stop").addEventListener("click", () => {
