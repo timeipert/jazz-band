@@ -2369,6 +2369,7 @@ let playWanted = false;
 const playButton = $<HTMLButtonElement>("play");
 
 playButton.addEventListener("click", async () => {
+  haptic(12);
   playWanted = true;
   playButton.disabled = true;
   try {
@@ -2431,7 +2432,15 @@ playButton.addEventListener("click", async () => {
 
 const tapTempoBtn = $<HTMLButtonElement>("tapTempo");
 let tapTimes: number[] = [];
+const haptic = (ms = 8) => {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    // Optional on unsupported devices.
+  }
+};
 tapTempoBtn.addEventListener("click", () => {
+  haptic(10);
   const now = performance.now();
   if (tapTimes.length > 0 && now - tapTimes[tapTimes.length - 1] > 2500) tapTimes = [];
   tapTimes.push(now);
@@ -2447,6 +2456,7 @@ tapTempoBtn.addEventListener("click", () => {
 });
 
 $("stop").addEventListener("click", () => {
+  haptic(8);
   playWanted = false;
   player?.stop();
   ended();

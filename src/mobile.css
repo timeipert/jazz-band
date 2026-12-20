@@ -32,6 +32,11 @@
 
   .sub, kbd { display: none; }
   .phone-only { display: inline-flex; align-items: center; justify-content: center; }
+  body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+  nav#tabs, .mixer-strips, .transport .seed { overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  button { touch-action: manipulation; }
+  .stage .grid .cell { font-size: clamp(1.55rem, 6.2vw, 2.6rem); min-height: 5rem; }
+  .stage #nowChord { font-size: 2.3rem; }
 
   /* Hide deep studio editing clutter during a live phone session. */
   body:not(.all-views) header nav#tabs button.desk,
