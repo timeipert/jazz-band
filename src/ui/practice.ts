@@ -3,6 +3,8 @@
 // - Melodic Minor & Fusion Scales Lab with functional cadences & 4/5/6-string bass TABs
 // - Solo transcription chunk trainer (WJD / MIDI / Quick Lick) & Guided Session Planner
 
+import { inferFeelFromStyle } from "../audio/player";
+import type { Soloist } from "../audio/player";
 import { FUSION_FLAVORS, FUSION_PROGRESSIONS, generateFusionLine } from "../engine/fusionGen";
 import type { FusionFlavor, FusionProgressionId } from "../engine/fusionGen";
 import { parseLickText } from "../engine/lickText";
@@ -247,6 +249,8 @@ export interface PracticeSourceItem {
   style?: string;
   key?: string;
   piece?: Piece;
+  /** Optional Melody soloist instrument matching the active TAB/horn choice. */
+  soloist?: Soloist;
 }
 
 export interface PracticeHubCallbacks {
@@ -262,8 +266,36 @@ export interface PracticeHubCallbacks {
 type HubDrill = "session" | "lab" | "solos" | "transitions" | "scales" | "pieces";
 type LabSection = "modes" | "challenge" | "fusion";
 
-function defaultProgress(): PhraseProgress {
-  return { status: "new", tempoPct: 60, loopsDone: 0, lastPracticed: 0 };
+function soloistForInst(mode: InstrumentTabMode, saxFlavor = false): Soloist {
+  if (mode === "bass" || mode === "bass5" || mode === "bass6") return "electric_bass_finger";
+  if (mode === "guitar") return "electric_guitar_jazz";
+  if (mode === "keys") return "acoustic_grand_piano";
+  if (mode === "eb") return "alto_sax";
+  if (mode === "bb") return "tenor_sax";
+  return saxFlavor ? "alto_sax" : "tenor_sax";
+}
+
+function makeCompletePiece(
+  title: string,
+  form: string[][],
+  style: string,
+  key: string,
+  tempo: number,
+  melody?: Melody,
+): Piece {
+  const chart = form.map((b) => b.join(" ")).join(" | ");
+  const feel = inferFeelFromStyle(style, "swing");
+  return {
+    title,
+    chart,
+    ending: form[0]?.[0] ?? "C",
+    feels: [feel, feel, feel],
+    hits: [],
+    style,
+    key,
+    tempo,
+    ...(melody ? { melody } : {}),
+  };
 }
 
 /** Converts one or more phrases (optionally transposed) into a real engine `Melody`. */
@@ -290,6 +322,10 @@ function phrasesToMelody(phrases: readonly SoloPhrase[], semitones = 0): Melody 
 
 function soloToMelody(solo: SoloTranscription, semitones = 0): Melody {
   return phrasesToMelody(solo.phrases, semitones);
+}
+
+function defaultProgress(): PhraseProgress {
+  return { status: "new", tempoPct: 60, loopsDone: 0, lastPracticed: 0 };
 }
 
 export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbacks) {
@@ -431,9 +467,16 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     return instBar;
   }
 
-  function openFormWithBand(title: string, form: string[][], key: string, bpm: number, style = "Funk", phrase?: SoloPhrase) {
+  function openFormWithBand(
+    title: string,
+    form: string[][],
+    key: string,
+    bpm: number,
+    style = "Swing",
+    phrase?: SoloPhrase,
+    saxFlavor = false,
+  ) {
     stopPreview();
-    const chart = form.map((b) => b.join(" ")).join(" | ");
     cb.openAndLoop(
       {
         id: `drill:${title}`,
@@ -441,14 +484,8 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         form,
         style,
         key,
-        piece: {
-          title,
-          style,
-          key,
-          tempo: bpm,
-          chart,
-          ...(phrase ? { melody: phrasesToMelody([phrase], 0) } : {}),
-        } as Piece,
+        ...(phrase ? { soloist: soloistForInst(instMode, saxFlavor) } : {}),
+        piece: makeCompletePiece(title, form, style, key, bpm, phrase ? phrasesToMelody([phrase], 0) : undefined),
       },
       1,
       form.length,
@@ -786,7 +823,6 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         loopBtn.addEventListener("click", () => {
           stopPreview();
           updatePhrase(phrase.id, { status: st.status === "new" ? "learning" : st.status, loopsDone: st.loopsDone + 1 });
-          const chart = activeSolo.form.map((bar) => bar.join(" ")).join(" | ");
           const melody = soloToMelody(activeSolo, phraseTranspose);
           cb.openAndLoop(
             {
@@ -795,14 +831,8 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
               form: activeSolo.form,
               style: activeSolo.style,
               key: activeSolo.key,
-              piece: {
-                title: activeSolo.title,
-                style: activeSolo.style,
-                key: activeSolo.key,
-                tempo: targetBpm,
-                chart,
-                melody,
-              } as Piece,
+              soloist: soloistForInst(instMode, /sax/i.test(activeSolo.instrument)),
+              piece: makeCompletePiece(activeSolo.title, activeSolo.form, activeSolo.style, activeSolo.key, targetBpm, melody),
             },
             phrase.barStart,
             phrase.barEnd,
@@ -987,7 +1017,14 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
     const body = el("div", "phub-body");
 
-    function buildPlayControls(phrase: SoloPhrase, form: string[][], key: string, artist: string): HTMLElement {
+    function buildPlayControls(
+      phrase: SoloPhrase,
+      form: string[][],
+      key: string,
+      artist: string,
+      bandStyle = "Swing",
+      saxFlavor = false,
+    ): HTMLElement {
       const row1 = el("div", "solo-actions");
       const isPlaying = playingPhraseId === phrase.id;
       const playBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop" : `▶ Listen (${labBpm} BPM)`);
@@ -1061,18 +1098,18 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       const bandLoopBtn = el("button", "solo-opt-btn", "Loop chords in Play");
       bandLoopBtn.type = "button";
       bandLoopBtn.title = "Loop these chord changes in Play so you can improvise freely";
-      bandLoopBtn.addEventListener("click", () => openFormWithBand(phrase.title, form, key, labBpm, "Funk"));
+      bandLoopBtn.addEventListener("click", () => openFormWithBand(phrase.title, form, key, labBpm, bandStyle));
 
       const bandMelodyBtn = el("button", "practice-loop-btn", "Play line + Band");
       bandMelodyBtn.type = "button";
       bandMelodyBtn.title = "Play this voice-led line as Melody over the full rhythm section";
-      bandMelodyBtn.addEventListener("click", () => openFormWithBand(phrase.title, form, key, labBpm, "Funk", phrase));
+      bandMelodyBtn.addEventListener("click", () => openFormWithBand(phrase.title, form, key, labBpm, bandStyle, phrase, saxFlavor));
 
       const alreadySaved = importedSolos.some((s) => s.id === phrase.id);
       const saveBtn = el("button", "solo-opt-btn", alreadySaved ? "★ Saved" : "☆ Save to Solos");
       saveBtn.type = "button";
       saveBtn.disabled = alreadySaved;
-      saveBtn.addEventListener("click", () => savePhraseAsSolo(phrase, form, artist, key, labBpm));
+      saveBtn.addEventListener("click", () => savePhraseAsSolo(phrase, form, artist, key, labBpm, bandStyle));
 
       row1.append(playBtn, chordsBtn, callRespBtn, slowBtn, next4th, bandLoopBtn, bandMelodyBtn, saveBtn);
       return row1;
@@ -1306,6 +1343,9 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
       const nodes: HTMLElement[] = [el("p", "hint", introText), labSubBar, instBar, rootBar];
 
+      // Choose idiomatic band style: static/Lydian-Dom modal drills groove in Fusion/Funk, functional ii–V–I cadences swing!
+      const labBandStyle = labProgression === "vamp" || (labProgression === "cadence" && mode.id === "lydian-dom") ? "Fusion" : "Swing";
+
       if (labSection === "modes") {
         const phrase = buildScaleExercise(mode, labRootPc, labPattern, labProgression);
         const card = el("div", "solo-chunk is-active lab-card");
@@ -1316,7 +1356,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           el("div", "practice-guide", `Parent: ${info.parentScale} · Triad Pair: ${info.triadPairLabel}`),
           el("div", "solo-focus", phrase.focus ?? mode.tip),
           phraseStaff(phrase, instMode),
-          buildPlayControls(phrase, labForm, info.rootName, "Melodic Minor Lab"),
+          buildPlayControls(phrase, labForm, info.rootName, "Melodic Minor Lab", labBandStyle, false),
         );
         nodes.push(modeBar, progBar, patBar, card);
       } else if (labSection === "challenge") {
@@ -1343,7 +1383,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           ruleChips,
           el("div", "solo-focus", challenge.tip),
           phraseStaff(motif, instMode),
-          buildPlayControls(motif, labForm, info.rootName, "Improv Challenge"),
+          buildPlayControls(motif, labForm, info.rootName, "Improv Challenge", labBandStyle, false),
         );
         nodes.push(modeBar, progBar, chalCard);
       } else {
@@ -1423,7 +1463,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           flavorRow,
           octRow,
           phraseStaff(fusionPhrase, instMode),
-          buildPlayControls(fusionPhrase, fusForm, PITCH_NAMES[labRootPc], "Fusion Generator"),
+          buildPlayControls(fusionPhrase, fusForm, PITCH_NAMES[labRootPc], "Fusion Generator", "Neo-Soul", true),
         );
         nodes.push(fusCard);
       }
@@ -1549,9 +1589,11 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           playWithBandBtn.addEventListener("click", () => {
             stopPreview();
             const chart = item.form.map((b) => b.join(" ")).join(" | ");
+            const feel = inferFeelFromStyle(item.style, "swing");
             cb.openAndLoop(
               {
                 ...item,
+                soloist: soloistForInst(instMode),
                 piece: {
                   ...(item.piece ?? {
                     title: item.title,
@@ -1560,12 +1602,12 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
                     tempo: labBpm,
                     chart,
                     ending: item.form[0]?.[0] ?? "C",
-                    feels: ["swing", "swing", "swing"],
+                    feels: [feel, feel, feel],
                     hits: [],
                   }),
                   chart,
                   melody: phrasesToMelody([exPhrase], 0),
-                } as Piece,
+                },
               },
               tr.fromBar,
               tr.toBar,

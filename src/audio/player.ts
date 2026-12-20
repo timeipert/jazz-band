@@ -56,16 +56,18 @@ const LEVEL = { chords: 100, bass: 84, drums: 112, melody: 100 };
  * Vibraphone uses VCSL sampled mallets; the others use MusyngKite General-MIDI soundfonts.
  */
 export const SOLOISTS = {
-  vibraphone: "Vibraphone (VCSL)",
   tenor_sax: "Tenor saxophone",
   alto_sax: "Alto saxophone",
   soprano_sax: "Soprano saxophone",
   trumpet: "Trumpet",
   muted_trumpet: "Muted trumpet",
+  electric_guitar_jazz: "Jazz guitar",
+  electric_bass_finger: "Electric bass (Solo)",
+  fretless_bass: "Fretless bass (Solo)",
+  acoustic_grand_piano: "Piano (Solo)",
+  vibraphone: "Vibraphone (VCSL)",
   flute: "Flute",
   clarinet: "Clarinet",
-  electric_guitar_jazz: "Jazz guitar",
-  acoustic_grand_piano: "Piano (Solo)",
 } as const;
 export type Soloist = keyof typeof SOLOISTS;
 
@@ -83,10 +85,36 @@ export type BassSound = keyof typeof BASS_SOUNDS;
 export type BassChoice = "auto" | BassSound;
 export type DrumKitChoice = "auto" | "vcsl" | "lm2" | "tr808";
 
-/** Picks the actual bass sample instrument for a choice and style feel. */
-export function resolveBassSound(choice: BassChoice, feel: Feel): BassSound {
+/** Infers an idiomatic `Feel` from a free-form style string (e.g. from iReal Pro or Practice drills). */
+export function inferFeelFromStyle(style?: string, fallback: Feel = "swing"): Feel {
+  if (!style) return fallback;
+  if (/samba/i.test(style)) return "samba";
+  if (/afro|cuban|mambo|salsa|son|guaguanco|latin/i.test(style)) return "afro";
+  if (/bossa/i.test(style)) return "bossa";
+  if (/funk|fusion|neo-soul|groove|soul|boogaloo|even|rock|pop|r&b|hip/i.test(style)) return "funk";
+  if (/ballad|largo|adagio|very slow/i.test(style)) return "ballad";
+  if (/shuffle/i.test(style)) return "blues";
+  if (/half-?time|two-?feel/i.test(style)) return "halftime";
+  if (/swing|bebop|bop|medium|up|fast|jazz/i.test(style)) return "swing";
+  return fallback;
+}
+
+/** Picks the actual bass sample instrument for a choice, style feel, and optional style text hint. */
+export function resolveBassSound(choice: BassChoice, feel: Feel, styleHint?: string): BassSound {
   if (choice !== "auto") return choice;
-  return feel === "funk" || feel === "blues" ? "electric" : "upright";
+  if (styleHint) {
+    if (/\bslap\b/i.test(styleHint)) return "slap";
+    if (/fretless/i.test(styleHint)) return "fretless";
+    if (/\bpick\b/i.test(styleHint)) return "pick";
+    if (/\barco\b|bowed/i.test(styleHint)) return "arco";
+    if (/upright|walking|bebop|\bbop\b/i.test(styleHint)) return "upright";
+    if (/electric|fusion|neo-soul|funk|rock|pop|r&b|soul|motown/i.test(styleHint)) return "electric";
+  }
+  if (feel === "funk") return "electric";
+  if (feel === "blues") {
+    return styleHint && /jazz/i.test(styleHint) && !/shuffle|chicago|electric/i.test(styleHint) ? "upright" : "electric";
+  }
+  return "upright";
 }
 
 const MASTER_GAIN = 0.64;
@@ -195,8 +223,17 @@ export type CompSound = "piano" | "epiano" | "rhodes" | "clavinet" | "cp80" | "v
 export type CompChoice = "auto" | CompInstrument;
 
 /** Picks the idiomatic chord instrument for a style when set to Auto. */
-export function resolveCompInstrument(choice: CompChoice, feel: Feel): CompInstrument {
+export function resolveCompInstrument(choice: CompChoice, feel: Feel, styleHint?: string): CompInstrument {
   if (choice !== "auto") return choice;
+  if (styleHint) {
+    if (/clav/i.test(styleHint)) return "clavinet";
+    if (/rhodes|neo-soul|fusion/i.test(styleHint)) return "rhodes";
+    if (/wurli|epiano|e-piano/i.test(styleHint)) return "epiano";
+    if (/organ|hammond|boogaloo/i.test(styleHint)) return "organ";
+    if (/vibes|vibraphone/i.test(styleHint)) return "vibraphone";
+    if (/funk.*guitar/i.test(styleHint)) return "funk-guitar";
+    if (/guitar/i.test(styleHint)) return feel === "funk" ? "funk-guitar" : "guitar";
+  }
   if (feel === "funk") return "epiano";
   if (feel === "bossa" || feel === "samba") return "guitar";
   return "piano";
@@ -594,6 +631,12 @@ export class Player {
     this.drumKitChoice = choice;
     const desired = this.activeDrumMachineKind();
     if (desired) void this.ensureDrumMachine(desired);
+  }
+
+  /** Ensures any drum machine required by the current feel / kit choice is loaded before playback starts. */
+  async prepareDrumKit(): Promise<void> {
+    const desired = this.activeDrumMachineKind();
+    if (desired) await this.ensureDrumMachine(desired);
   }
 
   private activeDrumMachineKind(): "lm2" | "tr808" | undefined {
@@ -1155,17 +1198,26 @@ export class Player {
   /** Loads the melody instrument if needed and switches to it seamlessly (safe while playing). */
   async useSoloist(name: Soloist): Promise<void> {
     const req = ++this.soloistReq;
-    const instrument = await this.loadCached(this.soloists, name, () => {
-      const destination = this.strips.melody!.input;
-      const storage = this.storage;
-      if (name === "vibraphone") {
-        return { instrument: Mallet(this.context, { instrument: "Vibraphone - Soft Mallets", volume: LEVEL.melody, destination, storage }) };
+    const destination = this.strips.melody!.input;
+    let instrument: Smplr;
+    if (name === "electric_bass_finger" || name === "fretless_bass") {
+      if (!this.soloists[name]) {
+        this.soloists[name] = await this.loadFatboyWithFallback(name, destination, LEVEL.melody + 8);
       }
-      return {
-        instrument: Soundfont(this.context, { instrument: name, destination, storage }),
-        volume: LEVEL.melody,
-      };
-    });
+      instrument = this.soloists[name]!;
+      await instrument.ready;
+    } else {
+      instrument = await this.loadCached(this.soloists, name, () => {
+        const storage = this.storage;
+        if (name === "vibraphone") {
+          return { instrument: Mallet(this.context, { instrument: "Vibraphone - Soft Mallets", volume: LEVEL.melody, destination, storage }) };
+        }
+        return {
+          instrument: Soundfont(this.context, { instrument: name, destination, storage }),
+          volume: LEVEL.melody,
+        };
+      });
+    }
     if (req !== this.soloistReq) return;
     if (this.soloist !== instrument) {
       this.soloist?.stop();

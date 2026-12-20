@@ -6,7 +6,7 @@ import { autoSwing, estimateTempo } from "./engine/timing";
 import { PARAMETERS, PRESETS, presetCurves, spliceChorus } from "./engine/curves";
 import type { FormShapeInfo, Preset } from "./engine/curves";
 import type { ChorusPlan, CompInstrument, Feel, Hit, HitStrength, Instrument } from "./engine/types";
-import { compSound, Player, resolveBassSound, resolveCompInstrument, SOLOISTS } from "./audio/player";
+import { compSound, inferFeelFromStyle, Player, resolveBassSound, resolveCompInstrument, SOLOISTS } from "./audio/player";
 import type { BassChoice, CompChoice, DrumKitChoice, Loop, Soloist } from "./audio/player";
 import { isBluetooth, Listener } from "./audio/listener";
 import { noteName } from "./engine/heard";
@@ -102,15 +102,14 @@ const schemeSelect = $<HTMLSelectElement>("scheme");
 const compSelect = $<HTMLSelectElement>("comp");
 const bassSoundSelect = $<HTMLSelectElement>("bassSound");
 const drumKitSelect = $<HTMLSelectElement>("drumKit");
-const DRUM_KIT_KEY = "jazz-band-drum-kit";
-const savedKit = readStorage(DRUM_KIT_KEY);
-if (savedKit === "auto" || savedKit === "vcsl" || savedKit === "lm2" || savedKit === "tr808") drumKitSelect.value = savedKit;
 const drumKitChoice = () => drumKitSelect.value as DrumKitChoice;
 let scheme: Scheme = SCHEMES[0];
 /** The hits of the form, each for every chorus or for some. */
 let hits: Hit[] = defaultArrangement(scheme).hits;
 const compChoice = () => compSelect.value as CompChoice;
-const comp = (): CompInstrument => resolveCompInstrument(compChoice(), choruses[0]?.bass ?? "swing");
+let piece: Piece | undefined;
+const styleHint = () => piece?.style;
+const comp = (): CompInstrument => resolveCompInstrument(compChoice(), choruses[0]?.bass ?? "swing", styleHint());
 const bassChoice = () => bassSoundSelect.value as BassChoice;
 const FEEL_NAMES: Record<Feel, string> = {
   swing: "swing",
@@ -188,7 +187,14 @@ const bassPatterns = readBassPatterns(storedBassPatterns);
 
 function current() {
   const arrangement = { ...defaultArrangement(scheme), choruses, curves, hits, melody, edits, alternatives: useAlt };
-  return perform(scheme, arrangement, Number(seedInput.value) || 0, { comp: comp(), rules: activeRules(), rhythm, bassPatterns, slap: bassChoice() === "slap" });
+  const bassResolved = resolveBassSound(bassChoice(), choruses[0]?.bass ?? "swing", styleHint());
+  return perform(scheme, arrangement, Number(seedInput.value) || 0, {
+    comp: comp(),
+    rules: activeRules(),
+    rhythm,
+    bassPatterns,
+    slap: bassResolved === "slap",
+  });
 }
 
 /** Whether the alternative chords of the piece are played and shown instead of the main ones. */
@@ -371,7 +377,7 @@ const form = createForm($<HTMLDivElement>("form"), {
     if (part === "both" || part === "drums") choruses[index].drums = feel;
     refresh();
     renderChoruses();
-    if (index === 0 && part !== "drums") void prepareSound();
+    if (index === 0) void prepareSound();
   },
   repeat(index) {
     changeChorus(index, "copy");
@@ -470,7 +476,7 @@ const form = createForm($<HTMLDivElement>("form"), {
     }
     refresh();
     renderChoruses();
-    if (start === 0 && part !== "drums") void prepareSound();
+    if (start === 0) void prepareSound();
   },
 });
 
@@ -1109,7 +1115,6 @@ function savedSetlists(): Setlists {
 }
 
 /** The own piece being played, or undefined for a built-in scheme. */
-let piece: Piece | undefined;
 const messages = $<HTMLSpanElement>("pieceStatus");
 
 function listPieces(selectedValue: string) {
@@ -1176,38 +1181,65 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   tempoInput.value = tempoSlider.value = String(Math.min(320, Math.max(60, targetTempo)));
   tempoInput.title = explicitTempo ? "Piece tempo" : `Estimated from style and chord density (~${targetTempo} bpm)`;
   updateSwingDisplay();
-  perf = current();
-  if (!nextPiece) {
-    compSelect.value = next.defaults?.comp ?? "auto";
-    bassSoundSelect.value = next.defaults?.bass ?? "auto";
-    const feel = choruses[0]?.drums ?? "swing";
-    const targetPreset = feel === "funk" ? "funk-pump" : feel === "bossa" || feel === "samba" || feel === "afro" ? "studio-tape" : "jazz-club";
-    Object.assign(mastering, { preset: targetPreset, ...MASTERING_PRESETS[targetPreset].values });
-    player?.setMastering(mastering);
-    const targetPatternId = next.defaults?.bassPattern;
-    const targetPattern = targetPatternId ? BASS_PATTERNS.find((p) => p.id === targetPatternId) : undefined;
-    if (targetPattern) {
-      for (const p of patternsOfStyle(bassPatterns, targetPattern.style)) {
-        bassPatterns.weights[p.id] = p.id === targetPattern.id ? 1 : 0;
-      }
-      bassPatterns.evolution = "exact-then-vary";
-      perf = current();
-    } else {
-      const feel = choruses[0]?.bass;
-      if (feel === "funk" || feel === "bossa" || feel === "samba" || feel === "afro" || feel === "halftime" || feel === "ballad" || feel === "blues") {
-        for (const p of patternsOfStyle(bassPatterns, feel)) delete bassPatterns.weights[p.id];
-        perf = current();
-      }
-    }
-    bassbook?.render();
+
+  // Always reset instrument choices, mastering, and piece-locked bass patterns BEFORE generating `perf`,
+  // for BOTH built-in schemes and library pieces (so previous funk/slap overrides never leak into swing/bossa tunes).
+  compSelect.value = next.defaults?.comp ?? "auto";
+  bassSoundSelect.value = next.defaults?.bass ?? "auto";
+  drumKitSelect.value = "auto";
+  player?.setDrumKit("auto");
+  const mainDrumFeel = choruses[0]?.drums ?? "swing";
+  const targetPreset =
+    mainDrumFeel === "funk"
+      ? "funk-pump"
+      : mainDrumFeel === "bossa" || mainDrumFeel === "samba" || mainDrumFeel === "afro"
+        ? "studio-tape"
+        : "jazz-club";
+  Object.assign(mastering, { preset: targetPreset, ...MASTERING_PRESETS[targetPreset].values });
+  player?.setMastering(mastering);
+
+  const ALL_PATTERN_STYLES = ["funk", "bossa", "samba", "afro", "halftime", "ballad", "blues"] as const;
+  for (const st of ALL_PATTERN_STYLES) {
+    for (const p of patternsOfStyle(bassPatterns, st)) delete bassPatterns.weights[p.id];
   }
+  const targetPatternId = next.defaults?.bassPattern;
+  const targetPattern = targetPatternId ? BASS_PATTERNS.find((p) => p.id === targetPatternId) : undefined;
+  if (targetPattern) {
+    for (const p of patternsOfStyle(bassPatterns, targetPattern.style)) {
+      bassPatterns.weights[p.id] = p.id === targetPattern.id ? 1 : 0;
+    }
+    bassPatterns.evolution = "exact-then-vary";
+  }
+
+  perf = current();
+  bassbook?.render();
   messages.textContent = "";
   void prepareSound();
 }
 
-function openOwn(own: Piece) {
-  const feels = [own.feels[0], own.feels[1] ?? own.feels[0], own.feels[2] ?? own.feels[0]] as Scheme["feels"];
-  openPiece({ id: `my:${own.title}`, title: own.title, form: parseChart(own.chart), meters: parseMeters(own.chart), alts: parseAlts(own.chart), ending: own.ending, feels }, own);
+function openOwn(own: Piece, defaults?: Scheme["defaults"]) {
+  const parsedForm = parseChart(own.chart);
+  const baseFeel = own.feels?.[0] ?? inferFeelFromStyle(own.style);
+  const feels = [baseFeel, own.feels?.[1] ?? baseFeel, own.feels?.[2] ?? baseFeel] as Scheme["feels"];
+  const normalizedOwn: Piece = {
+    ...own,
+    ending: own.ending || parsedForm[0]?.[0] || "C",
+    feels: own.feels?.length ? own.feels : [baseFeel],
+    hits: own.hits ?? [],
+  };
+  openPiece(
+    {
+      id: `my:${own.title}`,
+      title: own.title,
+      form: parsedForm,
+      meters: parseMeters(own.chart),
+      alts: parseAlts(own.chart),
+      ending: normalizedOwn.ending,
+      feels,
+      ...(defaults ? { defaults } : {}),
+    },
+    normalizedOwn,
+  );
 }
 
 /** A new chord scheme brings its own feels; a new seed redraws the random chords. */
@@ -1379,20 +1411,23 @@ retryLoadBtn.addEventListener("click", async () => {
 });
 
 /** Loads the sounds that the chosen instruments and feel need, keeping playback uninterrupted until ready. */
-function prepareSound(): Promise<void> {
+function prepareSound(chorusIndex = 0): Promise<void> {
   if (!player) return Promise.resolve();
   const req = ++soundReq;
-  const bassFeel = choruses[0].bass;
-  player.setFeelProfile(choruses[0].drums);
-  const sound = compSound(comp(), bassFeel === "bossa" || bassFeel === "samba");
-  const bass = resolveBassSound(bassChoice(), bassFeel);
+  const plan = choruses[Math.max(0, Math.min(choruses.length - 1, chorusIndex))] ?? choruses[0];
+  const bassFeel = plan?.bass ?? "swing";
+  const drumFeel = plan?.drums ?? "swing";
+  player.setFeelProfile(drumFeel);
+  const compInst = resolveCompInstrument(compChoice(), bassFeel, styleHint());
+  const sound = compSound(compInst, bassFeel === "bossa" || bassFeel === "samba");
+  const bass = resolveBassSound(bassChoice(), bassFeel, styleHint());
   const wasStatus = status.textContent;
   status.textContent = "Loading sound …";
   retryLoadBtn.hidden = true;
   document.body.classList.add("sound-loading");
   const pending = (async () => {
     try {
-      await Promise.all([player!.useSound(sound), player!.useBassSound(bass), prepareSoloist()]);
+      await Promise.all([player!.useSound(sound), player!.useBassSound(bass), player!.prepareDrumKit(), prepareSoloist()]);
       if (req === soundReq) {
         status.textContent = "Ready.";
         retryLoadBtn.hidden = true;
@@ -1422,9 +1457,9 @@ bassSoundSelect.addEventListener("change", async () => {
   refresh();
   await prepareSound();
 });
-drumKitSelect.addEventListener("change", () => {
-  writeStorage(DRUM_KIT_KEY, drumKitChoice());
+drumKitSelect.addEventListener("change", async () => {
   player?.setDrumKit(drumKitChoice());
+  await prepareSound();
 });
 
 let playerReady: Promise<Player> | undefined;
@@ -2381,8 +2416,12 @@ playButton.addEventListener("click", async () => {
     const bar = perf.timeline.barAt(songBeat);
     renderBeatDots(songBeat - bar.start, bar.beats);
     if (bar.index === barNow) return;
+    const prevBar = barNow >= 0 ? perf.timeline.bars[barNow] : undefined;
     barNow = bar.index;
     player?.setFeelProfile(bar.plan.drums);
+    if (prevBar && (prevBar.plan.bass !== bar.plan.bass || prevBar.plan.drums !== bar.plan.drums)) {
+      void prepareSound(bar.chorus);
+    }
     strip.querySelectorAll("button").forEach((b, i) => b.classList.toggle("playing", i === bar.chorus));
     form.mark(bar.chorus);
     if (bar.isEnding) {
@@ -2463,11 +2502,12 @@ const practiceHub = createPracticeHub($<HTMLDivElement>("practiceHub"), {
   getCurrentId: () => (piece ? `my:${piece.title}` : scheme.id),
   openAndLoop: (item, fromBar, toBar) => {
     haptic(8);
-    if (item.piece) openOwn(item.piece);
-    else {
-      const builtIn = SCHEMES.find((s) => s.id === item.id);
-      if (builtIn) openPiece(builtIn);
+    if (item.soloist && Object.hasOwn(SOLOISTS, item.soloist)) {
+      soloistSelect.value = item.soloist;
     }
+    const builtIn = SCHEMES.find((s) => s.id === item.id);
+    if (item.piece) openOwn(item.piece, builtIn?.defaults);
+    else if (builtIn) openPiece(builtIn);
     tabs.show("play");
     if (fromBar !== undefined && toBar !== undefined) {
       loopBars = [Math.max(1, fromBar), Math.min(scheme.form.length, toBar)];

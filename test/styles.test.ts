@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BASS_SOUNDS, compSound, resolveBassSound, resolveCompInstrument, SOLOISTS } from "../src/audio/player";
+import { BASS_SOUNDS, compSound, inferFeelFromStyle, resolveBassSound, resolveCompInstrument, SOLOISTS } from "../src/audio/player";
 import { perform } from "../src/engine/arrange";
 import { BASS_HI, BASS_LO, DROP_HI } from "../src/engine/bass";
 import { readIreal } from "../src/songs/ireal";
@@ -118,6 +118,18 @@ describe("sound options and comping instruments", () => {
     expect(Object.keys(BASS_SOUNDS)).toEqual(["upright", "arco", "electric", "pick", "slap", "fretless", "acoustic"]);
     expect(Object.keys(SOLOISTS)).toContain("alto_sax");
     expect(Object.keys(SOLOISTS)).toContain("muted_trumpet");
+    expect(Object.keys(SOLOISTS)).toContain("electric_bass_finger");
+    expect(Object.keys(SOLOISTS)).toContain("fretless_bass");
+
+    // Style-hint auto selection & feel inference for Library pieces and Practice drills
+    expect(inferFeelFromStyle("Neo-Soul")).toBe("funk");
+    expect(inferFeelFromStyle("Bossa Nova")).toBe("bossa");
+    expect(inferFeelFromStyle("Medium Up Swing")).toBe("swing");
+    expect(resolveCompInstrument("auto", "funk", "Neo-Soul")).toBe("rhodes");
+    expect(resolveCompInstrument("auto", "swing", "Hammond Organ Trio")).toBe("organ");
+    expect(resolveBassSound("auto", "swing", "Fusion")).toBe("electric");
+    expect(resolveBassSound("auto", "blues", "Jazz Blues")).toBe("upright");
+    expect(resolveBassSound("auto", "blues", "Chicago Shuffle")).toBe("electric");
   });
 
   it("generates valid chord voicings for all new comping instruments", () => {
