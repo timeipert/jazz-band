@@ -14,6 +14,8 @@ import type { Setlists } from "../songs/library";
 import { parseChart } from "../songs/piece";
 import type { Piece } from "../songs/piece";
 import { phraseStaff } from "./notation";
+import { playPhrasePreview } from "./phrasePlayer";
+import type { PhrasePlayerHandle } from "./phrasePlayer";
 import { readJsonStorage, writeJsonStorage } from "./storage";
 import { prettyChord } from "./symbols";
 
@@ -144,6 +146,19 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let activeSoloId = DEMO_TRANSCRIPTIONS[0]?.id ?? "";
   let activePhraseId = DEMO_TRANSCRIPTIONS[0]?.phrases[0]?.id ?? "";
   let importStatus = "";
+  let activePlayer: PhrasePlayerHandle | null = null;
+  let playingPhraseId = "";
+  let phraseLoop = true;
+  let phraseClick = true;
+
+  function stopPreview() {
+    if (activePlayer) {
+      const p = activePlayer;
+      activePlayer = null;
+      playingPhraseId = "";
+      p.stop();
+    }
+  }
 
   const allSolos = (): SoloTranscription[] => [...DEMO_TRANSCRIPTIONS, ...importedSolos];
 
@@ -217,13 +232,15 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     // Planned session banner ("Next up")
     const nextUp = nextPracticePhrase(solos, soloProgress);
     if (nextUp) {
+      const totalChunks = solos.reduce((acc, s) => acc + s.phrases.length, 0);
+      const learnedChunks = solos.reduce((acc, s) => acc + s.phrases.filter((p) => soloProgress[p.id]?.status === "learned").length, 0);
       const sessionCard = el("div", "solo-session-card");
       const targetBpm = Math.round((nextUp.transcription.bpm * nextUp.state.tempoPct) / 100);
       const info = el("div", "solo-session-info");
       info.append(
         el("span", "practice-badge", "Next in session"),
         el("strong", "", `${nextUp.transcription.title} — ${nextUp.phrase.title}`),
-        el("span", "hint", `${nextUp.state.status} · target ${nextUp.state.tempoPct}% (${targetBpm} BPM)`),
+        el("span", "hint", `${nextUp.state.status} · target ${nextUp.state.tempoPct}% (${targetBpm} BPM) · ${learnedChunks}/${totalChunks} learned`),
       );
       const goBtn = el("button", "practice-loop-btn", "Open chunk");
       goBtn.type = "button";
@@ -298,12 +315,77 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
       if (isActive) {
         card.append(phraseStaff(phrase, instMode));
+
+        // Direct tempo ladder chips (60% → 100%)
+        const ladderRow = el("div", "solo-ladder");
+        ladderRow.append(el("span", "hint solo-ladder-label", "Tempo ladder:"));
+        for (const pct of [60, 70, 80, 90, 100]) {
+          const chip = el("button", "solo-tempo-chip", `${pct}%`);
+          chip.type = "button";
+          chip.setAttribute("aria-pressed", String(st.tempoPct === pct));
+          chip.title = `${Math.round((activeSolo.bpm * pct) / 100)} BPM`;
+          chip.addEventListener("click", () => {
+            stopPreview();
+            updatePhrase(phrase.id, { tempoPct: pct });
+            render();
+          });
+          ladderRow.append(chip);
+        }
+        card.append(ladderRow);
+
         const actions = el("div", "solo-actions");
+
+        const isPlaying = playingPhraseId === phrase.id;
+        const playBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop line" : "▶ Listen line");
+        playBtn.type = "button";
+        playBtn.setAttribute("aria-pressed", String(isPlaying));
+        playBtn.addEventListener("click", () => {
+          if (playingPhraseId === phrase.id) {
+            stopPreview();
+            render();
+            return;
+          }
+          stopPreview();
+          playingPhraseId = phrase.id;
+          activePlayer = playPhrasePreview(phrase, {
+            bpm: activeSolo.bpm,
+            tempoPct: st.tempoPct,
+            loop: phraseLoop,
+            click: phraseClick,
+            onStop: () => {
+              if (playingPhraseId === phrase.id) {
+                playingPhraseId = "";
+                activePlayer = null;
+                render();
+              }
+            },
+          });
+          render();
+        });
+
+        const loopToggle = el("button", "solo-opt-btn", phraseLoop ? "↻ Loop on" : "↻ Loop off");
+        loopToggle.type = "button";
+        loopToggle.setAttribute("aria-pressed", String(phraseLoop));
+        loopToggle.addEventListener("click", () => {
+          phraseLoop = !phraseLoop;
+          if (playingPhraseId === phrase.id) stopPreview();
+          render();
+        });
+
+        const clickToggle = el("button", "solo-opt-btn", phraseClick ? "Click on" : "Click off");
+        clickToggle.type = "button";
+        clickToggle.setAttribute("aria-pressed", String(phraseClick));
+        clickToggle.addEventListener("click", () => {
+          phraseClick = !phraseClick;
+          if (playingPhraseId === phrase.id) stopPreview();
+          render();
+        });
 
         const loopBtn = el("button", "practice-loop-btn", "Loop changes in Play");
         loopBtn.type = "button";
         loopBtn.disabled = activeSolo.form.length === 0;
         loopBtn.addEventListener("click", () => {
+          stopPreview();
           updatePhrase(phrase.id, { status: st.status === "new" ? "learning" : st.status, loopsDone: st.loopsDone + 1 });
           const chart = activeSolo.form.map((bar) => bar.join(" ")).join(" | ");
           cb.openAndLoop(
@@ -329,6 +411,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         const ladderBtn = el("button", "", st.tempoPct >= 100 ? "Reset 60%" : `Tempo → ${nextTempoStep(st.tempoPct)}%`);
         ladderBtn.type = "button";
         ladderBtn.addEventListener("click", () => {
+          stopPreview();
           updatePhrase(phrase.id, { tempoPct: st.tempoPct >= 100 ? 60 : nextTempoStep(st.tempoPct) });
           render();
         });
@@ -347,7 +430,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           render();
         });
 
-        actions.append(loopBtn, ladderBtn, learnBtn, doneBtn);
+        actions.append(playBtn, loopToggle, clickToggle, loopBtn, ladderBtn, learnBtn, doneBtn);
         card.append(actions);
       }
 
@@ -472,6 +555,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", String(drill === id));
       b.addEventListener("click", () => {
+        if (id !== "solos") stopPreview();
         drill = id;
         render();
       });

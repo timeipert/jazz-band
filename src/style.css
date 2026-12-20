@@ -766,6 +766,13 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .phrase-bar-svg svg { display: block; max-width: 100%; height: auto; }
 .solo-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; padding-top: 0.25rem; }
 .solo-actions button { font-size: 0.8rem; padding: 0.28rem 0.65rem; }
+.solo-ladder { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+.solo-ladder-label { font-size: 0.76rem; margin-right: 0.15rem; }
+.solo-tempo-chip { font-size: 0.74rem; padding: 0.16rem 0.55rem; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.solo-tempo-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 700; }
+.solo-play-btn { font-weight: 650; }
+.solo-play-btn[aria-pressed="true"] { background: #dc2626; border-color: #dc2626; color: #fff; }
+.solo-opt-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-color: var(--accent); color: var(--fg); }
 .stage header, .stage .fold, .stage #view-play .hint:not(#nextChord):not(#songInfo), .stage #rhythmFold,
 .stage .controls:has(#hitScope), .stage .key + label, .stage label.check, .stage .eighths { display: none; }
 .stage main { padding-top: 0.5rem; max-width: none; }
