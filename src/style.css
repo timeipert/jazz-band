@@ -477,7 +477,7 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .mix-title-group .hint { margin: 0; }
 .mix-actions { display: flex; gap: 0.45rem; align-items: center; }
 
-.mixer { display: grid; gap: 0.65rem; margin-bottom: 0.9rem; }
+.mixer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.65rem; margin-bottom: 0.9rem; }
 .mixer-strips { display: flex; gap: 0.6rem; overflow-x: auto; padding-bottom: 0.35rem; align-items: stretch; }
 .mix-group {
   display: flex;
@@ -612,11 +612,14 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
   width: 100%;
   box-sizing: border-box;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.55rem;
   padding: 0.7rem 0.9rem;
   border: 1px solid var(--faint);
   border-radius: 10px;
   background: var(--surface);
+  overflow: hidden;
+  container-type: inline-size;
 }
 .eq-topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .eq-ch-pills { display: flex; flex-wrap: wrap; gap: 0.25rem; }
@@ -625,7 +628,7 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .eq-head-actions { display: flex; gap: 0.45rem; align-items: center; }
 .eq-status { font-size: 0.72rem; }
 .eq-reset { font-size: 0.74rem; padding: 0.18rem 0.55rem; }
-.eq-body { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 1.15rem; align-items: center; }
+.eq-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(12rem, 15rem); gap: 1.15rem; align-items: start; }
 .eq-graph-wrap { display: grid; gap: 0.4rem; min-width: 0; }
 .eq-interactive-svg {
   display: block;
@@ -648,6 +651,10 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .eq-knob .knob-val { font-size: 0.69rem; }
 .eq-knob input { height: 14px; }
 @media (max-width: 780px) {
+  .eq-body { grid-template-columns: 1fr; }
+  .mix-inspector-rev { padding-left: 0; border-left: 0; padding-top: 0.5rem; border-top: 1px solid var(--faint); }
+}
+@container (max-width: 560px) {
   .eq-body { grid-template-columns: 1fr; }
   .mix-inspector-rev { padding-left: 0; border-left: 0; padding-top: 0.5rem; border-top: 1px solid var(--faint); }
 }
@@ -730,10 +737,35 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .phub-star-btn { font-size: 0.82rem; font-weight: 600; }
 .phub-star-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--bass-accent) 18%, var(--surface)); border-color: var(--bass-accent); color: var(--fg); }
 .phub-star-inline { background: transparent; border: 0; font-size: 1.05rem; padding: 0.1rem 0.3rem; color: var(--bass-accent); }
-.phub-tabs { display: flex; gap: 0.3rem; border-bottom: 1px solid var(--faint); margin-bottom: 0.75rem; }
+.phub-tabs { display: flex; flex-wrap: wrap; gap: 0.3rem; border-bottom: 1px solid var(--faint); margin-bottom: 0.75rem; }
 .phub-tab { background: transparent; border: 0; border-bottom: 2.5px solid transparent; border-radius: 6px 6px 0 0; padding: 0.4rem 0.85rem; color: var(--muted); font-weight: 500; }
 .phub-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 650; }
 .phub-empty { text-align: center; padding: 1.5rem 1rem; }
+
+/* Solo transcriptions & TAB chunk trainer */
+.solo-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.6rem; }
+.solo-inst-bar { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.solo-import-btn { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; font-weight: 600; padding: 0.3rem 0.75rem; border: 1px dashed var(--accent); border-radius: 8px; color: var(--fg); background: var(--surface); cursor: pointer; }
+.solo-import-btn:hover { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.solo-status { margin: 0.1rem 0 0.5rem; }
+.solo-session-card { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.65rem 0.85rem; margin-bottom: 0.6rem; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--faint)); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.solo-session-info { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; }
+.solo-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 0.8rem; margin: 0.2rem 0 0.65rem; }
+.solo-del-btn { font-size: 0.76rem; padding: 0.18rem 0.55rem; margin-left: auto; }
+.solo-chunk-list { display: grid; gap: 0.6rem; }
+.solo-chunk { border: 1px solid var(--faint); border-radius: 10px; padding: 0.65rem 0.8rem; background: var(--surface); display: grid; gap: 0.38rem; }
+.solo-chunk.is-active { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.solo-chunk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 0.65rem; }
+.solo-chunk-toggle { background: transparent; border: 0; padding: 0; font-size: 0.92rem; font-weight: 650; color: var(--fg); text-align: left; cursor: pointer; }
+.solo-status-badge { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.solo-status-badge.status-learning { background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--fg); }
+.solo-status-badge.status-learned { background: color-mix(in srgb, #10b981 20%, var(--surface)); color: var(--fg); }
+.solo-focus { font-size: 0.78rem; color: var(--muted); font-style: italic; }
+.phrase-staff-wrap { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0.35rem 0.2rem; overflow-x: auto; }
+.phrase-bar-svg { background: #fff; border: 1px solid var(--faint); border-radius: 6px; padding: 0.15rem; flex: 0 0 auto; }
+.phrase-bar-svg svg { display: block; max-width: 100%; height: auto; }
+.solo-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; padding-top: 0.25rem; }
+.solo-actions button { font-size: 0.8rem; padding: 0.28rem 0.65rem; }
 .stage header, .stage .fold, .stage #view-play .hint:not(#nextChord):not(#songInfo), .stage #rhythmFold,
 .stage .controls:has(#hitScope), .stage .key + label, .stage label.check, .stage .eighths { display: none; }
 .stage main { padding-top: 0.5rem; max-width: none; }
