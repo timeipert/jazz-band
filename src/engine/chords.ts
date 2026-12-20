@@ -34,6 +34,7 @@ const SUFFIX_QUALITY: Record<string, ChordQuality> = {
   "-6": "min6",
   "m^7": "minMaj7",
   mmaj7: "minMaj7",
+  mMaj7: "minMaj7",
   "-^7": "minMaj7",
 };
 
@@ -97,6 +98,7 @@ const COLORED: Record<string, [ChordQuality, ...string[]]> = {
   m69: ["min6", "m9"],
   mb6: ["min6", "b13"],
   "m^9": ["minMaj7", "m9"],
+  mMaj9: ["minMaj7", "m9"],
 };
 
 function colorOf(modifiers: string[]) {

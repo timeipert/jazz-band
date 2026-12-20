@@ -1,25 +1,31 @@
-// Practice panel for the Play view: derives scale exercises and isolated
-// chord-transition loops directly from the currently loaded piece.
+// Practice panel for the Play view and dedicated Practice Hub:
+// - Voice-led connecting patterns across real chord transitions ("Akkordübergänge")
+// - Melodic Minor & Fusion Scales Lab with functional cadences & 4/5/6-string bass TABs
+// - Solo transcription chunk trainer (WJD / MIDI / Quick Lick) & Guided Session Planner
 
-import { FUSION_FLAVORS, generateFusionLine } from "../engine/fusionGen";
-import type { FusionFlavor } from "../engine/fusionGen";
+import { FUSION_FLAVORS, FUSION_PROGRESSIONS, generateFusionLine } from "../engine/fusionGen";
+import type { FusionFlavor, FusionProgressionId } from "../engine/fusionGen";
 import { parseLickText } from "../engine/lickText";
 import {
   buildChallengeMotif,
+  buildLabProgressionForm,
   buildScaleExercise,
   describeMode,
   IMPROV_CHALLENGES,
+  LAB_PROGRESSIONS,
   MELODIC_MINOR_MODES,
   PITCH_NAMES,
   SCALE_PATTERNS,
 } from "../engine/melodicMinor";
-import type { ScalePatternKind } from "../engine/melodicMinor";
+import type { LabProgressionId, ScalePatternKind } from "../engine/melodicMinor";
 import { parseMidiToTranscription } from "../engine/midiImport";
 import { extractPieceScales, extractTransitions } from "../engine/practice";
 import { normalize, TICKS } from "../engine/score";
 import type { BarEntry, Bars, Melody } from "../engine/score";
 import { buildSessionPlan, formatDueLabel, formatTimer, rateReview } from "../engine/sessionPlan";
 import type { ReviewRating, ReviewState, SessionBlock } from "../engine/sessionPlan";
+import { buildTransitionExercise, splitBarChords, TRANSITION_PATTERNS } from "../engine/transitionPatterns";
+import type { TransitionPatternKind } from "../engine/transitionPatterns";
 import {
   DEMO_TRANSCRIPTIONS,
   INSTRUMENT_MODES,
@@ -28,7 +34,7 @@ import {
   parseTranscriptionJson,
   transposePhrase,
 } from "../engine/transcriptions";
-import type { InstrumentTabMode, PhraseProgress, SoloTranscription } from "../engine/transcriptions";
+import type { InstrumentTabMode, PhraseProgress, SoloPhrase, SoloTranscription } from "../engine/transcriptions";
 import type { Setlists } from "../songs/library";
 import { parseChart } from "../songs/piece";
 import type { Piece } from "../songs/piece";
@@ -45,6 +51,21 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text 
   return node;
 };
 
+const SOLO_IMPORT_KEY = "jazz-band-transcriptions";
+const SOLO_PROGRESS_KEY = "jazz-band-solo-progress";
+const SOLO_INST_KEY = "jazz-band-practice-inst";
+const SESSION_REVIEWS_KEY = "jazz-band-session-reviews";
+
+function readSavedInst(): InstrumentTabMode {
+  const saved = readJsonStorage<string>(SOLO_INST_KEY, "guitar");
+  return INSTRUMENT_MODES.some((m) => m.id === saved) ? (saved as InstrumentTabMode) : "guitar";
+}
+
+function prettyBarChords(raw: string): string {
+  const syms = splitBarChords(raw);
+  return syms.length ? syms.map(prettyChord).join(" / ") : "–";
+}
+
 export interface PracticeCallbacks {
   getForm: () => string[][];
   onLoopBars: (fromBar: number, toBar: number) => void;
@@ -53,13 +74,29 @@ export interface PracticeCallbacks {
 }
 
 export function createPracticePanel(container: HTMLElement, callbacks: PracticeCallbacks) {
+  let expandedKey = "";
+  let pattern: TransitionPatternKind = "guide-tones";
+  let previewHandle: PhrasePlayerHandle | null = null;
+  let playingId = "";
+
+  function stopInlinePreview() {
+    container.querySelectorAll<HTMLElement>(".phrase-bar-svg").forEach((b) => b.classList.remove("is-playing"));
+    if (previewHandle) {
+      const h = previewHandle;
+      previewHandle = null;
+      playingId = "";
+      h.stop();
+    }
+  }
+
   function render() {
     const form = callbacks.getForm();
     const transitions = extractTransitions(form, 8);
     const scales = extractPieceScales(form, 8);
+    const instMode = readSavedInst();
 
     const head = el("div", "practice-head");
-    head.append(el("span", "hint", "One-tap loops & chord-scale drills derived from this piece."));
+    head.append(el("span", "hint", "One-tap loops, voice-led chord-transition TABs & scales derived from this piece."));
     if (callbacks.isLooping()) {
       const clear = el("button", "practice-clear", "Stop loop");
       clear.type = "button";
@@ -71,10 +108,12 @@ export function createPracticePanel(container: HTMLElement, callbacks: PracticeC
     }
 
     const transSection = el("div", "practice-section");
-    transSection.append(el("h3", "", "Chord transitions"));
+    transSection.append(el("h3", "", "Chord transitions & connecting patterns"));
     const transGrid = el("div", "practice-grid");
     for (const tr of transitions) {
-      const card = el("div", "practice-card");
+      const tKey = `${tr.fromBar}-${tr.toBar}:${tr.label}`;
+      const isOpen = expandedKey === tKey;
+      const card = el("div", isOpen ? "practice-card practice-card-wide" : "practice-card");
       const titleRow = el("div", "practice-card-top");
       titleRow.append(
         el("span", "practice-badge", tr.kind),
@@ -82,13 +121,89 @@ export function createPracticePanel(container: HTMLElement, callbacks: PracticeC
       );
       const chordLine = el("div", "practice-chords", tr.chords.map(prettyChord).join(" → "));
       const guideLine = el("div", "practice-guide", `3/7: ${tr.guideLine}`);
-      const btn = el("button", "practice-loop-btn", "Loop");
-      btn.type = "button";
-      btn.addEventListener("click", () => {
+
+      const btnRow = el("div", "solo-actions");
+      const loopBtn = el("button", "practice-loop-btn", "Loop");
+      loopBtn.type = "button";
+      loopBtn.addEventListener("click", () => {
+        stopInlinePreview();
         callbacks.onLoopBars(tr.fromBar, tr.toBar);
         render();
       });
-      card.append(titleRow, chordLine, guideLine, btn);
+      const tabBtn = el("button", "solo-opt-btn", isOpen ? "Hide TAB" : "Pattern & TAB");
+      tabBtn.type = "button";
+      tabBtn.setAttribute("aria-pressed", String(isOpen));
+      tabBtn.addEventListener("click", () => {
+        stopInlinePreview();
+        expandedKey = isOpen ? "" : tKey;
+        render();
+      });
+      btnRow.append(loopBtn, tabBtn);
+      card.append(titleRow, chordLine, guideLine, btnRow);
+
+      if (isOpen) {
+        const subForm = form.slice(Math.max(0, tr.fromBar - 1), Math.max(tr.fromBar, tr.toBar));
+        const phrase = buildTransitionExercise({
+          id: `inline:${tKey}:${pattern}`,
+          title: `${tr.chords.map(prettyChord).join(" → ")}`,
+          form: subForm.length ? subForm : tr.chords.map((c) => [c]),
+          pattern,
+          startBar: tr.fromBar,
+        });
+
+        const patBar = el("div", "solo-ladder lab-row");
+        for (const p of TRANSITION_PATTERNS) {
+          const pb = el("button", "solo-tempo-chip", p.label);
+          pb.type = "button";
+          pb.title = p.desc;
+          pb.setAttribute("aria-pressed", String(pattern === p.id));
+          pb.addEventListener("click", () => {
+            stopInlinePreview();
+            pattern = p.id;
+            render();
+          });
+          patBar.append(pb);
+        }
+
+        const isPlaying = playingId === phrase.id;
+        const listenBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop" : "▶ Listen (with chords)");
+        listenBtn.type = "button";
+        listenBtn.setAttribute("aria-pressed", String(isPlaying));
+        listenBtn.addEventListener("click", () => {
+          if (playingId === phrase.id) {
+            stopInlinePreview();
+            render();
+            return;
+          }
+          stopInlinePreview();
+          playingId = phrase.id;
+          previewHandle = playPhrasePreview(phrase, {
+            bpm: 108,
+            tempoPct: 100,
+            loop: true,
+            click: true,
+            chords: true,
+            onBar: (b) => {
+              card.querySelectorAll<HTMLElement>(".phrase-bar-svg").forEach((box) => {
+                box.classList.toggle("is-playing", b !== null && box.dataset.bar === String(b));
+              });
+            },
+            onStop: () => {
+              if (playingId === phrase.id) {
+                playingId = "";
+                previewHandle = null;
+                render();
+              }
+            },
+          });
+          render();
+        });
+
+        const pActions = el("div", "solo-actions");
+        pActions.append(listenBtn);
+        card.append(patBar, el("div", "solo-focus", phrase.focus ?? ""), phraseStaff(phrase, instMode), pActions);
+      }
+
       transGrid.append(card);
     }
     if (transitions.length === 0) transGrid.append(el("p", "hint", "No distinct transitions detected."));
@@ -110,6 +225,7 @@ export function createPracticePanel(container: HTMLElement, callbacks: PracticeC
       const btn = el("button", "practice-loop-btn", `Loop bar ${sc.firstBar}`);
       btn.type = "button";
       btn.addEventListener("click", () => {
+        stopInlinePreview();
         callbacks.onLoopBars(sc.firstBar, sc.firstBar);
         render();
       });
@@ -146,19 +262,14 @@ export interface PracticeHubCallbacks {
 type HubDrill = "session" | "lab" | "solos" | "transitions" | "scales" | "pieces";
 type LabSection = "modes" | "challenge" | "fusion";
 
-const SOLO_IMPORT_KEY = "jazz-band-transcriptions";
-const SOLO_PROGRESS_KEY = "jazz-band-solo-progress";
-const SOLO_INST_KEY = "jazz-band-practice-inst";
-const SESSION_REVIEWS_KEY = "jazz-band-session-reviews";
-
 function defaultProgress(): PhraseProgress {
   return { status: "new", tempoPct: 60, loopsDone: 0, lastPracticed: 0 };
 }
 
-/** Converts a SoloTranscription's notes (optionally transposed) into a real engine `Melody`. */
-function soloToMelody(solo: SoloTranscription, semitones = 0): Melody {
+/** Converts one or more phrases (optionally transposed) into a real engine `Melody`. */
+function phrasesToMelody(phrases: readonly SoloPhrase[], semitones = 0): Melody {
   const byBar = new Map<number, BarEntry[]>();
-  for (const phrase of solo.phrases) {
+  for (const phrase of phrases) {
     const view = semitones ? transposePhrase(phrase, semitones) : phrase;
     for (const n of view.notes) {
       const list = byBar.get(n.bar) ?? [];
@@ -177,14 +288,15 @@ function soloToMelody(solo: SoloTranscription, semitones = 0): Melody {
   return { bars, choruses: [1, 2, 3, 4] };
 }
 
+function soloToMelody(solo: SoloTranscription, semitones = 0): Melody {
+  return phrasesToMelody(solo.phrases, semitones);
+}
+
 export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbacks) {
   let source = "favorites";
   let drill: HubDrill = "lab";
   let labSection: LabSection = "modes";
-  let instMode: InstrumentTabMode = (() => {
-    const saved = readJsonStorage<string>(SOLO_INST_KEY, "guitar");
-    return INSTRUMENT_MODES.some((m) => m.id === saved) ? (saved as InstrumentTabMode) : "guitar";
-  })();
+  let instMode: InstrumentTabMode = readSavedInst();
   let importedSolos: SoloTranscription[] = readJsonStorage<SoloTranscription[]>(SOLO_IMPORT_KEY, []);
   let soloProgress: Record<string, PhraseProgress> = readJsonStorage<Record<string, PhraseProgress>>(SOLO_PROGRESS_KEY, {});
   let reviews: Record<string, ReviewState> = readJsonStorage<Record<string, ReviewState>>(SESSION_REVIEWS_KEY, {});
@@ -201,17 +313,22 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let playingPhraseId = "";
   let phraseLoop = true;
   let phraseClick = true;
+  let phraseChords = true;
   let phraseCallResp = false;
   let phraseTranspose = 0;
   let rotateMode: "off" | "4th" | "half" = "off";
   let labRootPc = 0;
   let labModeId = "lydian-dom";
-  let labPattern: ScalePatternKind = "triadPair";
+  let labPattern: ScalePatternKind = "guideTones";
+  let labProgression: LabProgressionId = "cadence";
   let labBpm = 104;
   let challengeIdx = 0;
   let fusionFlavor: FusionFlavor = "siding";
+  let fusionProg: FusionProgressionId = "neo-soul";
   let fusionSeed = 1;
   let fusionOctave = 0;
+  let songTransPattern: TransitionPatternKind = "guide-tones";
+  let expandedSongTransId = "";
 
   function stopSessionTimer() {
     sessionRunning = false;
@@ -296,19 +413,9 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     saveProgress();
   }
 
-  function renderSolosTab(body: HTMLElement) {
-    const solos = allSolos();
-    const activeSolo = solos.find((s) => s.id === activeSoloId) ?? solos[0];
-    if (activeSolo) {
-      activeSoloId = activeSolo.id;
-      if (!activeSolo.phrases.some((p) => p.id === activePhraseId)) {
-        activePhraseId = activeSolo.phrases[0]?.id ?? "";
-      }
-    }
-
-    // Instrument switcher + WJD/JSON import row
-    const toolbar = el("div", "solo-toolbar");
-    const instBar = el("div", "solo-inst-bar");
+  function makeInstBar(): HTMLElement {
+    const instBar = el("div", "solo-inst-bar lab-row");
+    instBar.append(el("span", "hint solo-ladder-label", "TAB:"));
     for (const m of INSTRUMENT_MODES) {
       const btn = el("button", "phub-chip", m.short);
       btn.type = "button";
@@ -321,6 +428,65 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       });
       instBar.append(btn);
     }
+    return instBar;
+  }
+
+  function openFormWithBand(title: string, form: string[][], key: string, bpm: number, style = "Funk", phrase?: SoloPhrase) {
+    stopPreview();
+    const chart = form.map((b) => b.join(" ")).join(" | ");
+    cb.openAndLoop(
+      {
+        id: `drill:${title}`,
+        title,
+        form,
+        style,
+        key,
+        piece: {
+          title,
+          style,
+          key,
+          tempo: bpm,
+          chart,
+          ...(phrase ? { melody: phrasesToMelody([phrase], 0) } : {}),
+        } as Piece,
+      },
+      1,
+      form.length,
+    );
+  }
+
+  function savePhraseAsSolo(phrase: SoloPhrase, form: string[][], artist: string, key: string, bpm: number, style = "Funk") {
+    const saved: SoloTranscription = {
+      id: phrase.id,
+      title: phrase.title,
+      artist,
+      instrument: "Bass 6 / Guitar",
+      style,
+      bpm,
+      key,
+      source: "import",
+      license: "Generated / Original",
+      form,
+      phrases: [phrase],
+    };
+    importedSolos = [saved, ...importedSolos.filter((s) => s.id !== saved.id)];
+    writeJsonStorage(SOLO_IMPORT_KEY, importedSolos);
+    render();
+  }
+
+  function renderSolosTab(body: HTMLElement) {
+    const solos = allSolos();
+    const activeSolo = solos.find((s) => s.id === activeSoloId) ?? solos[0];
+    if (activeSolo) {
+      activeSoloId = activeSolo.id;
+      if (!activeSolo.phrases.some((p) => p.id === activePhraseId)) {
+        activePhraseId = activeSolo.phrases[0]?.id ?? "";
+      }
+    }
+
+    const toolbar = el("div", "solo-toolbar");
+    const instBar = makeInstBar();
+    instBar.classList.remove("lab-row");
 
     const importLabel = el("label", "solo-import-btn", "Import WJD / MIDI / JSON");
     const fileInput = document.createElement("input");
@@ -353,7 +519,6 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       body.append(el("p", "hint solo-status", "Drop any .mid or WJD JSON file (ODbL, via scripts/export_wjd.py)."));
     }
 
-    // Collapsible Quick Lick text entry (stays out of the way until opened)
     const lickFold = document.createElement("details");
     lickFold.className = "solo-lick-fold";
     const lickSum = el("summary", "", "Quick lick from text (e.g. F3:0.5 Ab3:0.5 Bb3:1 r:0.5 C4:1)");
@@ -384,7 +549,6 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     lickFold.append(lickSum, lickRow);
     body.append(lickFold);
 
-    // Planned session banner ("Next up")
     const nextUp = nextPracticePhrase(solos, soloProgress);
     if (nextUp) {
       const totalChunks = solos.reduce((acc, s) => acc + s.phrases.length, 0);
@@ -408,7 +572,6 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       body.append(sessionCard);
     }
 
-    // Solo selector chips
     const soloBar = el("div", "phub-sources");
     for (const s of solos) {
       const done = s.phrases.filter((p) => soloProgress[p.id]?.status === "learned").length;
@@ -416,6 +579,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       chip.type = "button";
       chip.setAttribute("aria-pressed", String(s.id === activeSoloId));
       chip.addEventListener("click", () => {
+        stopPreview();
         activeSoloId = s.id;
         activePhraseId = s.phrases[0]?.id ?? "";
         render();
@@ -435,6 +599,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       const del = el("button", "solo-del-btn", "Remove import");
       del.type = "button";
       del.addEventListener("click", () => {
+        stopPreview();
         importedSolos = importedSolos.filter((s) => s.id !== activeSolo.id);
         writeJsonStorage(SOLO_IMPORT_KEY, importedSolos);
         activeSoloId = DEMO_TRANSCRIPTIONS[0]?.id ?? "";
@@ -445,7 +610,6 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     }
     body.append(meta);
 
-    // Chunk list (active chunk shows full VexFlow TAB/notation)
     const list = el("div", "solo-chunk-list");
     for (const phrase of activeSolo.phrases) {
       const st = soloProgress[phrase.id] ?? defaultProgress();
@@ -457,6 +621,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       const titleBtn = el("button", "solo-chunk-toggle", phrase.title);
       titleBtn.type = "button";
       titleBtn.addEventListener("click", () => {
+        stopPreview();
         activePhraseId = phrase.id;
         render();
       });
@@ -465,14 +630,13 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       top.append(titleBtn, badge, tempoTxt);
 
       const activeViewPhrase = isActive ? transposePhrase(phrase, phraseTranspose) : phrase;
-      const chordsRow = el("div", "practice-guide", `Changes: ${activeViewPhrase.chords.map((c) => prettyChord(c)).join(" | ")}`);
+      const chordsRow = el("div", "practice-guide", `Changes: ${activeViewPhrase.chords.map(prettyBarChords).join(" → ")}`);
       card.append(top, chordsRow);
       if (phrase.focus) card.append(el("div", "solo-focus", phrase.focus));
 
       if (isActive) {
         card.append(phraseStaff(activeViewPhrase, instMode));
 
-        // Direct tempo ladder chips (60% → 100%) + 12-key transpose controls
         const ladderRow = el("div", "solo-ladder");
         ladderRow.append(el("span", "hint solo-ladder-label", "Tempo:"));
         for (const pct of [60, 70, 80, 90, 100]) {
@@ -521,7 +685,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         const actions = el("div", "solo-actions");
 
         const isPlaying = playingPhraseId === phrase.id;
-        const playBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop line" : "▶ Listen line");
+        const playBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop line" : "▶ Listen");
         playBtn.type = "button";
         playBtn.setAttribute("aria-pressed", String(isPlaying));
         const startPhrasePlayback = () => {
@@ -532,6 +696,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
             tempoPct: st.tempoPct,
             loop: phraseLoop,
             click: phraseClick,
+            chords: phraseChords,
             callResponse: phraseCallResp,
             onBar: highlightPlayingBar,
             onCycleEnd: () => {
@@ -574,6 +739,16 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           render();
         });
 
+        const chordsToggle = el("button", "solo-opt-btn", phraseChords ? "Chords on" : "Chords off");
+        chordsToggle.type = "button";
+        chordsToggle.title = "Play warm guide-tone chord voicings underneath the line";
+        chordsToggle.setAttribute("aria-pressed", String(phraseChords));
+        chordsToggle.addEventListener("click", () => {
+          phraseChords = !phraseChords;
+          if (playingPhraseId === phrase.id) stopPreview();
+          render();
+        });
+
         const rotateLabel = rotateMode === "off" ? "12-key: off" : rotateMode === "4th" ? "12-key: +4th" : "12-key: +1";
         const rotateBtn = el("button", "solo-opt-btn", rotateLabel);
         rotateBtn.type = "button";
@@ -596,7 +771,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
         const callRespBtn = el("button", "solo-opt-btn", phraseCallResp ? "Call & Resp on" : "Call & Resp");
         callRespBtn.type = "button";
-        callRespBtn.title = "Plays the phrase, then leaves equal bars of click-only space for your answer";
+        callRespBtn.title = "Plays the phrase, then leaves equal bars of chords + click for your answer";
         callRespBtn.setAttribute("aria-pressed", String(phraseCallResp));
         callRespBtn.addEventListener("click", () => {
           phraseCallResp = !phraseCallResp;
@@ -657,7 +832,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         });
 
         const studyRow = el("div", "solo-actions solo-actions-secondary");
-        actions.append(playBtn, loopToggle, callRespBtn, clickToggle, loopBtn);
+        actions.append(playBtn, loopToggle, chordsToggle, callRespBtn, clickToggle, loopBtn);
         studyRow.append(rotateBtn, ladderBtn, learnBtn, doneBtn);
         card.append(actions, studyRow);
       }
@@ -700,17 +875,16 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     const favs = cb.getFavorites();
     const setlistNames = Object.keys(setlists).sort();
 
-    // Auto-select a useful default if Favorites is empty and a setlist exists.
     if (source.startsWith("set:") && !setlists[source.slice(4)]) source = "favorites";
     const items = itemsForSource(setlists, library, favs);
 
-    // Header: source chips (Favorites, Setlists, Built-in, All)
     const sourceBar = el("div", "phub-sources");
     const addSource = (id: string, label: string, count?: number) => {
       const btn = el("button", "phub-chip", count !== undefined ? `${label} (${count})` : label);
       btn.type = "button";
       btn.setAttribute("aria-pressed", String(source === id));
       btn.addEventListener("click", () => {
+        stopPreview();
         source = id;
         render();
       });
@@ -724,7 +898,6 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     addSource("built-in", "Built-in", cb.getBuiltIns().length);
     if (library.length > 0) addSource("all", "All library", library.length + cb.getBuiltIns().length);
 
-    // Compute aggregated transitions & scales across the active selection.
     const transList: { item: PracticeSourceItem; tr: ReturnType<typeof extractTransitions>[number] }[] = [];
     const scaleAgg = new Map<
       string,
@@ -754,7 +927,6 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     }
     const sortedScales = [...scaleAgg.values()].sort((a, b) => b.songs - a.songs || b.count - a.count);
 
-    // Quick summary + drill mode tabs
     const stats = el("div", "phub-stats");
     const currId = cb.getCurrentId();
     const currFav = favs.has(currId);
@@ -786,14 +958,13 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", String(selected));
       b.addEventListener("click", () => {
-        if (id !== "solos" && id !== "lab") stopPreview();
+        stopPreview();
         drill = id;
         render();
       });
       tabs.append(b);
     }
 
-    // Sub-tabs for "From Songs" so the main bar stays calm (4 tabs instead of 6).
     let songsSubBar: HTMLElement | null = null;
     if (isSongsTab) {
       songsSubBar = el("div", "phub-subtabs");
@@ -806,6 +977,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         sb.type = "button";
         sb.setAttribute("aria-pressed", String(drill === id));
         sb.addEventListener("click", () => {
+          stopPreview();
           drill = id;
           render();
         });
@@ -814,6 +986,98 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     }
 
     const body = el("div", "phub-body");
+
+    function buildPlayControls(phrase: SoloPhrase, form: string[][], key: string, artist: string): HTMLElement {
+      const row1 = el("div", "solo-actions");
+      const isPlaying = playingPhraseId === phrase.id;
+      const playBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop" : `▶ Listen (${labBpm} BPM)`);
+      playBtn.type = "button";
+      playBtn.setAttribute("aria-pressed", String(isPlaying));
+      playBtn.addEventListener("click", () => {
+        if (playingPhraseId === phrase.id) {
+          stopPreview();
+          render();
+          return;
+        }
+        stopPreview();
+        playingPhraseId = phrase.id;
+        activePlayer = playPhrasePreview(phrase, {
+          bpm: labBpm,
+          tempoPct: 100,
+          loop: phraseLoop,
+          click: phraseClick,
+          chords: phraseChords,
+          callResponse: phraseCallResp,
+          onBar: highlightPlayingBar,
+          onStop: () => {
+            highlightPlayingBar(null);
+            if (playingPhraseId === phrase.id) {
+              playingPhraseId = "";
+              activePlayer = null;
+              render();
+            }
+          },
+        });
+        render();
+      });
+
+      const chordsBtn = el("button", "solo-opt-btn", phraseChords ? "Chords on" : "Chords off");
+      chordsBtn.type = "button";
+      chordsBtn.title = "Hear voice-led chord transitions underneath the line";
+      chordsBtn.setAttribute("aria-pressed", String(phraseChords));
+      chordsBtn.addEventListener("click", () => {
+        phraseChords = !phraseChords;
+        if (playingPhraseId === phrase.id) stopPreview();
+        render();
+      });
+
+      const callRespBtn = el("button", "solo-opt-btn", phraseCallResp ? "Call & Resp on" : "Call & Resp");
+      callRespBtn.type = "button";
+      callRespBtn.title = "Plays the phrase, then leaves equal bars of chords + click for your answer";
+      callRespBtn.setAttribute("aria-pressed", String(phraseCallResp));
+      callRespBtn.addEventListener("click", () => {
+        phraseCallResp = !phraseCallResp;
+        if (playingPhraseId === phrase.id) stopPreview();
+        render();
+      });
+
+      const slowBtn = el("button", "solo-opt-btn", `${labBpm} BPM`);
+      slowBtn.type = "button";
+      slowBtn.title = "Cycle tempo: 80 → 104 → 128 BPM";
+      slowBtn.addEventListener("click", () => {
+        stopPreview();
+        labBpm = labBpm === 80 ? 104 : labBpm === 104 ? 128 : 80;
+        render();
+      });
+
+      const next4th = el("button", "solo-opt-btn", "Key +4th");
+      next4th.type = "button";
+      next4th.addEventListener("click", () => {
+        stopPreview();
+        labRootPc = (labRootPc + 5) % 12;
+        render();
+      });
+
+      const bandLoopBtn = el("button", "solo-opt-btn", "Loop chords in Play");
+      bandLoopBtn.type = "button";
+      bandLoopBtn.title = "Loop these chord changes in Play so you can improvise freely";
+      bandLoopBtn.addEventListener("click", () => openFormWithBand(phrase.title, form, key, labBpm, "Funk"));
+
+      const bandMelodyBtn = el("button", "practice-loop-btn", "Play line + Band");
+      bandMelodyBtn.type = "button";
+      bandMelodyBtn.title = "Play this voice-led line as Melody over the full rhythm section";
+      bandMelodyBtn.addEventListener("click", () => openFormWithBand(phrase.title, form, key, labBpm, "Funk", phrase));
+
+      const alreadySaved = importedSolos.some((s) => s.id === phrase.id);
+      const saveBtn = el("button", "solo-opt-btn", alreadySaved ? "★ Saved" : "☆ Save to Solos");
+      saveBtn.type = "button";
+      saveBtn.disabled = alreadySaved;
+      saveBtn.addEventListener("click", () => savePhraseAsSolo(phrase, form, artist, key, labBpm));
+
+      row1.append(playBtn, chordsBtn, callRespBtn, slowBtn, next4th, bandLoopBtn, bandMelodyBtn, saveBtn);
+      return row1;
+    }
+
     function renderSessionTab() {
       const lengthRow = el("div", "session-length-row");
       lengthRow.append(el("span", "hint", "Session length:"));
@@ -833,28 +1097,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       regen.type = "button";
       regen.addEventListener("click", () => {
         stopSessionTimer();
-        sessionBlocks = buildSessionPlan({
-          minutes: sessionMinutes,
-          scales: sortedScales.map((sc) => ({
-            id: `scale:${sc.symbol}:${sc.scaleName}`,
-            title: `${prettyChord(sc.symbol)} (${sc.scaleName})`,
-            detail: `${sc.notes.join(" · ")} — guide ${sc.guideTones[0]}/${sc.guideTones[1]}`,
-            pieceId: sc.first.item.id,
-            bar: sc.first.bar,
-          })),
-          transitions: transList.map(({ item, tr }) => ({
-            id: `trans:${item.id}:${tr.label}`,
-            title: tr.chords.map(prettyChord).join(" → "),
-            detail: `${item.title} · 3/7: ${tr.guideLine}`,
-            pieceId: item.id,
-            fromBar: tr.fromBar,
-            toBar: tr.toBar,
-          })),
-          solos: allSolos(),
-          reviews,
-        });
-        sessionIndex = 0;
-        sessionRemaining = sessionBlocks[0]?.durationSec ?? 0;
+        sessionBlocks = [];
         render();
       });
       lengthRow.append(regen);
@@ -920,9 +1163,17 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         } else if (active.pieceId) {
           const found = items.find((i) => i.id === active.pieceId);
           if (found) {
-            const openBtn = el("button", "practice-loop-btn", "Open Loop in Play");
+            const openBtn = el("button", "practice-loop-btn", "Open Transition TAB");
             openBtn.type = "button";
-            openBtn.addEventListener("click", () => cb.openAndLoop(found, active.fromBar, active.toBar));
+            openBtn.addEventListener("click", () => {
+              if (active.kind === "transition" && active.fromBar !== undefined && active.toBar !== undefined) {
+                expandedSongTransId = `${found.id}:${active.fromBar}-${active.toBar}`;
+                drill = "transitions";
+                render();
+              } else {
+                cb.openAndLoop(found, active.fromBar, active.toBar);
+              }
+            });
             ctrl.append(openBtn);
           }
         }
@@ -965,28 +1216,12 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     function renderLabTab() {
       const mode = MELODIC_MINOR_MODES.find((m) => m.id === labModeId) ?? MELODIC_MINOR_MODES[3];
       const info = describeMode(mode, labRootPc);
-      const phrase = buildScaleExercise(mode, labRootPc, labPattern);
+      const labForm = buildLabProgressionForm(mode, labRootPc, labProgression);
+      const instBar = makeInstBar();
 
-      // Instrument bar (including Bass 4 / 5 / 6)
-      const instBar = el("div", "solo-inst-bar lab-row");
-      instBar.append(el("span", "hint solo-ladder-label", "TAB:"));
-      for (const m of INSTRUMENT_MODES) {
-        const btn = el("button", "phub-chip", m.short);
-        btn.type = "button";
-        btn.title = m.label;
-        btn.setAttribute("aria-pressed", String(instMode === m.id));
-        btn.addEventListener("click", () => {
-          instMode = m.id;
-          writeJsonStorage(SOLO_INST_KEY, instMode);
-          render();
-        });
-        instBar.append(btn);
-      }
-
-      // Simple sub-navigation so only ONE tool is shown at a time
       const labSubBar = el("div", "phub-subtabs");
       for (const [id, label] of [
-        ["modes", "Melodic Minor"],
+        ["modes", "Melodic Minor & Cadences"],
         ["challenge", "Improv Challenge"],
         ["fusion", "Sax-Fusion Gen"],
       ] as const) {
@@ -1001,7 +1236,6 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         labSubBar.append(sb);
       }
 
-      // Root key chips (all 12 keys)
       const rootBar = el("div", "phub-sources");
       rootBar.append(el("span", "hint solo-ladder-label", "Key:"));
       PITCH_NAMES.forEach((name, pc) => {
@@ -1016,7 +1250,21 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         rootBar.append(btn);
       });
 
-      // 7 Melodic Minor mode chips
+      const progBar = el("div", "solo-ladder lab-row");
+      progBar.append(el("span", "hint solo-ladder-label", "Changes:"));
+      for (const pr of LAB_PROGRESSIONS) {
+        const pb = el("button", "phub-chip", pr.label);
+        pb.type = "button";
+        pb.title = pr.desc;
+        pb.setAttribute("aria-pressed", String(labProgression === pr.id));
+        pb.addEventListener("click", () => {
+          stopPreview();
+          labProgression = pr.id;
+          render();
+        });
+        progBar.append(pb);
+      }
+
       const modeBar = el("div", "lab-mode-grid");
       for (const m of MELODIC_MINOR_MODES) {
         const btn = el("button", "lab-mode-card");
@@ -1035,9 +1283,8 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         modeBar.append(btn);
       }
 
-      // Pattern selector
       const patBar = el("div", "solo-ladder lab-row");
-      patBar.append(el("span", "hint solo-ladder-label", "Pattern:"));
+      patBar.append(el("span", "hint solo-ladder-label", "Connecting pattern:"));
       for (const p of SCALE_PATTERNS) {
         const btn = el("button", "phub-chip", p.label);
         btn.type = "button";
@@ -1050,313 +1297,136 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         patBar.append(btn);
       }
 
-      // Main card with parent-scale shortcut, triad pair, live VexFlow TAB, and playback
-      const card = el("div", "solo-chunk is-active lab-card");
-      card.append(
-        el("strong", "session-hero-title", phrase.title),
-        el("div", "practice-notes", info.notes.join(" · ")),
-        el("div", "practice-guide", `Parent: ${info.parentScale} · Triad Pair: ${info.triadPairLabel} · Fits: ${mode.chords}`),
-        el("div", "solo-focus", mode.tip),
-        phraseStaff(phrase, instMode),
-      );
-
-      const actions = el("div", "solo-actions");
-      const isPlaying = playingPhraseId === phrase.id;
-      const playBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop" : `▶ Listen (${labBpm} BPM)`);
-      playBtn.type = "button";
-      playBtn.setAttribute("aria-pressed", String(isPlaying));
-      playBtn.addEventListener("click", () => {
-        if (playingPhraseId === phrase.id) {
-          stopPreview();
-          render();
-          return;
-        }
-        stopPreview();
-        playingPhraseId = phrase.id;
-        activePlayer = playPhrasePreview(phrase, {
-          bpm: labBpm,
-          tempoPct: 100,
-          loop: phraseLoop,
-          click: phraseClick,
-          onBar: highlightPlayingBar,
-          onStop: () => {
-            highlightPlayingBar(null);
-            if (playingPhraseId === phrase.id) {
-              playingPhraseId = "";
-              activePlayer = null;
-              render();
-            }
-          },
-        });
-        render();
-      });
-
-      const slowBtn = el("button", "solo-opt-btn", labBpm === 80 ? "80 BPM" : labBpm === 104 ? "104 BPM" : `${labBpm} BPM`);
-      slowBtn.type = "button";
-      slowBtn.title = "Cycle tempo: 80 → 104 → 128 BPM";
-      slowBtn.addEventListener("click", () => {
-        stopPreview();
-        labBpm = labBpm === 80 ? 104 : labBpm === 104 ? 128 : 80;
-        render();
-      });
-
-      const next4th = el("button", "solo-opt-btn", "Next key (+4th)");
-      next4th.type = "button";
-      next4th.addEventListener("click", () => {
-        stopPreview();
-        labRootPc = (labRootPc + 5) % 12;
-        render();
-      });
-
-      const vampBtn = el("button", "practice-loop-btn", `Vamp ${prettyChord(info.vampSymbol)} in Play`);
-      vampBtn.type = "button";
-      vampBtn.addEventListener("click", () => {
-        stopPreview();
-        const form = [[info.vampSymbol], [info.vampSymbol], [info.vampSymbol], [info.vampSymbol]];
-        cb.openAndLoop(
-          {
-            id: `vamp:${mode.id}:${labRootPc}`,
-            title: `${info.rootName} ${mode.name} Vamp`,
-            form,
-            style: "Funk",
-            key: info.rootName,
-            piece: {
-              title: `${info.rootName} ${mode.name} Vamp`,
-              style: "Funk",
-              key: info.rootName,
-              tempo: labBpm,
-              chart: `${info.vampSymbol} | ${info.vampSymbol} | ${info.vampSymbol} | ${info.vampSymbol}`,
-            } as Piece,
-          },
-          1,
-          4,
-        );
-      });
-
-      actions.append(playBtn, slowBtn, next4th, vampBtn);
-      card.append(actions);
-
-      // Anti-scale Improv Challenge card (sparse motivic TAB + constraint chips)
-      const challenge = IMPROV_CHALLENGES[challengeIdx % IMPROV_CHALLENGES.length];
-      const motif = buildChallengeMotif(challenge, mode, labRootPc);
-      const chalCard = el("div", "solo-session-card chal-card");
-      const chalHead = el("div", "chal-head");
-      chalHead.append(el("span", "practice-badge", "Anti-scale Improv Challenge"), el("strong", "", challenge.title));
-      const rollBtn = el("button", "solo-opt-btn", "Roll challenge");
-      rollBtn.type = "button";
-      rollBtn.addEventListener("click", () => {
-        stopPreview();
-        challengeIdx = (challengeIdx + 1) % IMPROV_CHALLENGES.length;
-        render();
-      });
-      chalHead.append(rollBtn);
-
-      const ruleChips = el("div", "chal-rules");
-      for (const rule of challenge.rules) ruleChips.append(el("span", "chal-rule-chip", rule));
-
-      const chalActions = el("div", "solo-actions");
-      const isMotifPlaying = playingPhraseId === motif.id;
-      const motifPlayBtn = el("button", "solo-play-btn", isMotifPlaying ? "■ Stop motif" : "▶ Play motif");
-      motifPlayBtn.type = "button";
-      motifPlayBtn.setAttribute("aria-pressed", String(isMotifPlaying));
-      motifPlayBtn.addEventListener("click", () => {
-        if (playingPhraseId === motif.id) {
-          stopPreview();
-          render();
-          return;
-        }
-        stopPreview();
-        playingPhraseId = motif.id;
-        activePlayer = playPhrasePreview(motif, {
-          bpm: labBpm,
-          tempoPct: 100,
-          loop: phraseLoop,
-          click: phraseClick,
-          onBar: highlightPlayingBar,
-          onStop: () => {
-            highlightPlayingBar(null);
-            if (playingPhraseId === motif.id) {
-              playingPhraseId = "";
-              activePlayer = null;
-              render();
-            }
-          },
-        });
-        render();
-      });
-      chalActions.append(motifPlayBtn);
-
-      chalCard.append(chalHead, ruleChips, el("div", "solo-focus", challenge.tip), phraseStaff(motif, instMode), chalActions);
-
-      // Casey Benjamin / Neo-Soul Alto-Sax Fusion Line Generator (4-bar original lines)
-      const fusionPhrase = generateFusionLine({
-        rootPc: labRootPc,
-        flavor: fusionFlavor,
-        seed: fusionSeed,
-        octaveShift: fusionOctave,
-      });
-      const fusCard = el("div", "solo-chunk is-active lab-card");
-      const fusHead = el("div", "chal-head");
-      fusHead.append(el("span", "practice-badge", "Sax-Fusion Generator (6-str ready)"), el("strong", "", fusionPhrase.title));
-      const genBtn = el("button", "solo-opt-btn", "Generate new line");
-      genBtn.type = "button";
-      genBtn.addEventListener("click", () => {
-        stopPreview();
-        fusionSeed += 1;
-        render();
-      });
-      fusHead.append(genBtn);
-
-      const flavorRow = el("div", "solo-ladder lab-row");
-      for (const fl of FUSION_FLAVORS) {
-        const fb = el("button", "phub-chip", fl.label);
-        fb.type = "button";
-        fb.title = fl.desc;
-        fb.setAttribute("aria-pressed", String(fusionFlavor === fl.id));
-        fb.addEventListener("click", () => {
-          stopPreview();
-          fusionFlavor = fl.id;
-          render();
-        });
-        flavorRow.append(fb);
-      }
-
-      const octRow = el("div", "solo-ladder lab-row");
-      octRow.append(el("span", "hint solo-ladder-label", "Register:"));
-      for (const [val, label] of [
-        [-12, "−12 (Bass)"],
-        [0, "0 (Mid)"],
-        [12, "+12 (Sax / High C)"],
-      ] as const) {
-        const ob = el("button", "solo-tempo-chip", label);
-        ob.type = "button";
-        ob.setAttribute("aria-pressed", String(fusionOctave === val));
-        ob.addEventListener("click", () => {
-          stopPreview();
-          fusionOctave = val;
-          render();
-        });
-        octRow.append(ob);
-      }
-
-      const fusActions = el("div", "solo-actions");
-      const isFusPlaying = playingPhraseId === fusionPhrase.id;
-      const fusPlayBtn = el("button", "solo-play-btn", isFusPlaying ? "■ Stop line" : `▶ Play line (${labBpm} BPM)`);
-      fusPlayBtn.type = "button";
-      fusPlayBtn.setAttribute("aria-pressed", String(isFusPlaying));
-      fusPlayBtn.addEventListener("click", () => {
-        if (playingPhraseId === fusionPhrase.id) {
-          stopPreview();
-          render();
-          return;
-        }
-        stopPreview();
-        playingPhraseId = fusionPhrase.id;
-        activePlayer = playPhrasePreview(fusionPhrase, {
-          bpm: labBpm,
-          tempoPct: 100,
-          loop: phraseLoop,
-          click: phraseClick,
-          callResponse: phraseCallResp,
-          onBar: highlightPlayingBar,
-          onStop: () => {
-            highlightPlayingBar(null);
-            if (playingPhraseId === fusionPhrase.id) {
-              playingPhraseId = "";
-              activePlayer = null;
-              render();
-            }
-          },
-        });
-        render();
-      });
-
-      const fusBandBtn = el("button", "practice-loop-btn", "Play with band (Melody)");
-      fusBandBtn.type = "button";
-      fusBandBtn.addEventListener("click", () => {
-        stopPreview();
-        const form = fusionPhrase.chords.map((c) => [c]);
-        const tempSolo: SoloTranscription = {
-          id: fusionPhrase.id,
-          title: fusionPhrase.title,
-          artist: "Fusion Generator",
-          instrument: "Bass 6 / Alto Sax",
-          style: "Funk",
-          bpm: labBpm,
-          key: PITCH_NAMES[labRootPc],
-          source: "demo",
-          license: "Generated",
-          form,
-          phrases: [fusionPhrase],
-        };
-        cb.openAndLoop(
-          {
-            id: tempSolo.id,
-            title: tempSolo.title,
-            form,
-            style: "Funk",
-            key: tempSolo.key,
-            piece: {
-              title: tempSolo.title,
-              style: "Funk",
-              key: tempSolo.key,
-              tempo: labBpm,
-              chart: fusionPhrase.chords.join(" | "),
-              melody: soloToMelody(tempSolo, 0),
-            } as Piece,
-          },
-          1,
-          4,
-        );
-      });
-
-      const alreadySaved = importedSolos.some((s) => s.id === fusionPhrase.id);
-      const saveSoloBtn = el("button", "solo-opt-btn", alreadySaved ? "★ Saved in Solos" : "☆ Save to Solos & TABs");
-      saveSoloBtn.type = "button";
-      saveSoloBtn.disabled = alreadySaved;
-      saveSoloBtn.addEventListener("click", () => {
-        const form = fusionPhrase.chords.map((c) => [c]);
-        const saved: SoloTranscription = {
-          id: fusionPhrase.id,
-          title: fusionPhrase.title,
-          artist: "Fusion Generator",
-          instrument: "Bass 6 / Alto Sax",
-          style: "Funk",
-          bpm: labBpm,
-          key: PITCH_NAMES[labRootPc],
-          source: "import",
-          license: "Generated / Original",
-          form,
-          phrases: [fusionPhrase],
-        };
-        importedSolos = [saved, ...importedSolos.filter((s) => s.id !== saved.id)];
-        writeJsonStorage(SOLO_IMPORT_KEY, importedSolos);
-        render();
-      });
-      const fusCallRespBtn = el("button", "solo-opt-btn", phraseCallResp ? "Call & Resp on" : "Call & Resp");
-      fusCallRespBtn.type = "button";
-      fusCallRespBtn.title = "4 bars line, then 4 bars click-only space for your answer";
-      fusCallRespBtn.setAttribute("aria-pressed", String(phraseCallResp));
-      fusCallRespBtn.addEventListener("click", () => {
-        phraseCallResp = !phraseCallResp;
-        if (playingPhraseId === fusionPhrase.id) stopPreview();
-        render();
-      });
-      fusActions.append(fusPlayBtn, fusCallRespBtn, fusBandBtn, saveSoloBtn);
-
-      fusCard.append(fusHead, el("div", "solo-focus", fusionPhrase.focus ?? ""), flavorRow, octRow, phraseStaff(fusionPhrase, instMode), fusActions);
-
       const introText =
         labSection === "modes"
-          ? "Pick a key, a Melodic Minor mode, and a pattern. Tap Listen or Vamp in Play."
+          ? "Voice-led Melodic Minor patterns across real chord transitions (instead of restarting from the root on every bar)."
           : labSection === "challenge"
-            ? "One short rule + sparse motif to help you stop running scales."
-            : "Generate 4-bar Neo-Soul / alto-sax fusion lines tailored for 6-string bass.";
+            ? "Anti-scale constraints with sparse voice-led motifs resolving across chord changes."
+            : "Generate 4-bar Neo-Soul / alto-sax fusion lines voice-led across real chord progressions.";
 
       const nodes: HTMLElement[] = [el("p", "hint", introText), labSubBar, instBar, rootBar];
-      if (labSection === "modes") nodes.push(modeBar, patBar, card);
-      else if (labSection === "challenge") nodes.push(modeBar, chalCard);
-      else nodes.push(fusCard);
+
+      if (labSection === "modes") {
+        const phrase = buildScaleExercise(mode, labRootPc, labPattern, labProgression);
+        const card = el("div", "solo-chunk is-active lab-card");
+        card.append(
+          el("strong", "session-hero-title", phrase.title),
+          el("div", "practice-chords", phrase.chords.map(prettyBarChords).join(" → ")),
+          el("div", "practice-notes", `Mode notes (${info.rootName}): ${info.notes.join(" · ")}`),
+          el("div", "practice-guide", `Parent: ${info.parentScale} · Triad Pair: ${info.triadPairLabel}`),
+          el("div", "solo-focus", phrase.focus ?? mode.tip),
+          phraseStaff(phrase, instMode),
+          buildPlayControls(phrase, labForm, info.rootName, "Melodic Minor Lab"),
+        );
+        nodes.push(modeBar, progBar, patBar, card);
+      } else if (labSection === "challenge") {
+        const challenge = IMPROV_CHALLENGES[challengeIdx % IMPROV_CHALLENGES.length];
+        const motif = buildChallengeMotif(challenge, mode, labRootPc, labProgression);
+        const chalCard = el("div", "solo-chunk is-active lab-card");
+        const chalHead = el("div", "chal-head");
+        chalHead.append(el("span", "practice-badge", "Anti-scale Improv Challenge"), el("strong", "", challenge.title));
+        const rollBtn = el("button", "solo-opt-btn", "Roll challenge");
+        rollBtn.type = "button";
+        rollBtn.addEventListener("click", () => {
+          stopPreview();
+          challengeIdx = (challengeIdx + 1) % IMPROV_CHALLENGES.length;
+          render();
+        });
+        chalHead.append(rollBtn);
+
+        const ruleChips = el("div", "chal-rules");
+        for (const rule of challenge.rules) ruleChips.append(el("span", "chal-rule-chip", rule));
+
+        chalCard.append(
+          chalHead,
+          el("div", "practice-chords", motif.chords.map(prettyBarChords).join(" → ")),
+          ruleChips,
+          el("div", "solo-focus", challenge.tip),
+          phraseStaff(motif, instMode),
+          buildPlayControls(motif, labForm, info.rootName, "Improv Challenge"),
+        );
+        nodes.push(modeBar, progBar, chalCard);
+      } else {
+        const fusionPhrase = generateFusionLine({
+          rootPc: labRootPc,
+          flavor: fusionFlavor,
+          progression: fusionProg,
+          seed: fusionSeed,
+          octaveShift: fusionOctave,
+        });
+        const fusForm = fusionPhrase.chords.map((c) => splitBarChords(c));
+        const fusCard = el("div", "solo-chunk is-active lab-card");
+        const fusHead = el("div", "chal-head");
+        fusHead.append(el("span", "practice-badge", "Sax-Fusion Generator (6-str ready)"), el("strong", "", fusionPhrase.title));
+        const genBtn = el("button", "solo-opt-btn", "Generate new line");
+        genBtn.type = "button";
+        genBtn.addEventListener("click", () => {
+          stopPreview();
+          fusionSeed += 1;
+          render();
+        });
+        fusHead.append(genBtn);
+
+        const fusProgRow = el("div", "solo-ladder lab-row");
+        fusProgRow.append(el("span", "hint solo-ladder-label", "Changes:"));
+        for (const fp of FUSION_PROGRESSIONS) {
+          const pb = el("button", "phub-chip", fp.label);
+          pb.type = "button";
+          pb.title = fp.desc;
+          pb.setAttribute("aria-pressed", String(fusionProg === fp.id));
+          pb.addEventListener("click", () => {
+            stopPreview();
+            fusionProg = fp.id;
+            render();
+          });
+          fusProgRow.append(pb);
+        }
+
+        const flavorRow = el("div", "solo-ladder lab-row");
+        flavorRow.append(el("span", "hint solo-ladder-label", "Style:"));
+        for (const fl of FUSION_FLAVORS) {
+          const fb = el("button", "phub-chip", fl.label);
+          fb.type = "button";
+          fb.title = fl.desc;
+          fb.setAttribute("aria-pressed", String(fusionFlavor === fl.id));
+          fb.addEventListener("click", () => {
+            stopPreview();
+            fusionFlavor = fl.id;
+            render();
+          });
+          flavorRow.append(fb);
+        }
+
+        const octRow = el("div", "solo-ladder lab-row");
+        octRow.append(el("span", "hint solo-ladder-label", "Register:"));
+        for (const [val, label] of [
+          [-12, "−12 (Bass)"],
+          [0, "0 (Mid)"],
+          [12, "+12 (Sax / High C)"],
+        ] as const) {
+          const ob = el("button", "solo-tempo-chip", label);
+          ob.type = "button";
+          ob.setAttribute("aria-pressed", String(fusionOctave === val));
+          ob.addEventListener("click", () => {
+            stopPreview();
+            fusionOctave = val;
+            render();
+          });
+          octRow.append(ob);
+        }
+
+        fusCard.append(
+          fusHead,
+          el("div", "practice-chords", fusionPhrase.chords.map(prettyBarChords).join(" → ")),
+          el("div", "solo-focus", fusionPhrase.focus ?? ""),
+          fusProgRow,
+          flavorRow,
+          octRow,
+          phraseStaff(fusionPhrase, instMode),
+          buildPlayControls(fusionPhrase, fusForm, PITCH_NAMES[labRootPc], "Fusion Generator"),
+        );
+        nodes.push(fusCard);
+      }
 
       body.replaceChildren(...nodes);
     }
@@ -1375,17 +1445,137 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       );
       body.append(empty);
     } else if (drill === "transitions") {
+      // Instrument + Connecting Pattern selector for all song chord transitions!
+      const instBar = makeInstBar();
+      const patBar = el("div", "solo-ladder lab-row");
+      patBar.append(el("span", "hint solo-ladder-label", "Pattern:"));
+      for (const p of TRANSITION_PATTERNS) {
+        const pb = el("button", "phub-chip", p.label);
+        pb.type = "button";
+        pb.title = p.desc;
+        pb.setAttribute("aria-pressed", String(songTransPattern === p.id));
+        pb.addEventListener("click", () => {
+          stopPreview();
+          songTransPattern = p.id;
+          render();
+        });
+        patBar.append(pb);
+      }
+      body.append(instBar, patBar);
+
       const grid = el("div", "practice-grid");
       for (const { item, tr } of transList.slice(0, 24)) {
-        const card = el("div", "practice-card");
+        const transId = `${item.id}:${tr.fromBar}-${tr.toBar}:${tr.label}`;
+        const isOpen = expandedSongTransId === transId || expandedSongTransId === `${item.id}:${tr.fromBar}-${tr.toBar}`;
+        const card = el("div", isOpen ? "practice-card practice-card-wide" : "practice-card");
         const top = el("div", "practice-card-top");
         top.append(el("span", "practice-badge", tr.kind), el("span", "practice-bars", `${item.title} · ${tr.fromBar === tr.toBar ? `B${tr.fromBar}` : `B${tr.fromBar}–${tr.toBar}`}`));
         const chords = el("div", "practice-chords", tr.chords.map(prettyChord).join(" → "));
         const guide = el("div", "practice-guide", `3/7: ${tr.guideLine}`);
-        const btn = el("button", "practice-loop-btn", "Practice (Loop)");
-        btn.type = "button";
-        btn.addEventListener("click", () => cb.openAndLoop(item, tr.fromBar, tr.toBar));
-        card.append(top, chords, guide, btn);
+
+        const btnRow = el("div", "solo-actions");
+        const loopBtn = el("button", "practice-loop-btn", "Loop in Play");
+        loopBtn.type = "button";
+        loopBtn.addEventListener("click", () => {
+          stopPreview();
+          cb.openAndLoop(item, tr.fromBar, tr.toBar);
+        });
+        const expandBtn = el("button", "solo-opt-btn", isOpen ? "Hide TAB" : "Pattern & TAB");
+        expandBtn.type = "button";
+        expandBtn.setAttribute("aria-pressed", String(isOpen));
+        expandBtn.addEventListener("click", () => {
+          stopPreview();
+          expandedSongTransId = isOpen ? "" : transId;
+          render();
+        });
+        btnRow.append(loopBtn, expandBtn);
+        card.append(top, chords, guide, btnRow);
+
+        if (isOpen) {
+          const sliceForm = item.form.slice(Math.max(0, tr.fromBar - 1), Math.max(tr.fromBar, tr.toBar));
+          const exPhrase = buildTransitionExercise({
+            id: `songtr:${transId}:${songTransPattern}`,
+            title: `${item.title} (B${tr.fromBar}–${tr.toBar}) — ${tr.chords.map(prettyChord).join(" → ")}`,
+            form: sliceForm.length ? sliceForm : tr.chords.map((c) => [c]),
+            pattern: songTransPattern,
+            startBar: tr.fromBar,
+          });
+
+          const exActions = el("div", "solo-actions solo-actions-secondary");
+          const isPlaying = playingPhraseId === exPhrase.id;
+          const listenBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop" : "▶ Listen (with chords)");
+          listenBtn.type = "button";
+          listenBtn.setAttribute("aria-pressed", String(isPlaying));
+          listenBtn.addEventListener("click", () => {
+            if (playingPhraseId === exPhrase.id) {
+              stopPreview();
+              render();
+              return;
+            }
+            stopPreview();
+            playingPhraseId = exPhrase.id;
+            activePlayer = playPhrasePreview(exPhrase, {
+              bpm: item.piece?.tempo ?? labBpm,
+              tempoPct: 100,
+              loop: phraseLoop,
+              click: phraseClick,
+              chords: phraseChords,
+              callResponse: phraseCallResp,
+              onBar: highlightPlayingBar,
+              onStop: () => {
+                highlightPlayingBar(null);
+                if (playingPhraseId === exPhrase.id) {
+                  playingPhraseId = "";
+                  activePlayer = null;
+                  render();
+                }
+              },
+            });
+            render();
+          });
+
+          const crBtn = el("button", "solo-opt-btn", phraseCallResp ? "Call & Resp on" : "Call & Resp");
+          crBtn.type = "button";
+          crBtn.setAttribute("aria-pressed", String(phraseCallResp));
+          crBtn.addEventListener("click", () => {
+            phraseCallResp = !phraseCallResp;
+            if (playingPhraseId === exPhrase.id) stopPreview();
+            render();
+          });
+
+          const playWithBandBtn = el("button", "practice-loop-btn", "Play line + Band");
+          playWithBandBtn.type = "button";
+          playWithBandBtn.title = "Opens the song, loops these bars, and plays this voice-led exercise as Melody";
+          playWithBandBtn.addEventListener("click", () => {
+            stopPreview();
+            const chart = item.form.map((b) => b.join(" ")).join(" | ");
+            cb.openAndLoop(
+              {
+                ...item,
+                piece: {
+                  ...(item.piece ?? {
+                    title: item.title,
+                    style: item.style ?? "Swing",
+                    key: item.key ?? "C",
+                    tempo: labBpm,
+                    chart,
+                    ending: item.form[0]?.[0] ?? "C",
+                    feels: ["swing", "swing", "swing"],
+                    hits: [],
+                  }),
+                  chart,
+                  melody: phrasesToMelody([exPhrase], 0),
+                } as Piece,
+              },
+              tr.fromBar,
+              tr.toBar,
+            );
+          });
+
+          exActions.append(listenBtn, crBtn, playWithBandBtn);
+          card.append(el("div", "solo-focus", exPhrase.focus ?? ""), phraseStaff(exPhrase, instMode), exActions);
+        }
+
         grid.append(card);
       }
       body.append(grid);
@@ -1441,8 +1631,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       importedSolos = readJsonStorage<SoloTranscription[]>(SOLO_IMPORT_KEY, []);
       soloProgress = readJsonStorage<Record<string, PhraseProgress>>(SOLO_PROGRESS_KEY, {});
       reviews = readJsonStorage<Record<string, ReviewState>>(SESSION_REVIEWS_KEY, {});
-      const savedInst = readJsonStorage<string>(SOLO_INST_KEY, "guitar");
-      if (INSTRUMENT_MODES.some((m) => m.id === savedInst)) instMode = savedInst as InstrumentTabMode;
+      instMode = readSavedInst();
       sessionBlocks = [];
       render();
     },

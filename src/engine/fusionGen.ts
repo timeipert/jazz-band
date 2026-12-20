@@ -1,25 +1,30 @@
 // Procedural Neo-Soul / Modern Alto-Sax Fusion line generator (Casey Benjamin inspired).
-// Builds original, playable 4-bar phrases featuring half-step pentatonic siding
-// (outside -> inside tension), m9/m11 upper-structure sweeps, sax breath gaps,
-// and wide G/C-string intervals tailored for 6-string bass, guitar, and Eb/Bb horns.
+// Builds original, playable 4-bar phrases voice-led across real Neo-Soul / Fusion
+// chord progressions featuring half-step pentatonic siding (outside -> inside resolution),
+// m9/m11/#11 upper-structure sweeps, sax breath gaps, and wide G/C-string intervals.
 
 import { PITCH_NAMES } from "./melodicMinor";
+import { buildChordSlots } from "./transitionPatterns";
 import type { SoloNote, SoloPhrase } from "./transcriptions";
 
 export type FusionFlavor = "siding" | "m11-sweep" | "breath-pocket" | "wide-leaps";
+export type FusionProgressionId = "neo-soul" | "backdoor-soul" | "modal-shift" | "funk-pocket";
 
 export const FUSION_FLAVORS: readonly { id: FusionFlavor; label: string; desc: string }[] = [
-  { id: "siding", label: "Pentatonic Siding", desc: "Slips +1 st outside in bar 2, then snaps back to m9/11" },
-  { id: "m11-sweep", label: "m9 / m11 Sweeps", desc: "Lush upper-structure stacks across high G/C strings" },
-  { id: "breath-pocket", label: "Sax Breath Pocket", desc: "Syncopated off-beats with genuine air & silence" },
-  { id: "wide-leaps", label: "Wide Fusion Leaps", desc: "4ths, 7ths & octaves — zero box-pattern running" },
+  { id: "siding", label: "Pentatonic Siding", desc: "Slips +1 st outside in bar 2, then resolves by half-step into bar 3's chord" },
+  { id: "m11-sweep", label: "9th / #11 Sweeps", desc: "Upper-structure arpeggio stacks voice-led across every chord change" },
+  { id: "breath-pocket", label: "Sax Breath Pocket", desc: "Syncopated off-beats resolving across barlines with genuine silence" },
+  { id: "wide-leaps", label: "Wide Fusion Leaps", desc: "4ths, 7ths & octaves pivoting smoothly into incoming guide tones" },
+];
+
+export const FUSION_PROGRESSIONS: readonly { id: FusionProgressionId; label: string; desc: string }[] = [
+  { id: "neo-soul", label: "Neo-Soul (i9→♭VI→iv→Valt)", desc: "Lush minor → Lydian ♭VImaj7#11 → iv9 → V7alt turnaround" },
+  { id: "backdoor-soul", label: "Backdoor Soul", desc: "i9 → iv9 / ♭VII7#11 → ♭IIImaj9 → V7alt" },
+  { id: "modal-shift", label: "Chromatic Planing", desc: "Minor-3rd modal shift i9 → ♭iii9 → ♭IImaj7#11 → V7alt" },
+  { id: "funk-pocket", label: "Dorian Funk → Valt", desc: "i9 → IV13 → i9 → ♭VI7#11 / V7alt" },
 ];
 
 const ASCII_ROOTS = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"] as const;
-
-// Minor pentatonic + lush extensions (9th, 11th) relative to root
-const MIN_PENT = [0, 3, 5, 7, 10, 12, 14, 15, 17, 19] as const;
-const M11_STACK = [0, 3, 7, 10, 14, 17, 19, 22] as const;
 
 /** Simple deterministic PRNG (mulberry32) so generated lines are reproducible & testable. */
 function makeRng(seed: number) {
@@ -32,141 +37,227 @@ function makeRng(seed: number) {
   };
 }
 
+export function buildFusionProgressionForm(rootPc: number, prog: FusionProgressionId = "neo-soul"): string[][] {
+  const r = ((rootPc % 12) + 12) % 12;
+  const ch = (semi: number, suffix: string) => `${ASCII_ROOTS[(r + semi + 120) % 12]}${suffix}`;
+  switch (prog) {
+    case "backdoor-soul":
+      return [[ch(0, "m9")], [ch(5, "m9"), ch(10, "7#11")], [ch(3, "maj9")], [ch(7, "7alt")]];
+    case "modal-shift":
+      return [[ch(0, "m9")], [ch(3, "m9")], [ch(1, "maj7#11")], [ch(7, "7alt")]];
+    case "funk-pocket":
+      return [[ch(0, "m9")], [ch(5, "13")], [ch(0, "m9")], [ch(8, "7#11"), ch(7, "7alt")]];
+    case "neo-soul":
+    default:
+      return [[ch(0, "m9")], [ch(8, "maj7#11")], [ch(5, "m9")], [ch(7, "7alt")]];
+  }
+}
+
 export interface FusionGenOptions {
   rootPc: number;
   flavor: FusionFlavor;
   seed: number;
+  progression?: FusionProgressionId;
   /** Octave shift in semitones (-12 = deep bass, 0 = mid, +12 = alto sax range on high C-string). */
   octaveShift?: number;
 }
 
+/** Picks the MIDI note in [lo, hi] matching one of `pcs` closest to `near`. */
+function closestPitch(near: number, pcs: readonly number[], lo = 46, hi = 74, avoidExact = false): number {
+  const set = new Set(pcs.map((p) => ((p % 12) + 12) % 12));
+  let best = near;
+  let bestCost = Infinity;
+  for (let m = lo; m <= hi; m++) {
+    if (!set.has(m % 12)) continue;
+    const dist = Math.abs(m - near);
+    const cost = dist + (avoidExact && dist === 0 ? 2.2 : 0);
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = m;
+    }
+  }
+  return best;
+}
+
+/** Builds an ascending pitch ladder in [lo, hi] from `pcs`. */
+function pitchLadder(pcs: readonly number[], lo = 46, hi = 74): number[] {
+  const set = new Set(pcs.map((p) => ((p % 12) + 12) % 12));
+  const out: number[] = [];
+  for (let m = lo; m <= hi; m++) if (set.has(m % 12)) out.push(m);
+  return out;
+}
+
 /**
  * Generates an original 4-bar Neo-Soul / Fusion sax-style solo phrase
- * over a static `m7 / m9` vamp (or `m7 → IV7` pocket) in `rootPc`.
+ * voice-led across real 4-bar chord transitions in `rootPc`.
  */
 export function generateFusionLine(opts: FusionGenOptions): SoloPhrase {
   const r = ((opts.rootPc % 12) + 12) % 12;
   const shift = opts.octaveShift ?? 0;
+  const prog = opts.progression ?? "neo-soul";
   const rng = makeRng(opts.seed);
   const pick = <T,>(arr: readonly T[]) => arr[Math.floor(rng() * arr.length)];
 
-  // Default alto-sax / high C-string friendly base octave (F3=53 .. E4=64)
-  const baseMidi = 50 + r + shift;
-  const chordHome = `${ASCII_ROOTS[r]}m7`;
-  const chordAlt = `${ASCII_ROOTS[(r + 5) % 12]}7`;
+  const form = buildFusionProgressionForm(r, prog);
+  const slots = buildChordSlots(form, 1);
+  const chords = form.map((b) => b.join(" / "));
   const rootName = PITCH_NAMES[r];
-  const chords = opts.flavor === "siding" ? [chordHome, chordHome, chordHome, chordHome] : [chordHome, chordHome, chordAlt, chordHome];
 
   const notes: SoloNote[] = [];
-  const push = (bar: number, beat: number, dur: number, midi: number, chord: string) => {
-    notes.push({ bar, beat, dur, midi: Math.max(23, Math.min(84, midi)), chord });
+  let cursor = 55 + (r % 6);
+
+  const slotAt = (bar: number, beat: number) => {
+    const inBar = slots.filter((s) => s.bar === bar);
+    return (inBar.length > 1 && beat >= 2 ? inBar[1] : inBar[0]) ?? slots[0];
   };
 
+  const push = (bar: number, beat: number, dur: number, rawMidi: number) => {
+    const s = slotAt(bar, beat);
+    const midi = Math.max(23, Math.min(86, rawMidi + shift));
+    notes.push({ bar, beat, dur, midi, chord: s.symbol });
+    cursor = rawMidi;
+  };
+
+  // Pentatonic subset of a chord's 7-note scale: degrees [0, 2, 3, 4, 6] (minor/dominant pentatonic colors)
+  const pentOf = (s: ReturnType<typeof slotAt>) => [s.scalePcs[0], s.scalePcs[2], s.scalePcs[3], s.scalePcs[4], s.scalePcs[6]];
+  // Lush upper-structure extensions: [3rd, 5th, 7th, 9th, 11/#11]
+  const upperOf = (s: ReturnType<typeof slotAt>) => [s.chordPcs[1], s.chordPcs[2], s.chordPcs[3], s.scalePcs[1], s.scalePcs[3]];
+
   if (opts.flavor === "siding") {
-    // Bar 1: clean inside minor pentatonic pickup
-    const b1Start = pick([0, 2, 3]);
-    push(1, 0.5, 0.5, baseMidi + MIN_PENT[b1Start], chordHome);
-    push(1, 1.0, 0.5, baseMidi + MIN_PENT[b1Start + 1], chordHome);
-    push(1, 1.5, 0.5, baseMidi + MIN_PENT[b1Start + 2], chordHome);
-    push(1, 2.0, 1.0, baseMidi + MIN_PENT[b1Start + 3], chordHome);
-    push(1, 3.5, 0.5, baseMidi + MIN_PENT[b1Start + 2] + 1, chordHome); // lead into outside bar
+    // Bar 1: clean inside pentatonic cell over chord 1
+    const s1 = slotAt(1, 0);
+    const lad1 = pitchLadder(pentOf(s1));
+    const i1 = Math.max(1, Math.min(lad1.length - 5, pick([2, 3, 4])));
+    push(1, 0.5, 0.5, lad1[i1]);
+    push(1, 1.0, 0.5, lad1[i1 + 1]);
+    push(1, 1.5, 0.5, lad1[i1 + 2]);
+    push(1, 2.0, 1.0, lad1[i1 + 3]);
+    push(1, 3.5, 0.5, lad1[i1 + 2] + 1); // chromatic slip into outside bar 2!
 
-    // Bar 2: +1 semitone OUTSIDE pentatonic siding!
-    const out = pick([2, 3, 4]);
-    push(2, 0.0, 0.5, baseMidi + MIN_PENT[out] + 1, chordHome);
-    push(2, 0.5, 0.5, baseMidi + MIN_PENT[out + 1] + 1, chordHome);
-    push(2, 1.0, 0.5, baseMidi + MIN_PENT[out + 2] + 1, chordHome);
-    push(2, 1.5, 0.5, baseMidi + MIN_PENT[out + 1] + 1, chordHome);
-    push(2, 2.0, 0.5, baseMidi + MIN_PENT[out] + 1, chordHome);
-    push(2, 2.5, 0.5, baseMidi + MIN_PENT[out - 1] + 1, chordHome);
-    // Air gap before snapping back inside on beat 3.5
+    // Bar 2: +1 semitone OUTSIDE pentatonic siding against bar 2's harmony!
+    const s2 = slotAt(2, 0);
+    const outPcs = pentOf(s2).map((p) => (p + 1) % 12);
+    const ladOut = pitchLadder(outPcs);
+    const io = Math.max(1, Math.min(ladOut.length - 4, pick([2, 3, 4])));
+    push(2, 0.0, 0.5, ladOut[io]);
+    push(2, 0.5, 0.5, ladOut[io + 1]);
+    push(2, 1.0, 0.5, ladOut[io + 2]);
+    push(2, 1.5, 0.5, ladOut[io + 1]);
+    push(2, 2.0, 0.5, ladOut[io]);
+    // Beat 3.5: half-step lead directly into Bar 3's incoming guide/9th tone!
+    const s3 = slotAt(3, 0);
+    const bar3Target = closestPitch(cursor, [s3.chordPcs[1], s3.chordPcs[3], s3.scalePcs[1]]);
+    push(2, 3.5, 0.5, bar3Target + 1);
 
-    // Bar 3: snap back inside on juicy 9th/11th!
-    push(3, 0.0, 1.0, baseMidi + 14, chordHome); // 9th
-    push(3, 1.5, 0.5, baseMidi + 10, chordHome); // b7
-    push(3, 2.0, 0.5, baseMidi + 7, chordHome); // 5th
-    push(3, 2.5, 0.5, baseMidi + 5, chordHome); // 11th
-    push(3, 3.0, 1.0, baseMidi + 3, chordHome); // b3
+    // Bar 3: snap back INSIDE onto Bar 3's target chord tone, then glide down its scale!
+    const lad3 = pitchLadder(s3.scalePcs);
+    const i3 = Math.max(3, lad3.indexOf(bar3Target) >= 0 ? lad3.indexOf(bar3Target) : 5);
+    push(3, 0.0, 1.0, bar3Target);
+    push(3, 1.5, 0.5, lad3[Math.max(0, i3 - 1)]);
+    push(3, 2.0, 0.5, lad3[Math.max(0, i3 - 2)]);
+    push(3, 2.5, 0.5, lad3[Math.max(0, i3 - 3)]);
+    push(3, 3.0, 1.0, closestPitch(lad3[Math.max(0, i3 - 3)], [s3.chordPcs[1], s3.chordPcs[3]]));
 
-    // Bar 4: relaxed resolution with space
-    const endTarget = pick([0, 7, 14]);
-    push(4, 0.5, 0.5, baseMidi + endTarget + 1, chordHome);
-    push(4, 1.0, 0.5, baseMidi + endTarget - 1, chordHome);
-    push(4, 1.5, 1.5, baseMidi + endTarget, chordHome);
+    // Bar 4: altered/turnaround tension resolving back toward Bar 1's home chord!
+    const s4 = slotAt(4, 2);
+    const g4 = closestPitch(cursor, [s4.chordPcs[1], s4.chordPcs[3]]);
+    const tension4 = closestPitch(g4 + pick([2, 3]), [s4.scalePcs[1], s4.scalePcs[5]]); // b9/#9 or b13
+    const homeTarget = closestPitch(tension4, [s1.chordPcs[1], s1.scalePcs[1]]);
+    push(4, 0.5, 0.5, g4);
+    push(4, 1.0, 0.5, tension4);
+    push(4, 1.5, 1.0, closestPitch(tension4 - 2, s4.scalePcs, 46, 74, true));
+    push(4, 3.0, 1.0, homeTarget + (tension4 >= homeTarget ? 1 : -1));
   } else if (opts.flavor === "m11-sweep") {
-    // Bar 1: lush rising m9/m11 arpeggio
-    const startIdx = pick([0, 1]);
-    [0, 0.5, 1, 1.5, 2, 2.5].forEach((beat, i) => {
-      push(1, beat, 0.5, baseMidi + M11_STACK[(startIdx + i) % M11_STACK.length], chordHome);
-    });
-    push(1, 3.0, 1.0, baseMidi + M11_STACK[(startIdx + 5) % M11_STACK.length], chordHome);
+    // Upper-structure 9th/11th/#11 sweeps tailored to EACH bar's chord and voice-led across barlines!
+    for (let bar = 1; bar <= 4; bar++) {
+      const sA = slotAt(bar, 0);
+      const sB = slotAt(bar, 2);
+      const ladA = pitchLadder(upperOf(sA));
+      const start = Math.max(0, Math.min(ladA.length - 6, pick([1, 2])));
 
-    // Bar 2: descending upper-structure dyads/triad echo
-    const hi = pick([5, 6, 7]);
-    push(2, 0.5, 0.5, baseMidi + M11_STACK[hi], chordHome);
-    push(2, 1.0, 0.5, baseMidi + M11_STACK[hi - 2], chordHome);
-    push(2, 1.5, 0.5, baseMidi + M11_STACK[hi - 1], chordHome);
-    push(2, 2.0, 1.0, baseMidi + M11_STACK[hi - 3], chordHome);
-
-    // Bar 3: IV7 color shift (e.g. Dorian ♮6 / Mixolydian)
-    push(3, 0.0, 0.5, baseMidi + 5, chordAlt);
-    push(3, 0.5, 0.5, baseMidi + 9, chordAlt);
-    push(3, 1.0, 0.5, baseMidi + 12, chordAlt);
-    push(3, 1.5, 0.5, baseMidi + 15, chordAlt);
-    push(3, 2.0, 1.0, baseMidi + 14, chordAlt);
-
-    // Bar 4: breath + high 9th / root landing
-    push(4, 0.5, 0.5, baseMidi + 17, chordHome);
-    push(4, 1.0, 0.5, baseMidi + 14, chordHome);
-    push(4, 1.5, 1.5, baseMidi + 12, chordHome);
+      if (bar % 2 === 1) {
+        // Ascending upper-structure sweep + hold on top color tone
+        for (let k = 0; k < 5; k++) {
+          push(bar, k * 0.5, 0.5, ladA[start + k]);
+        }
+        const top = closestPitch(ladA[start + 4] + 2, upperOf(sB));
+        push(bar, 2.5, 1.5, top);
+      } else {
+        // Voice-lead by step from previous bar's peak, then cascade down in 3rds/4ths with air
+        const entry = closestPitch(cursor, [sA.chordPcs[1], sA.chordPcs[3], sA.scalePcs[1]], 48, 74, true);
+        const ladB = pitchLadder(upperOf(sB));
+        const hi = Math.max(3, Math.min(ladB.length - 1, ladB.findIndex((m) => m >= entry)));
+        push(bar, 0.0, 1.0, entry);
+        push(bar, 1.5, 0.5, ladB[hi - 1]);
+        push(bar, 2.0, 0.5, ladB[hi - 3]);
+        push(bar, 2.5, 1.0, ladB[hi - 2]);
+      }
+    }
   } else if (opts.flavor === "breath-pocket") {
-    // Sparse sax phrasing with real air between ideas
-    push(1, 0.5, 0.5, baseMidi + pick([3, 7, 10]), chordHome);
-    push(1, 1.5, 1.0, baseMidi + pick([10, 14]), chordHome);
-    // Rest through beat 4 of bar 1
+    // Sparse sax phrasing: phrases start late and resolve OVER the barline onto the new chord's guide tones!
+    const s1 = slotAt(1, 0);
+    const s2 = slotAt(2, 0);
+    const s3 = slotAt(3, 0);
+    const s4 = slotAt(4, 2);
 
-    push(2, 1.0, 0.5, baseMidi + pick([12, 15]), chordHome);
-    push(2, 1.5, 0.5, baseMidi + pick([10, 14]), chordHome);
-    push(2, 2.0, 1.0, baseMidi + pick([7, 12]), chordHome);
+    const g1 = closestPitch(56 + pick([0, 3]), [s1.chordPcs[1], s1.chordPcs[3]]);
+    push(1, 0.5, 0.5, g1);
+    push(1, 1.5, 1.0, closestPitch(g1 + 3, upperOf(s1), 48, 74, true));
+    // Breath, then beat 3.5 pickup into Bar 2!
+    const g2 = closestPitch(cursor, [s2.chordPcs[1], s2.chordPcs[3], s2.scalePcs[3]]);
+    push(1, 3.5, 0.5, g2 + 1);
 
-    // Repeat rhythm on bar 3 over IV7
-    push(3, 0.5, 0.5, baseMidi + pick([9, 12]), chordAlt);
-    push(3, 1.5, 1.0, baseMidi + pick([15, 17]), chordAlt);
+    // Bar 2: land on new chord, answer phrase, rest
+    push(2, 0.0, 1.5, g2);
+    push(2, 2.0, 0.5, closestPitch(g2 + 3, s2.scalePcs, 48, 74, true));
+    push(2, 2.5, 1.0, closestPitch(g2 - 2, [s2.chordPcs[1], s2.chordPcs[3]]));
 
-    // Bar 4 answer
-    push(4, 0.5, 0.5, baseMidi + 14, chordHome);
-    push(4, 1.0, 0.5, baseMidi + 10, chordHome);
-    push(4, 2.0, 1.5, baseMidi + 7, chordHome);
+    // Bar 3: syncopated motif on chord 3 leading into Bar 4's V7alt
+    const g3 = closestPitch(cursor, [s3.chordPcs[1], s3.scalePcs[1]]);
+    push(3, 1.0, 0.5, g3);
+    push(3, 1.5, 1.0, closestPitch(g3 + 4, upperOf(s3), 48, 74, true));
+    const g4 = closestPitch(cursor, [s4.chordPcs[1], s4.chordPcs[3]]);
+    push(3, 3.5, 0.5, g4 - 1);
+
+    // Bar 4: land on V7alt guide tone, hit altered color, leave space
+    push(4, 0.0, 1.0, g4);
+    push(4, 1.5, 0.5, closestPitch(g4 + 3, [s4.scalePcs[1], s4.scalePcs[5]]));
+    push(4, 2.0, 1.5, closestPitch(g4 - 1, s4.chordPcs));
   } else {
-    // Wide Fusion Leaps: 4ths, 7ths, octaves
-    const leap = pick([5, 7, 10, 12]);
-    push(1, 0.0, 0.5, baseMidi + 3, chordHome);
-    push(1, 0.5, 0.5, baseMidi + 3 + leap, chordHome);
-    push(1, 1.5, 1.0, baseMidi + 14, chordHome);
-    push(1, 3.0, 0.5, baseMidi + 7, chordHome);
+    // Wide Fusion Leaps: wide 4ths/7ths inside each bar, connected by 1-2 semitone voice-leading across barlines!
+    const intervalChoices = [5, 7, 10];
+    for (let bar = 1; bar <= 4; bar++) {
+      const sA = slotAt(bar, 0);
+      const sB = slotAt(bar, 2);
+      // Smooth step pivot across the barline into the incoming chord's guide/color tone!
+      const entry = closestPitch(cursor, [sA.chordPcs[1], sA.chordPcs[3], sA.scalePcs[1]], 46, 72, bar > 1);
+      const leap = pick(intervalChoices);
+      const high = closestPitch(entry + leap, sA.scalePcs, 48, 74, true);
+      const mid = closestPitch(high - 4, [sB.chordPcs[1], sB.chordPcs[3], sB.scalePcs[3]], 46, 72, true);
 
-    push(2, 0.0, 0.5, baseMidi + 7 + 12, chordHome);
-    push(2, 1.0, 0.5, baseMidi + 10, chordHome);
-    push(2, 2.0, 1.0, baseMidi + 17, chordHome);
-
-    push(3, 0.5, 0.5, baseMidi + 5, chordAlt);
-    push(3, 1.0, 0.5, baseMidi + 15, chordAlt);
-    push(3, 2.0, 0.5, baseMidi + 9, chordAlt);
-    push(3, 2.5, 1.0, baseMidi + 14, chordAlt);
-
-    push(4, 0.5, 0.5, baseMidi + 12, chordHome);
-    push(4, 1.0, 0.5, baseMidi + 19, chordHome);
-    push(4, 2.0, 1.5, baseMidi + 14, chordHome);
+      if (bar % 2 === 1) {
+        push(bar, 0.0, 0.5, entry);
+        push(bar, 0.5, 0.5, high);
+        push(bar, 1.5, 1.0, mid);
+        push(bar, 3.0, 1.0, closestPitch(mid + 5, upperOf(sB), 48, 74, true));
+      } else {
+        push(bar, 0.0, 1.0, entry);
+        push(bar, 1.5, 0.5, closestPitch(entry - leap, sA.scalePcs, 46, 70, true));
+        push(bar, 2.0, 0.5, high);
+        push(bar, 2.5, 1.5, mid);
+      }
+    }
   }
 
   const flavorMeta = FUSION_FLAVORS.find((f) => f.id === opts.flavor) ?? FUSION_FLAVORS[0];
+  const progMeta = FUSION_PROGRESSIONS.find((p) => p.id === prog) ?? FUSION_PROGRESSIONS[0];
   return {
-    id: `fusion:${opts.flavor}:${r}:${opts.seed}:${shift}`,
-    title: `${rootName}m9 ${flavorMeta.label} #${(opts.seed % 99) + 1}`,
+    id: `fusion:${opts.flavor}:${prog}:${r}:${opts.seed}:${shift}`,
+    title: `${rootName} ${flavorMeta.label} (${progMeta.label}) #${(opts.seed % 99) + 1}`,
     barStart: 1,
     barEnd: 4,
     chords,
-    focus: `${flavorMeta.desc} · Octave: ${shift === 0 ? "Mid" : shift > 0 ? "High C-str / Sax" : "Low Bass"}`,
+    focus: `${flavorMeta.desc} · Changes: ${chords.join(" → ")}`,
     notes,
   };
 }

@@ -716,11 +716,17 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .practice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr)); gap: 0.55rem; }
 .practice-card {
   display: grid;
-  gap: 0.25rem;
-  padding: 0.6rem 0.7rem;
+  gap: 0.35rem;
+  padding: 0.65rem 0.75rem;
   background: var(--bg);
   border: 1px solid var(--faint);
   border-radius: 10px;
+}
+.practice-card-wide {
+  grid-column: 1 / -1;
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .practice-card-top { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; font-size: 0.82rem; }
 .practice-badge { font-size: 0.68rem; font-weight: 700; padding: 0.1rem 0.42rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
@@ -729,7 +735,7 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .practice-scale-name { font-size: 0.82rem; font-weight: 600; color: var(--accent); }
 .practice-notes { font-size: 0.78rem; font-variant-numeric: tabular-nums; }
 .practice-guide { font-size: 0.72rem; color: var(--muted); }
-.practice-loop-btn, .practice-clear { justify-self: start; margin-top: 0.2rem; font-size: 0.78rem; padding: 0.2rem 0.6rem; }
+.practice-loop-btn, .practice-clear { justify-self: start; font-size: 0.78rem; padding: 0.24rem 0.65rem; }
 .phub-sources { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0 0.65rem; }
 .phub-chip { border-radius: 999px; font-size: 0.82rem; padding: 0.26rem 0.75rem; }
 .phub-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }

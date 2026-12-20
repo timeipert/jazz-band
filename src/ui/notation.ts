@@ -7,7 +7,8 @@ import { chordBeats } from "../engine/meter";
 import { transposeSymbol } from "../engine/transpose";
 import { barSymbols, prettyChord } from "./symbols";
 import { spell } from "../engine/spelling";
-import { TICKS } from "../engine/score";
+import { figures, normalize, TICKS } from "../engine/score";
+import { splitBarChords } from "../engine/transitionPatterns";
 import { assignMonophonicTab, INSTRUMENT_MODES, isBassTab, isTabInstrument } from "../engine/transcriptions";
 import type { InstrumentTabMode, SoloNote, SoloPhrase, TabAssignment } from "../engine/transcriptions";
 import type { Figure, Part } from "../engine/score";
@@ -328,17 +329,9 @@ export async function engraveLine(
   return out;
 }
 
-function durToVex(dur: number): string {
-  if (dur >= 3.5) return "w";
-  if (dur >= 1.75) return "h";
-  if (dur >= 0.85) return "q";
-  if (dur >= 0.4) return "8";
-  return "16";
-}
-
 /**
- * Renders a monophonic solo phrase (from a demo etude or WJD export) using VexFlow,
- * adapting clef, transposition, and TAB staves for guitar, bass, keys, C, Bb, or Eb instruments.
+ * Renders a monophonic solo phrase (from a demo etude, transition pattern, or WJD export) using VexFlow,
+ * with exact rests, dots, ties, multi-chord bar headers, and 4/5/6-string TAB staves.
  */
 export function phraseStaff(phrase: SoloPhrase, mode: InstrumentTabMode): HTMLElement {
   const wrap = document.createElement("div");
@@ -364,92 +357,169 @@ export function phraseStaff(phrase: SoloPhrase, mode: InstrumentTabMode): HTMLEl
   const median = sortedPitches.length ? sortedPitches[Math.floor(sortedPitches.length / 2)] : 60;
   const clef = bassMode || ((mode === "keys" || mode === "concert") && median < 55) ? "bass" : "treble";
 
-  void vexflow("print").then(({ Accidental, Beam, Formatter, Renderer, Stave, StaveConnector, StaveNote, TabNote, TabStave, Voice }) => {
-    wrap.replaceChildren();
-    const bars = [...byBar.entries()].sort((a, b) => a[0] - b[0]);
+  void vexflow("print").then(
+    ({ Accidental, Beam, Dot, Formatter, Fraction, GhostNote, Renderer, Stave, StaveConnector, StaveNote, StaveTie, TabNote, TabStave, Voice }) => {
+      wrap.replaceChildren();
+      const bars = [...byBar.entries()].sort((a, b) => a[0] - b[0]);
 
-    bars.forEach(([barNum, entries], i) => {
-      const box = document.createElement("div");
-      box.className = "phrase-bar-svg";
-      box.dataset.bar = String(barNum);
-      const chordText = prettyChord(transposeSymbol(phrase.chords[i] ?? "–", transpose));
-      const noteCount = Math.max(1, entries.length);
-      const width = Math.max(185, Math.min(340, 82 + noteCount * 30));
-      const height = isTab ? 168 + tabLines * 9 : 118;
+      bars.forEach(([barNum, entries], i) => {
+        const box = document.createElement("div");
+        box.className = "phrase-bar-svg";
+        box.dataset.bar = String(barNum);
 
-      const renderer = new Renderer(box, Renderer.Backends.SVG);
-      renderer.resize(width, height);
-      const ctx = renderer.getContext();
-
-      const stave = new Stave(8, 22, width - 16);
-      if (i === 0) stave.addClef(clef);
-      stave.setContext(ctx).draw();
-
-      ctx.save();
-      ctx.setFont("Academico, serif", 9);
-      ctx.fillText(String(barNum), 10, 14);
-      ctx.setFont("Academico, serif", 13);
-      ctx.fillText(chordText && chordText !== "–" ? chordText : "", i === 0 ? 44 : 26, 16);
-      ctx.restore();
-
-      const tabStave = isTab ? new TabStave(8, 100, width - 16) : null;
-      if (tabStave) {
-        tabStave.setNumLines(tabLines);
-        if (i === 0) tabStave.addTabGlyph();
-        tabStave.setContext(ctx).draw();
-        new StaveConnector(stave, tabStave).setType(StaveConnector.type.SINGLE_LEFT).setContext(ctx).draw();
-      }
-
-      if (entries.length === 0) {
-        const rest = new StaveNote({ clef, keys: [clef === "bass" ? "d/3" : "b/4"], duration: "wr" });
-        const voice = new Voice({ numBeats: 4, beatValue: 4 }).setStrict(false).addTickables([rest]);
-        new Formatter().joinVoices([voice]).format([voice], width - 56);
-        voice.draw(ctx, stave);
-        wrap.append(box);
-        return;
-      }
-
-      let spellChord = parseChord("C");
-      const firstSym = (phrase.chords[i] ?? "").split("/")[0].trim();
-      if (firstSym && firstSym !== "–" && firstSym !== "NC") {
-        try {
-          spellChord = parseChord(transposeSymbol(firstSym, transpose));
-        } catch {
-          spellChord = parseChord("C");
-        }
-      }
-
-      const cmnNotes = entries.map(({ note, tab }) => {
-        const midi = mode === "guitar" && tab ? tab.midi + 12 : bassMode && tab ? tab.midi : note.midi + transpose;
-        const spelled = spell(midi, spellChord);
-        const sn = new StaveNote({ clef, keys: [key(spelled)], duration: durToVex(note.dur) });
-        if (spelled.alter) sn.addModifier(new Accidental(ACCIDENTAL[spelled.alter]), 0);
-        return sn;
-      });
-
-      const voice = new Voice({ numBeats: 4, beatValue: 4 }).setStrict(false).addTickables(cmnNotes);
-      const formatter = new Formatter().joinVoices([voice]);
-
-      let tabVoice: InstanceType<typeof Voice> | null = null;
-      if (tabStave) {
-        const tabNotes = entries.map(({ note, tab }) => {
-          const t = tab ?? { str: 1, fret: 0, midi: note.midi };
-          return new TabNote({ positions: [{ str: t.str, fret: t.fret }], duration: durToVex(note.dur) });
+        const rawSyms = splitBarChords(phrase.chords[i] ?? "");
+        const displaySyms = rawSyms.map((s) => {
+          try {
+            return prettyChord(transposeSymbol(s, transpose));
+          } catch {
+            return prettyChord(s);
+          }
         });
-        tabVoice = new Voice({ numBeats: 4, beatValue: 4 }).setStrict(false).addTickables(tabNotes);
-        formatter.joinVoices([tabVoice]);
-      }
 
-      const formatW = Math.max(80, width - (i === 0 ? 64 : 36));
-      formatter.format(tabVoice ? [voice, tabVoice] : [voice], formatW);
-      const beams = Beam.generateBeams(cmnNotes);
-      voice.draw(ctx, stave);
-      beams.forEach((b) => b.setContext(ctx).draw());
-      if (tabStave && tabVoice) tabVoice.draw(ctx, tabStave);
+        // Build quantized grid entries + rhythmic figures (with exact rests, dots, and syncopation ties)
+        const placed = entries
+          .map((e) => ({
+            ...e,
+            tick: Math.max(0, Math.min(47, Math.round(e.note.beat * TICKS))),
+            ticks: Math.max(3, Math.round(e.note.dur * TICKS)),
+          }))
+          .sort((a, b) => a.tick - b.tick);
 
-      wrap.append(box);
-    });
-  });
+        const normEntries = normalize(
+          placed.map((p) => ({ tick: p.tick, ticks: p.ticks, midis: [p.note.midi] })),
+        );
+        // Match each normalized entry back to its original SoloNote + TabAssignment
+        const slotByTick = new Map<number, { end: number; item: { note: SoloNote; tab?: TabAssignment } }>();
+        for (const ne of normEntries) {
+          const match =
+            placed.find((p) => Math.abs(p.tick - ne.tick) <= 2 && p.note.midi === ne.midis[0]) ??
+            placed.find((p) => Math.abs(p.tick - ne.tick) <= 3);
+          if (match) slotByTick.set(ne.tick, { end: ne.tick + ne.ticks, item: { note: match.note, tab: match.tab } });
+        }
+        const barFigures = figures(normEntries);
+
+        const figCount = Math.max(1, barFigures.length);
+        const width = Math.max(195, Math.min(350, 86 + figCount * 29));
+        const height = isTab ? 168 + tabLines * 9 : 118;
+
+        const renderer = new Renderer(box, Renderer.Backends.SVG);
+        renderer.resize(width, height);
+        const ctx = renderer.getContext();
+
+        const stave = new Stave(8, 22, width - 16);
+        if (i === 0) stave.addClef(clef);
+        stave.setContext(ctx).draw();
+
+        const noteStartX = stave.getNoteStartX();
+        ctx.save();
+        ctx.setFont("Academico, serif", 9);
+        ctx.fillText(String(barNum), 10, 14);
+        ctx.setFont("Academico, serif", displaySyms.length > 1 ? 12 : 13);
+        if (displaySyms.length === 1) {
+          ctx.fillText(displaySyms[0], Math.max(24, noteStartX + 2), 16);
+        } else if (displaySyms.length >= 2) {
+          const usable = width - 16 - noteStartX;
+          ctx.fillText(displaySyms[0], Math.max(24, noteStartX + 2), 16);
+          ctx.fillText(displaySyms[1], Math.max(68, noteStartX + usable * 0.5), 16);
+        }
+        ctx.restore();
+
+        const tabStave = isTab ? new TabStave(8, 100, width - 16) : null;
+        if (tabStave) {
+          tabStave.setNumLines(tabLines);
+          if (i === 0) tabStave.addTabGlyph();
+          tabStave.setNoteStartX(noteStartX);
+          tabStave.setContext(ctx).draw();
+          new StaveConnector(stave, tabStave).setType(StaveConnector.type.SINGLE_LEFT).setContext(ctx).draw();
+        }
+
+        const chordForTick = (tick: number) => {
+          const sym = rawSyms.length >= 2 && tick >= 24 ? rawSyms[1] : rawSyms[0];
+          if (sym) {
+            try {
+              return parseChord(transposeSymbol(sym, transpose));
+            } catch {
+              // Fall through
+            }
+          }
+          return parseChord("C");
+        };
+
+        const lookupAt = (tick: number) => {
+          for (const [startTick, val] of slotByTick.entries()) {
+            if (tick >= startTick && tick < val.end) {
+              return { item: val.item, isFirst: tick === startTick };
+            }
+          }
+          return undefined;
+        };
+
+        const cmnNotes = barFigures.map((fig) => {
+          if (fig.midis.length === 0) {
+            const restKey = fig.value === "w" ? (clef === "bass" ? "f/3" : "d/5") : clef === "bass" ? "d/3" : "b/4";
+            const rn = new StaveNote({ clef, keys: [restKey], duration: `${fig.value}r`, dots: fig.dots });
+            if (fig.dots) Dot.buildAndAttach([rn], { all: true });
+            return rn;
+          }
+          const found = lookupAt(fig.tick);
+          const tab = found?.item.tab;
+          const rawMidi = found?.item.note.midi ?? fig.midis[0];
+          const midi = mode === "guitar" && tab ? tab.midi + 12 : bassMode && tab ? tab.midi : rawMidi + transpose;
+          const spelled = spell(midi, chordForTick(fig.tick));
+          const sn = new StaveNote({
+            clef,
+            keys: [key(spelled)],
+            duration: fig.value,
+            dots: fig.dots,
+            autoStem: true,
+          });
+          if (fig.dots) Dot.buildAndAttach([sn], { all: true });
+          if (spelled.alter) sn.addModifier(new Accidental(ACCIDENTAL[spelled.alter]), 0);
+          return sn;
+        });
+
+        const voice = new Voice({ numBeats: 4, beatValue: 4 }).setMode(Voice.Mode.SOFT).addTickables(cmnNotes);
+        const beams = Beam.generateBeams(cmnNotes, { groups: [new Fraction(1, 4)] });
+        const formatter = new Formatter().joinVoices([voice]);
+
+        let tabVoice: InstanceType<typeof Voice> | null = null;
+        if (tabStave) {
+          const tabNotes = barFigures.map((fig) => {
+            const dur = `${fig.value}${fig.dots ? "d" : ""}`;
+            if (fig.midis.length === 0) return new GhostNote({ duration: dur });
+            const found = lookupAt(fig.tick);
+            if (!found || !found.isFirst) return new GhostNote({ duration: dur });
+            const t = found.item.tab ?? { str: 1, fret: 0, midi: found.item.note.midi };
+            return new TabNote({ positions: [{ str: t.str, fret: t.fret }], duration: dur });
+          });
+          tabVoice = new Voice({ numBeats: 4, beatValue: 4 }).setMode(Voice.Mode.SOFT).addTickables(tabNotes);
+          formatter.joinVoices([tabVoice]);
+        }
+
+        const formatW = Math.max(76, width - 16 - noteStartX - 8);
+        formatter.format(tabVoice ? [voice, tabVoice] : [voice], formatW);
+        voice.draw(ctx, stave);
+        beams.forEach((b) => b.setContext(ctx).draw());
+        if (tabStave && tabVoice) tabVoice.draw(ctx, tabStave);
+
+        // Draw ties across syncopated beat splits inside the bar
+        barFigures.forEach((fig, idx) => {
+          if (fig.tie && cmnNotes[idx + 1] && !cmnNotes[idx].isRest() && !cmnNotes[idx + 1].isRest()) {
+            new StaveTie({
+              firstNote: cmnNotes[idx],
+              lastNote: cmnNotes[idx + 1],
+              firstIndexes: [0],
+              lastIndexes: [0],
+            })
+              .setContext(ctx)
+              .draw();
+          }
+        });
+
+        wrap.append(box);
+      });
+    },
+  );
 
   return wrap;
 }
