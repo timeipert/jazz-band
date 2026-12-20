@@ -1088,6 +1088,15 @@ function transposeBy(step: number) {
 }
 $("keyDown").addEventListener("click", () => transposeBy(-1));
 $("keyUp").addEventListener("click", () => transposeBy(1));
+const keyNameOut = $("keyName");
+keyNameOut.title = "Click to reset to original key";
+keyNameOut.style.cursor = "pointer";
+keyNameOut.addEventListener("click", () => {
+  if (transposed !== 0) {
+    haptic(8);
+    transposeBy(-transposed);
+  }
+});
 readingSelect.addEventListener("change", () => {
   try {
     localStorage.setItem(READING_KEY, readingSelect.value);
