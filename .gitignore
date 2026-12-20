@@ -1,4 +1,6 @@
 node_modules
 dist
+.vitest
+__pycache__
 test-audio/*
 !test-audio/README.md

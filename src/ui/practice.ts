@@ -347,6 +347,8 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
     if (importStatus) {
       body.append(el("p", "hint solo-status", importStatus));
+    } else {
+      body.append(el("p", "hint solo-status", "Drop any .mid file or Weimar Jazz Database JSON export (ODbL, via scripts/export_wjd.py)."));
     }
 
     // Planned session banner ("Next up")
@@ -1260,7 +1262,31 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           4,
         );
       });
-      fusActions.append(fusPlayBtn, fusBandBtn);
+
+      const alreadySaved = importedSolos.some((s) => s.id === fusionPhrase.id);
+      const saveSoloBtn = el("button", "solo-opt-btn", alreadySaved ? "★ Saved in Solos" : "☆ Save to Solos & TABs");
+      saveSoloBtn.type = "button";
+      saveSoloBtn.disabled = alreadySaved;
+      saveSoloBtn.addEventListener("click", () => {
+        const form = fusionPhrase.chords.map((c) => [c]);
+        const saved: SoloTranscription = {
+          id: fusionPhrase.id,
+          title: fusionPhrase.title,
+          artist: "Fusion Generator",
+          instrument: "Bass 6 / Alto Sax",
+          style: "Funk",
+          bpm: labBpm,
+          key: PITCH_NAMES[labRootPc],
+          source: "import",
+          license: "Generated / Original",
+          form,
+          phrases: [fusionPhrase],
+        };
+        importedSolos = [saved, ...importedSolos.filter((s) => s.id !== saved.id)];
+        writeJsonStorage(SOLO_IMPORT_KEY, importedSolos);
+        render();
+      });
+      fusActions.append(fusPlayBtn, fusBandBtn, saveSoloBtn);
 
       fusCard.append(fusHead, el("div", "solo-focus", fusionPhrase.focus ?? ""), flavorRow, octRow, phraseStaff(fusionPhrase, instMode), fusActions);
 
