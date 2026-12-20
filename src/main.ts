@@ -7,7 +7,7 @@ import { PARAMETERS, PRESETS, presetCurves, spliceChorus } from "./engine/curves
 import type { FormShapeInfo, Preset } from "./engine/curves";
 import type { ChorusPlan, CompInstrument, Feel, Hit, HitStrength, Instrument } from "./engine/types";
 import { compSound, Player, resolveBassSound, resolveCompInstrument, SOLOISTS } from "./audio/player";
-import type { BassChoice, CompChoice, Loop, Soloist } from "./audio/player";
+import type { BassChoice, CompChoice, DrumKitChoice, Loop, Soloist } from "./audio/player";
 import { isBluetooth, Listener } from "./audio/listener";
 import { noteName } from "./engine/heard";
 import { analyseTake, estimateOffset, judgeNotes, moreFeedback, snapshotTimeline } from "./engine/analysis";
@@ -65,7 +65,7 @@ import { createBassAmpPanel, createGuitarAmpPanel, createMasteringPanel } from "
 import { normalizeBassRig } from "./audio/bassAmp";
 import { createTabs, createTheme } from "./ui/views";
 import { normalizeGuitarRig } from "./audio/guitarAmp";
-import { normalizeMastering } from "./audio/mastering";
+import { MASTERING_PRESETS, normalizeMastering } from "./audio/mastering";
 import { computeAutoEq, readMix } from "./audio/mix";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -99,6 +99,15 @@ function updateSwingDisplay() {
 const schemeSelect = $<HTMLSelectElement>("scheme");
 const compSelect = $<HTMLSelectElement>("comp");
 const bassSoundSelect = $<HTMLSelectElement>("bassSound");
+const drumKitSelect = $<HTMLSelectElement>("drumKit");
+const DRUM_KIT_KEY = "jazz-band-drum-kit";
+try {
+  const savedKit = localStorage.getItem(DRUM_KIT_KEY);
+  if (savedKit === "auto" || savedKit === "vcsl" || savedKit === "lm2" || savedKit === "tr808") drumKitSelect.value = savedKit;
+} catch {
+  // Optional.
+}
+const drumKitChoice = () => drumKitSelect.value as DrumKitChoice;
 let scheme: Scheme = SCHEMES[0];
 /** The hits of the form, each for every chorus or for some. */
 let hits: Hit[] = defaultArrangement(scheme).hits;
@@ -615,7 +624,7 @@ createMasteringPanel($<HTMLDivElement>("masteringPanel"), mastering, () => {
 /** Level meters and auto-balanced faders move smoothly while the mixer is shown. */
 function drawMeters() {
   if (tabs.active() !== "mixer") return;
-  if (player) mixer.showLevels((id) => player!.level(id), (id) => player!.autoState(id));
+  if (player) mixer.showLevels((id) => player!.level(id), (id) => player!.autoState(id), (id) => player!.channelSpectrum(id));
   else mixer.syncFaders();
   requestAnimationFrame(drawMeters);
 }
@@ -900,19 +909,40 @@ $("nextPiece").addEventListener("click", () => repertoire.step(1));
 
 // Lead-sheet grid: one cell per bar of the form, with its chords and hits.
 const grid = $<HTMLDivElement>("grid");
+function renderChordNode(label: string): HTMLElement {
+  const item = document.createElement("span");
+  const slashIdx = label.indexOf("/");
+  if (slashIdx > 0 && slashIdx < label.length - 1) {
+    item.className = "chord-slash";
+    const top = document.createElement("span");
+    top.className = "chord-top";
+    top.textContent = label.slice(0, slashIdx);
+    const sep = document.createElement("span");
+    sep.className = "chord-sep";
+    sep.textContent = "/";
+    const bass = document.createElement("span");
+    bass.className = "chord-bass";
+    bass.textContent = label.slice(slashIdx + 1);
+    item.append(top, sep, bass);
+  } else {
+    item.textContent = label;
+  }
+  return item;
+}
+
 function renderBarChords(symbols: string[], meter: Meter, className = "chords"): HTMLDivElement {
   const cols = Math.round(meter.beats * 2);
   const row = document.createElement("div");
-  row.className = className;
-  row.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
   const labels = barSymbols(symbols, readChord);
+  const hasSlash = labels.some((l) => l.length > 1 && l.includes("/"));
+  row.className = [className, labels.length >= 3 ? "is-dense" : "", hasSlash ? "has-slash" : ""].filter(Boolean).join(" ");
+  row.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
   const beats = chordBeats(meter, labels.length);
   labels.forEach((label, idx) => {
     const col = Math.round(beats[idx] * 2) + 1;
     const nextCol = idx + 1 < beats.length ? Math.round(beats[idx + 1] * 2) + 1 : cols + 1;
     const span = Math.max(1, nextCol - col);
-    const item = document.createElement("span");
-    item.textContent = label;
+    const item = renderChordNode(label);
     item.style.gridColumn = `${col} / span ${span}`;
     row.append(item);
   });
@@ -1034,7 +1064,9 @@ function markBar(formBar: number) {
   document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
   const cell = grid.querySelector(`[data-bar="${formBar}"]`);
   cell?.classList.add("now");
-  if (player?.playing && matchMedia("(max-width: 560px)").matches) cell?.scrollIntoView({ block: "nearest" });
+  if (player?.playing && matchMedia("(max-width: 640px)").matches) {
+    cell?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 }
 
 /** Moves the piece on the stand: chords, final chord, melody and corrected bars. */
@@ -1163,6 +1195,10 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   if (!nextPiece) {
     compSelect.value = next.defaults?.comp ?? "auto";
     bassSoundSelect.value = next.defaults?.bass ?? "auto";
+    const feel = choruses[0]?.drums ?? "swing";
+    const targetPreset = feel === "funk" ? "funk-pump" : feel === "bossa" || feel === "samba" || feel === "afro" ? "studio-tape" : "jazz-club";
+    Object.assign(mastering, { preset: targetPreset, ...MASTERING_PRESETS[targetPreset].values });
+    player?.setMastering(mastering);
     const targetPatternId = next.defaults?.bassPattern;
     const targetPattern = targetPatternId ? BASS_PATTERNS.find((p) => p.id === targetPatternId) : undefined;
     if (targetPattern) {
@@ -1347,6 +1383,14 @@ bassSoundSelect.addEventListener("change", async () => {
   refresh();
   await prepareSound();
 });
+drumKitSelect.addEventListener("change", () => {
+  try {
+    localStorage.setItem(DRUM_KIT_KEY, drumKitChoice());
+  } catch {
+    // Optional.
+  }
+  player?.setDrumKit(drumKitChoice());
+});
 
 let playerReady: Promise<Player> | undefined;
 /** Automatically initializes the Web Audio engine and caches initial samples in the background. */
@@ -1360,6 +1404,7 @@ function ensureLoaded(): Promise<Player> {
     p.setGuitarRig(guitarRig);
     p.setBassRig(bassRig);
     p.setMastering(mastering);
+    p.setDrumKit(drumKitChoice());
     player = p;
     setupListener(p);
     await prepareSound();

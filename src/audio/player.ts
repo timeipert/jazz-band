@@ -81,6 +81,7 @@ export const BASS_SOUNDS = {
 } as const;
 export type BassSound = keyof typeof BASS_SOUNDS;
 export type BassChoice = "auto" | BassSound;
+export type DrumKitChoice = "auto" | "vcsl" | "lm2" | "tr808";
 
 /** Picks the actual bass sample instrument for a choice and style feel. */
 export function resolveBassSound(choice: BassChoice, feel: Feel): BassSound {
@@ -264,9 +265,10 @@ export class Player {
   private soloists: Partial<Record<Soloist, Smplr>> = {};
   private soloist?: Smplr;
   private kits: Partial<Record<DrumChannel, Smplr>> = {};
-  private funkKits: Partial<Record<DrumChannel, DrumMachine>> = {};
-  private funkDrumNames: Partial<Record<DrumPiece, string>> = {};
-  private funkKitLoading?: Promise<void>;
+  private drumKitChoice: DrumKitChoice = "auto";
+  private drumMachines: Partial<Record<"lm2" | "tr808", Partial<Record<DrumChannel, DrumMachine>>>> = {};
+  private drumMachineNames: Partial<Record<"lm2" | "tr808", Partial<Record<DrumPiece, string>>>> = {};
+  private drumMachineLoading: Partial<Record<"lm2" | "tr808", Promise<void>>> = {};
   private timer?: number;
   /** Sum of all instruments before mastering. */
   private master?: GainNode;
@@ -574,17 +576,32 @@ export class Player {
       ballad: 1.25,
     };
     this.reverbStyleScale = scales[feel];
-    if (feel === "funk") void this.ensureFunkKit();
+    const desired = this.activeDrumMachineKind();
+    if (desired) void this.ensureDrumMachine(desired);
     this.syncRoomAndDrums();
     this.applyReverbSends();
     if (changed) this.syncKeysRoute();
   }
 
-  /** Lazily loads the bone-dry LinnDrum LM-2 kit (via smplr DrumMachine) for tight funk/Louis Cole drums. */
-  private ensureFunkKit(): Promise<void> {
-    if (this.funkKitLoading) return this.funkKitLoading;
+  /** Selects the drum kit manually ("auto" picks LM-2 for funk, acoustic VCSL otherwise). */
+  setDrumKit(choice: DrumKitChoice): void {
+    this.drumKitChoice = choice;
+    const desired = this.activeDrumMachineKind();
+    if (desired) void this.ensureDrumMachine(desired);
+  }
+
+  private activeDrumMachineKind(): "lm2" | "tr808" | undefined {
+    if (this.drumKitChoice === "vcsl") return undefined;
+    if (this.drumKitChoice === "lm2" || this.drumKitChoice === "tr808") return this.drumKitChoice;
+    return this.currentFeel === "funk" ? "lm2" : undefined;
+  }
+
+  /** Lazily loads a dry drum machine kit ("LM-2" or "TR-808") via smplr DrumMachine. */
+  private ensureDrumMachine(kind: "lm2" | "tr808"): Promise<void> {
+    if (this.drumMachineLoading[kind]) return this.drumMachineLoading[kind]!;
     if (!this.strips.drums) return Promise.resolve();
-    this.funkKitLoading = (async () => {
+    const instrumentName = kind === "lm2" ? "LM-2" : "TR-808";
+    const pending = (async () => {
       try {
         const destOf = (ch: DrumChannel): AudioNode =>
           ch === "hihat"
@@ -599,7 +616,7 @@ export class Player {
         await Promise.all(
           DRUM_CHANNELS.map(async (ch) => {
             const dm = DrumMachine(this.context, {
-              instrument: "LM-2",
+              instrument: instrumentName,
               volume: LEVEL.drums,
               destination: destOf(ch),
               storage: this.storage,
@@ -617,24 +634,24 @@ export class Player {
           }
           return fallback;
         };
-        this.funkDrumNames = {
+        this.drumMachineNames[kind] = {
           kick: pick([/^kick$/i, /kick/i], "kick"),
           snare: pick([/^snare-m$/i, /^snare$/i, /snare/i], "snare"),
           snareGhost: pick([/^snare-l$/i, /snare/i], "snare"),
           crossStick: pick([/rim|sidestick|stick/i, /clap/i, /snare/i], "snare"),
           hihat: pick([/hihat.*clos/i, /closed/i, /hh.*c/i, /hihat/i], "hihat"),
           hihatFoot: pick([/hihat.*clos/i, /closed/i, /hh.*c/i, /hihat/i], "hihat"),
-          ride: pick([/ride/i, /crash/i], "ride"),
-          rideBell: pick([/bell|ride/i, /crash/i], "ride"),
-          crash: pick([/crash/i, /ride/i], "crash"),
+          ride: pick([/ride/i, /crash/i, /cymbal/i], "ride"),
+          rideBell: pick([/bell|ride/i, /crash/i, /cymbal/i], "ride"),
+          crash: pick([/crash/i, /cymbal/i, /ride/i], "crash"),
         };
-        this.funkKits = created;
+        this.drumMachines[kind] = created;
       } catch {
-        // Offline or unreachable host: keep choked Versilian kit seamlessly.
-        this.funkKitLoading = undefined;
+        delete this.drumMachineLoading[kind];
       }
     })();
-    return this.funkKitLoading;
+    this.drumMachineLoading[kind] = pending;
+    return pending;
   }
 
   private syncRoomAndDrums(): void {
@@ -899,6 +916,15 @@ export class Player {
   /** Live auto-gain compensation or user bias on a bus (dB). */
   autoGainDb(id: ChannelId | "master"): number {
     return this.autoState(id).db;
+  }
+
+  /** Live pre-fader FFT spectrum for the mixer EQ overlay. */
+  channelSpectrum(id: ChannelId): { bins: Float32Array; nyquist: number } | undefined {
+    const meter = this.strips[id]?.preMeter;
+    if (!meter || !this.playing) return undefined;
+    const bins = new Float32Array(meter.frequencyBinCount);
+    meter.getFloatFrequencyData(bins);
+    return { bins, nyquist: this.context.sampleRate / 2 };
   }
 
   /** Peak of a channel over the last moment, 0 to 1. */
@@ -1331,7 +1357,9 @@ export class Player {
     this.bass?.stop();
     this.soloist?.stop();
     for (const kit of Object.values(this.kits)) kit?.stop();
-    for (const kit of Object.values(this.funkKits)) kit?.stop();
+    for (const dmMap of Object.values(this.drumMachines)) {
+      if (dmMap) for (const kit of Object.values(dmMap)) kit?.stop();
+    }
   }
 
   private schedule(e: NoteEvent, time: number, duration: number): void {
@@ -1384,12 +1412,13 @@ export class Player {
         drumDuration = piece === "ride" ? 0.9 : piece === "rideBell" ? 1.0 : undefined;
       }
 
-      const funkKit = this.currentFeel === "funk" ? this.funkKits[map.channel] : undefined;
-      if (funkKit) {
-        const noteName = this.funkDrumNames[piece] ?? piece;
+      const dmKind = this.activeDrumMachineKind();
+      const dmKit = dmKind ? this.drumMachines[dmKind]?.[map.channel] : undefined;
+      if (dmKind && dmKit) {
+        const noteName = this.drumMachineNames[dmKind]?.[piece] ?? piece;
         const openHat = piece === "hihat" && e.duration >= 0.35;
-        const openCandidate = openHat ? funkKit.getGroupNames().concat(funkKit.getSampleNames()).find((n) => /hihat.*open|open/i.test(n)) : undefined;
-        funkKit.start({
+        const openCandidate = openHat ? dmKit.getGroupNames().concat(dmKit.getSampleNames()).find((n) => /hihat.*open|open/i.test(n)) : undefined;
+        dmKit.start({
           note: openCandidate ?? noteName,
           velocity,
           time,

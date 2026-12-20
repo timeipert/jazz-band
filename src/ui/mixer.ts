@@ -49,6 +49,7 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
   let showParts = true;
   let selected: ChannelId = "chords";
   let eqStatusText = "";
+  let spectrumPath: SVGPathElement | undefined;
 
   function fader(id: ChannelId | "master", name: string, get: () => number, set: (value: number) => void) {
     const value = get();
@@ -241,10 +242,12 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
       svg.append(t);
     }
 
+    const specPath = makeEl("path", { fill: "currentColor", "fill-opacity": "0.09", stroke: "currentColor", "stroke-opacity": "0.18", "stroke-width": "1" }) as SVGPathElement;
+    spectrumPath = specPath;
     const fillPath = makeEl("path", { fill: "var(--accent)", "fill-opacity": "0.16", stroke: "none" });
     const curvePath = makeEl("path", { fill: "none", stroke: "var(--accent)", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" });
     const hpfLine = makeEl("line", { y1: "0", y2: String(H), stroke: "#f59e0b", "stroke-width": "1.2", "stroke-dasharray": "3 3", "stroke-opacity": "0.65" });
-    svg.append(fillPath, curvePath, hpfLine);
+    svg.append(specPath, fillPath, curvePath, hpfLine);
 
     const fmtDb = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
     const fmtHz = (v: number) => (v <= 0 ? "off" : `${Math.round(v)} Hz`);
@@ -490,8 +493,33 @@ export function createMixer(container: HTMLElement, mix: MixSettings, onChange: 
     },
     syncFaders,
     /** Updates live peak meters, fader positions moved by Auto balance, and status badges. */
-    showLevels(level: (id: ChannelId | "master") => number, autoState?: (id: ChannelId | "master") => { db: number; active: boolean }) {
+    showLevels(
+      level: (id: ChannelId | "master") => number,
+      autoState?: (id: ChannelId | "master") => { db: number; active: boolean },
+      spectrum?: (id: ChannelId) => { bins: Float32Array; nyquist: number } | undefined,
+    ) {
       syncFaders();
+      if (spectrumPath && spectrum) {
+        const spec = spectrum(selected);
+        if (!spec) {
+          spectrumPath.setAttribute("d", "");
+        } else {
+          const W = 520;
+          const H = 104;
+          const MIN_F = 25;
+          const MAX_F = 16000;
+          const pts: string[] = [];
+          for (let i = 0; i <= 48; i++) {
+            const f = MIN_F * Math.pow(MAX_F / MIN_F, i / 48);
+            const idx = Math.max(0, Math.min(spec.bins.length - 1, Math.round((f / spec.nyquist) * spec.bins.length)));
+            const db = Number.isFinite(spec.bins[idx]) ? Math.max(-96, Math.min(-6, spec.bins[idx])) : -96;
+            const norm = (db + 96) / 90;
+            const y = H - norm * (H - 12);
+            pts.push(`${((i / 48) * W).toFixed(1)},${y.toFixed(1)}`);
+          }
+          spectrumPath.setAttribute("d", `M 0,${H} L ${pts.join(" L ")} L ${W},${H} Z`);
+        }
+      }
       for (const [id, bar] of meters) {
         // Shown in decibels over a range of 48 dB using top-clip so green/amber/red zones stay calibrated.
         const pct = Math.min(1, Math.max(0, 1 + (20 * Math.log10(level(id) || 1e-6)) / 48)) * 100;
