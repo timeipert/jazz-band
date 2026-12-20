@@ -280,4 +280,19 @@
   .mix-inspector-rev { padding-left: 0; border-left: 0; padding-top: 0.55rem; border-top: 1px solid var(--faint); }
   .eq-ch-pill { min-height: 34px; padding: 0.2rem 0.6rem; }
   .bass-pattern { grid-template-columns: 1fr; gap: 0.45rem; }
+  #themeQuick { min-width: 40px; min-height: 40px; padding: 0; font-size: 1.05rem; }
+  .now-panel { flex-wrap: nowrap; justify-content: space-between; gap: 0.6rem; }
+  .now-chord { min-width: 0; width: auto; flex: 1; }
+  .beat-dots { gap: 0.35rem; margin-left: 0; flex-shrink: 0; }
+  .beat-dot { width: 9px; height: 9px; }
+
+  /* Form, Library & Song mobile polish: bigger touch rows and cleaner spacing. */
+  #view-library input[type="search"],
+  #view-library select,
+  #view-song input[type="text"],
+  #view-song textarea { width: 100%; min-height: 40px; font-size: 0.94rem; }
+  #view-library .list button,
+  #view-library li,
+  #view-form .chorus-row { min-height: 44px; padding: 0.5rem 0.65rem; }
+  #view-form .controls button { min-height: 40px; }
 }

@@ -290,6 +290,12 @@ main { padding-top: 0.9rem; padding-bottom: 7.5rem; }
 }
 .now-chord { display: flex; flex-direction: column; min-width: 9rem; }
 #nowChord { font-size: 1.85rem; font-weight: 700; line-height: 1.1; }
+.beat-dots { display: inline-flex; align-items: center; gap: 0.45rem; margin-left: auto; }
+.beat-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); transition: background 80ms, transform 80ms; }
+.beat-dot.on { background: var(--accent); transform: scale(1.22); }
+.beat-dot.on:first-child { background: var(--bass-accent); }
+body.sound-loading header select { opacity: 0.65; }
+#retryLoad { font-size: 0.8rem; padding: 0.22rem 0.6rem; border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .now-rhythm { flex: 1; min-width: 16rem; }
 
 .figure-grid { display: grid; grid-template-columns: repeat(16, 1fr); border: 1px solid var(--faint); border-right: 0; border-radius: 6px; overflow: hidden; }

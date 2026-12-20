@@ -1350,6 +1350,49 @@ window.addEventListener("hashchange", openFromAddress);
 let soundReq = 0;
 let soundReady: Promise<void> = Promise.resolve();
 
+const retryLoadBtn = $<HTMLButtonElement>("retryLoad");
+const themeQuickBtn = $<HTMLButtonElement>("themeQuick");
+const beatDots = $<HTMLDivElement>("beatDots");
+let lastBeatDot = -1;
+let lastBeatDotCount = 0;
+
+function renderBeatDots(beatInBar: number, totalBeats: number) {
+  const count = Math.max(2, Math.min(7, Math.round(totalBeats)));
+  if (count !== lastBeatDotCount) {
+    lastBeatDotCount = count;
+    beatDots.replaceChildren(
+      ...Array.from({ length: count }, () => {
+        const dot = document.createElement("span");
+        dot.className = "beat-dot";
+        return dot;
+      }),
+    );
+  }
+  const active = beatInBar >= 0 ? Math.floor(beatInBar) % count : -1;
+  if (active === lastBeatDot) return;
+  lastBeatDot = active;
+  [...beatDots.children].forEach((node, i) => node.classList.toggle("on", i === active));
+}
+
+themeQuickBtn.addEventListener("click", () => {
+  const themeSel = $<HTMLSelectElement>("theme");
+  const isDark =
+    themeSel.value === "dark" ||
+    (themeSel.value === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  themeSel.value = isDark ? "light" : "dark";
+  themeSel.dispatchEvent(new Event("change"));
+});
+
+retryLoadBtn.addEventListener("click", async () => {
+  retryLoadBtn.hidden = true;
+  try {
+    if (!player) await ensureLoaded();
+    else await prepareSound();
+  } catch {
+    retryLoadBtn.hidden = false;
+  }
+});
+
 /** Loads the sounds that the chosen instruments and feel need, keeping playback uninterrupted until ready. */
 function prepareSound(): Promise<void> {
   if (!player) return Promise.resolve();
@@ -1360,13 +1403,24 @@ function prepareSound(): Promise<void> {
   const bass = resolveBassSound(bassChoice(), bassFeel);
   const wasStatus = status.textContent;
   status.textContent = "Loading sound …";
+  retryLoadBtn.hidden = true;
+  document.body.classList.add("sound-loading");
   const pending = (async () => {
     try {
       await Promise.all([player!.useSound(sound), player!.useBassSound(bass), prepareSoloist()]);
-      if (req === soundReq) status.textContent = "Ready.";
+      if (req === soundReq) {
+        status.textContent = "Ready.";
+        retryLoadBtn.hidden = true;
+        document.body.classList.remove("sound-loading");
+      }
     } catch (err) {
-      if (req === soundReq) status.textContent = `Loading failed: ${String(err)}`;
-      else status.textContent = wasStatus;
+      if (req === soundReq) {
+        status.textContent = `Loading failed: ${String(err)}`;
+        retryLoadBtn.hidden = false;
+        document.body.classList.remove("sound-loading");
+      } else {
+        status.textContent = wasStatus;
+      }
     }
   })();
   soundReady = pending;
@@ -1412,6 +1466,8 @@ function ensureLoaded(): Promise<Player> {
   })().catch((err) => {
     playerReady = undefined;
     status.textContent = `Loading failed: ${String(err)}`;
+    retryLoadBtn.hidden = false;
+    document.body.classList.remove("sound-loading");
     throw err;
   });
   return playerReady;
@@ -2275,6 +2331,7 @@ function ended() {
   finishTake();
   document.querySelectorAll(".cell.now").forEach((c) => c.classList.remove("now"));
   position.textContent = "";
+  renderBeatDots(-1, 4);
   perf = current();
   renderChoruses();
   showNow(0);
@@ -2334,10 +2391,13 @@ playButton.addEventListener("click", async () => {
     if (songBeat >= 0 && tabs.active() === "score") followScore(songBeat);
     if (songBeat >= 0 && (tabs.active() === "play" || tabs.active() === "rhythm")) showNow(songBeat);
     if (songBeat < 0) {
+      const countInBeats = perf.timeline.bars[0]?.beats ?? 4;
       position.textContent = `Count-in: ${Math.floor(beat) + 1}`;
+      renderBeatDots(beat, countInBeats);
       return;
     }
     const bar = perf.timeline.barAt(songBeat);
+    renderBeatDots(songBeat - bar.start, bar.beats);
     if (bar.index === barNow) return;
     barNow = bar.index;
     player?.setFeelProfile(bar.plan.drums);

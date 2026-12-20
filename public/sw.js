@@ -2,7 +2,7 @@
 // Uses network-first for navigation (so pushes update immediately online)
 // and cache-first for static assets inside the same origin.
 
-const CACHE = "jazz-band-shell-v1";
+const CACHE = "jazz-band-shell-v2";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {

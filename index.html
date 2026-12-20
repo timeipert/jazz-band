@@ -86,11 +86,13 @@
             <label>Read in <select id="reading"></select></label>
             <label id="altBox" class="check" hidden><input id="useAlt" type="checkbox" /> Alternative chords</label>
             <button id="stage" aria-pressed="false">Stage view (F)</button>
+            <button id="themeQuick" class="phone-only" type="button" aria-label="Switch light or dark theme" title="Switch light/dark theme">◐</button>
           </div>
         </div>
         <div id="grid" class="grid"></div>
         <div class="now-panel">
           <div class="now-chord"><span id="nowChord">–</span><span id="nextChord" class="hint"></span></div>
+          <div id="beatDots" class="beat-dots" aria-hidden="true"></div>
         </div>
         <div class="controls">
           <label class="check"><input id="loopOn" type="checkbox" /> Loop</label>
@@ -466,7 +468,8 @@
           <label class="check"><input id="seedEachPlay" type="checkbox" /> new each play</label>
         </span>
         <span id="position" class="position"></span>
-        <span id="status" role="status">Click “Load sounds” to start.</span>
+        <span id="status" role="status">Loading sounds…</span>
+        <button id="retryLoad" type="button" hidden>Retry</button>
       </div>
     </footer>
     <script type="module" src="/src/main.ts"></script>
