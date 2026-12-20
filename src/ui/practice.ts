@@ -2,6 +2,9 @@
 // chord-transition loops directly from the currently loaded piece.
 
 import { extractPieceScales, extractTransitions } from "../engine/practice";
+import type { Setlists } from "../songs/library";
+import { parseChart } from "../songs/piece";
+import type { Piece } from "../songs/piece";
 import { prettyChord } from "./symbols";
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") => {
@@ -85,6 +88,228 @@ export function createPracticePanel(container: HTMLElement, callbacks: PracticeC
     scaleSection.append(scaleGrid);
 
     container.replaceChildren(head, transSection, scaleSection);
+  }
+
+  return { render };
+}
+
+export interface PracticeSourceItem {
+  id: string;
+  title: string;
+  form: string[][];
+  style?: string;
+  key?: string;
+  piece?: Piece;
+}
+
+export interface PracticeHubCallbacks {
+  getLibrary: () => Piece[];
+  getSetlists: () => Setlists;
+  getBuiltIns: () => PracticeSourceItem[];
+  getFavorites: () => Set<string>;
+  toggleFavorite: (id: string) => void;
+  getCurrentId: () => string;
+  openAndLoop: (item: PracticeSourceItem, fromBar?: number, toBar?: number) => void;
+}
+
+type HubDrill = "transitions" | "scales" | "pieces";
+
+export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbacks) {
+  let source = "favorites";
+  let drill: HubDrill = "transitions";
+
+  function itemsForSource(setlists: Setlists, library: Piece[], favs: Set<string>): PracticeSourceItem[] {
+    const byTitle = new Map(library.map((p) => [p.title, p]));
+    const wrapOwn = (p: Piece): PracticeSourceItem => ({
+      id: `my:${p.title}`,
+      title: p.title,
+      form: parseChart(p.chart),
+      style: p.style,
+      key: p.key,
+      piece: p,
+    });
+    const builtIns = cb.getBuiltIns();
+    const all = [...builtIns, ...library.map(wrapOwn)];
+
+    if (source === "favorites") return all.filter((item) => favs.has(item.id) || favs.has(item.title));
+    if (source === "built-in") return builtIns;
+    if (source === "all") return all;
+    if (source.startsWith("set:")) {
+      const name = source.slice(4);
+      const titles = setlists[name] ?? [];
+      return titles.flatMap((t) => {
+        const p = byTitle.get(t);
+        return p ? [wrapOwn(p)] : [];
+      });
+    }
+    return [];
+  }
+
+  function render() {
+    const library = cb.getLibrary();
+    const setlists = cb.getSetlists();
+    const favs = cb.getFavorites();
+    const setlistNames = Object.keys(setlists).sort();
+
+    // Auto-select a useful default if Favorites is empty and a setlist exists.
+    if (source.startsWith("set:") && !setlists[source.slice(4)]) source = "favorites";
+    const items = itemsForSource(setlists, library, favs);
+
+    // Header: source chips (Favorites, Setlists, Built-in, All)
+    const sourceBar = el("div", "phub-sources");
+    const addSource = (id: string, label: string, count?: number) => {
+      const btn = el("button", "phub-chip", count !== undefined ? `${label} (${count})` : label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(source === id));
+      btn.addEventListener("click", () => {
+        source = id;
+        render();
+      });
+      sourceBar.append(btn);
+    };
+    const favCount = itemsForSource(setlists, library, favs).length;
+    const realFavCount = [...cb.getBuiltIns(), ...library.map((p) => ({ id: `my:${p.title}`, title: p.title }))].filter(
+      (i) => favs.has(i.id) || favs.has(i.title),
+    ).length;
+    addSource("favorites", "★ Favorites", realFavCount);
+    for (const name of setlistNames) addSource(`set:${name}`, name, setlists[name]?.length ?? 0);
+    addSource("built-in", "Built-in", cb.getBuiltIns().length);
+    if (library.length > 0) addSource("all", "All library", library.length + cb.getBuiltIns().length);
+
+    // Compute aggregated transitions & scales across the active selection.
+    const transList: { item: PracticeSourceItem; tr: ReturnType<typeof extractTransitions>[number] }[] = [];
+    const scaleAgg = new Map<
+      string,
+      { symbol: string; scaleName: string; notes: string[]; guideTones: [string, string]; count: number; songs: number; first: { item: PracticeSourceItem; bar: number } }
+    >();
+
+    for (const item of items) {
+      for (const tr of extractTransitions(item.form, 4)) transList.push({ item, tr });
+      for (const sc of extractPieceScales(item.form, 6)) {
+        const key = `${sc.symbol}:${sc.scaleName}`;
+        const prev = scaleAgg.get(key);
+        if (prev) {
+          prev.count += sc.count;
+          prev.songs += 1;
+        } else {
+          scaleAgg.set(key, {
+            symbol: sc.symbol,
+            scaleName: sc.scaleName,
+            notes: sc.notes,
+            guideTones: sc.guideTones,
+            count: sc.count,
+            songs: 1,
+            first: { item, bar: sc.firstBar },
+          });
+        }
+      }
+    }
+    const sortedScales = [...scaleAgg.values()].sort((a, b) => b.songs - a.songs || b.count - a.count);
+
+    // Quick summary + drill mode tabs
+    const stats = el("div", "phub-stats");
+    const currId = cb.getCurrentId();
+    const currFav = favs.has(currId);
+    const favCurrent = el("button", "phub-star-btn", currFav ? "★ Favorited current" : "☆ Favorite current");
+    favCurrent.type = "button";
+    favCurrent.setAttribute("aria-pressed", String(currFav));
+    favCurrent.addEventListener("click", () => {
+      cb.toggleFavorite(currId);
+      render();
+    });
+    stats.append(
+      favCurrent,
+      el("span", "hint", `${items.length} pieces · ${transList.length} transitions · ${sortedScales.length} scales`),
+    );
+
+    const tabs = el("div", "phub-tabs");
+    tabs.setAttribute("role", "tablist");
+    for (const [id, label] of [
+      ["transitions", `Transitions (${transList.length})`],
+      ["scales", `Scales (${sortedScales.length})`],
+      ["pieces", `Pieces (${items.length})`],
+    ] as const) {
+      const b = el("button", "phub-tab", label);
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(drill === id));
+      b.addEventListener("click", () => {
+        drill = id;
+        render();
+      });
+      tabs.append(b);
+    }
+
+    const body = el("div", "phub-body");
+    if (items.length === 0) {
+      const empty = el("div", "card phub-empty");
+      empty.append(
+        el("strong", "", source === "favorites" ? "No favorites yet" : "No pieces in this selection"),
+        el("p", "hint", source === "favorites" ? "Tap “☆ Favorite current” above or pick “Built-in” / a playlist to generate scale & transition drills." : "Add pieces to this playlist in Library first."),
+      );
+      body.append(empty);
+    } else if (drill === "transitions") {
+      const grid = el("div", "practice-grid");
+      for (const { item, tr } of transList.slice(0, 24)) {
+        const card = el("div", "practice-card");
+        const top = el("div", "practice-card-top");
+        top.append(el("span", "practice-badge", tr.kind), el("span", "practice-bars", `${item.title} · ${tr.fromBar === tr.toBar ? `B${tr.fromBar}` : `B${tr.fromBar}–${tr.toBar}`}`));
+        const chords = el("div", "practice-chords", tr.chords.map(prettyChord).join(" → "));
+        const guide = el("div", "practice-guide", `3/7: ${tr.guideLine}`);
+        const btn = el("button", "practice-loop-btn", "Practice (Loop)");
+        btn.type = "button";
+        btn.addEventListener("click", () => cb.openAndLoop(item, tr.fromBar, tr.toBar));
+        card.append(top, chords, guide, btn);
+        grid.append(card);
+      }
+      body.append(grid);
+    } else if (drill === "scales") {
+      const grid = el("div", "practice-grid");
+      for (const sc of sortedScales.slice(0, 24)) {
+        const card = el("div", "practice-card");
+        const top = el("div", "practice-card-top");
+        top.append(el("strong", "", prettyChord(sc.symbol)), el("span", "practice-bars", `${sc.songs} ${sc.songs === 1 ? "song" : "songs"} · ${sc.count}×`));
+        const name = el("div", "practice-scale-name", sc.scaleName);
+        const notes = el("div", "practice-notes", sc.notes.join(" · "));
+        const guide = el("div", "practice-guide", `Guide: ${sc.guideTones[0]} (3) · ${sc.guideTones[1]} (7) · e.g. ${sc.first.item.title}`);
+        const btn = el("button", "practice-loop-btn", "Practice bar");
+        btn.type = "button";
+        btn.addEventListener("click", () => cb.openAndLoop(sc.first.item, sc.first.bar, sc.first.bar));
+        card.append(top, name, notes, guide, btn);
+        grid.append(card);
+      }
+      body.append(grid);
+    } else {
+      const grid = el("div", "practice-grid");
+      for (const item of items) {
+        const card = el("div", "practice-card");
+        const top = el("div", "practice-card-top");
+        const star = el("button", "phub-star-inline", favs.has(item.id) || favs.has(item.title) ? "★" : "☆");
+        star.type = "button";
+        star.title = "Toggle favorite";
+        star.addEventListener("click", () => {
+          cb.toggleFavorite(item.id);
+          render();
+        });
+        top.append(el("strong", "", item.title), star);
+        const meta = el("div", "practice-guide", [item.style, item.key, `${item.form.length} bars`].filter(Boolean).join(" · "));
+        const btn = el("button", "practice-loop-btn", "Open");
+        btn.type = "button";
+        btn.addEventListener("click", () => cb.openAndLoop(item));
+        card.append(top, meta, btn);
+        grid.append(card);
+      }
+      body.append(grid);
+    }
+
+    void favCount;
+    container.replaceChildren(
+      el("p", "hint", "Practice scales and isolated chord transitions across your favorited pieces and playlists."),
+      sourceBar,
+      stats,
+      tabs,
+      body,
+    );
   }
 
   return { render };

@@ -135,13 +135,13 @@
   body.all-views header nav#tabs { justify-content: flex-start; padding-left: 0.45rem; padding-right: 0.45rem; }
   header nav#tabs button {
     flex: 1 0 auto;
-    min-width: 3.8rem;
+    min-width: 3.1rem;
     min-height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 0.35rem 0.55rem;
-    font-size: 0.84rem;
+    padding: 0.35rem 0.35rem;
+    font-size: 0.78rem;
     font-weight: 600;
     border: 0;
     border-top: 2.5px solid transparent;

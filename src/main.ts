@@ -49,8 +49,8 @@ import { previewBass } from "./engine/bass";
 import { parseChord } from "./engine/chords";
 import { prettyChord } from "./ui/symbols";
 import { renderBarChords } from "./ui/chordCell";
-import { createPracticePanel } from "./ui/practice";
-import { readStorage, writeStorage } from "./ui/storage";
+import { createPracticeHub, createPracticePanel } from "./ui/practice";
+import { readJsonStorage, readStorage, writeJsonStorage, writeStorage } from "./ui/storage";
 import { readRhythm } from "./engine/figures";
 import type { Stab } from "./engine/figures";
 import type { Part } from "./engine/score";
@@ -2427,6 +2427,45 @@ $("stop").addEventListener("click", () => {
   ended();
 });
 
+const FAVORITES_KEY = "jazz-band-favorites";
+const favorites = new Set<string>(readJsonStorage<string[]>(FAVORITES_KEY, []));
+const toggleFavorite = (id: string) => {
+  if (favorites.has(id)) favorites.delete(id);
+  else favorites.add(id);
+  writeJsonStorage(FAVORITES_KEY, [...favorites]);
+};
+
+const practiceHub = createPracticeHub($<HTMLDivElement>("practiceHub"), {
+  getLibrary: savedPieces,
+  getSetlists: savedSetlists,
+  getBuiltIns: () =>
+    SCHEMES.map((s) => ({
+      id: s.id,
+      title: s.title,
+      form: s.form,
+      style: s.feels[0],
+    })),
+  getFavorites: () => favorites,
+  toggleFavorite,
+  getCurrentId: () => (piece ? `my:${piece.title}` : scheme.id),
+  openAndLoop: (item, fromBar, toBar) => {
+    haptic(8);
+    if (item.piece) openOwn(item.piece);
+    else {
+      const builtIn = SCHEMES.find((s) => s.id === item.id);
+      if (builtIn) openPiece(builtIn);
+    }
+    tabs.show("play");
+    if (fromBar !== undefined && toBar !== undefined) {
+      loopBars = [Math.max(1, fromBar), Math.min(scheme.form.length, toBar)];
+      loopPicking = false;
+      loopOn.checked = true;
+      showLoop();
+      grid.querySelector(`[data-bar="${loopBars[0]}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  },
+});
+
 const practiceFold = $<HTMLDetailsElement>("practiceFold");
 practicePanel = createPracticePanel($<HTMLDivElement>("practicePanel"), {
   getForm: () => scheme.form.map((bar, i) => (useAlt && scheme.alts?.[i]) || bar),
@@ -2707,6 +2746,7 @@ const tabs = createTabs($("tabs"), (view) => {
   }
   if (view === "rhythm") rhythmbook.render();
   if (view === "bass") bassbook?.render();
+  if (view === "practice") practiceHub.render();
   if (view === "voicings") showLens();
   if (view === "mixer") drawMeters();
   if (view === "solo") void refreshSolo();
