@@ -901,6 +901,8 @@ const repertoire = createRepertoire({
     openOwn(structuredClone(next));
   },
   onSetlist: () => ($<HTMLSpanElement>("setlistSteps").hidden = !$<HTMLSelectElement>("setlist").value),
+  favorites: () => favorites,
+  toggleFavorite: (id) => toggleFavorite(id),
 });
 $("previousPiece").addEventListener("click", () => repertoire.step(-1));
 $("nextPiece").addEventListener("click", () => repertoire.step(1));

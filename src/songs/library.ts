@@ -70,26 +70,62 @@ export function removeTag(library: Piece[], tag: string) {
   return { library: kept, deleted };
 }
 
+export type SortKey = "title" | "key" | "style" | "tempo-asc" | "tempo-desc";
+
 export interface Filter {
   text: string;
   /** Empty: any tag. */
   tag: string;
-  /** Empty: the whole library, sorted by title; else the setlist in its order. */
+  /** Empty: the whole library, sorted by `sort`; else the setlist in its order. */
   setlist: string;
+  sort?: SortKey;
+  onlyFavorites?: boolean;
+  favorites?: Set<string>;
 }
 
-export function search(library: Piece[], setlists: Setlists, { text, tag, setlist }: Filter): Piece[] {
+export function search(library: Piece[], setlists: Setlists, { text, tag, setlist, sort = "title", onlyFavorites = false, favorites }: Filter): Piece[] {
   let pieces: Piece[];
   if (setlist) {
     const byTitle = new Map(library.map((p) => [p.title, p]));
     pieces = (setlists[setlist] ?? []).flatMap((title) => byTitle.get(title) ?? []);
-  } else pieces = [...library].sort((a, b) => a.title.localeCompare(b.title));
+  } else {
+    pieces = [...library].sort((a, b) => {
+      if (sort === "key") return (a.key ?? "").localeCompare(b.key ?? "") || a.title.localeCompare(b.title);
+      if (sort === "style") return (a.style ?? "").localeCompare(b.style ?? "") || a.title.localeCompare(b.title);
+      if (sort === "tempo-asc") return (a.tempo ?? 999) - (b.tempo ?? 999) || a.title.localeCompare(b.title);
+      if (sort === "tempo-desc") return (b.tempo ?? 0) - (a.tempo ?? 0) || a.title.localeCompare(b.title);
+      return a.title.localeCompare(b.title);
+    });
+  }
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   return pieces.filter((p) => {
+    if (onlyFavorites && favorites && !favorites.has(`my:${p.title}`) && !favorites.has(p.title)) return false;
     if (tag && !p.tags?.includes(tag)) return false;
     const all = [p.title, p.composer, p.style, p.key, ...(p.tags ?? [])].join(" ").toLowerCase();
     return words.every((word) => all.includes(word));
   });
+}
+
+/** Renames a setlist without losing its ordered tracks. Returns the original object if invalid. */
+export function renameSetlist(setlists: Setlists, from: string, to: string): Setlists {
+  const nextName = to.trim().slice(0, 80);
+  if (!from || !nextName || nextName === from || nextName === "__proto__" || !setlists[from]) return setlists;
+  const out: Setlists = {};
+  for (const [k, v] of Object.entries(setlists)) {
+    out[k === from ? nextName : k] = k === from ? [...v] : v;
+  }
+  return out;
+}
+
+/** Creates a unique duplicate copy of `piece` inside `library`. */
+export function duplicatePiece(library: Piece[], piece: Piece): { library: Piece[]; copy: Piece } {
+  const titles = new Set(library.map((p) => p.title));
+  let copyTitle = `${piece.title.slice(0, 72)} (copy)`;
+  for (let n = 2; titles.has(copyTitle); n++) {
+    copyTitle = `${piece.title.slice(0, 68)} (copy ${n})`;
+  }
+  const copy: Piece = { ...structuredClone(piece), title: copyTitle };
+  return { library: [...library, copy], copy };
 }
 
 export const allTags = (library: Piece[]) => [...new Set(library.flatMap((p) => p.tags ?? []))].sort((a, b) => a.localeCompare(b));

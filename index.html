@@ -181,15 +181,26 @@
           <label>Search <input id="search" type="text" placeholder="title, composer, style, tag" /></label>
           <label>Tag <select id="tagFilter"></select></label>
           <label>Setlist <select id="setlist"></select></label>
+          <label>Sort <select id="sortFilter">
+            <option value="title">Title A–Z</option>
+            <option value="key">Key</option>
+            <option value="style">Style</option>
+            <option value="tempo-asc">Tempo ↑</option>
+            <option value="tempo-desc">Tempo ↓</option>
+          </select></label>
+          <button id="favFilter" type="button" aria-pressed="false">★ Favorites</button>
           <button id="newList">New setlist</button>
         </div>
         <fieldset id="currentPiece" class="current">
           <legend id="currentTitle"></legend>
           <label>Tags <input id="pieceTags" type="text" placeholder="separated by commas" /></label>
           <select id="addToList" aria-label="Add to setlist"><option value="">Add to setlist …</option></select>
+          <button id="duplicatePiece" type="button">Duplicate</button>
+          <button id="deletePiece" type="button">Delete</button>
           <button id="moveUp">Move up</button>
           <button id="moveDown">Move down</button>
           <button id="removeFromList">Remove from setlist</button>
+          <button id="renameList" type="button">Rename setlist</button>
           <button id="deleteList">Delete setlist</button>
         </fieldset>
         <div id="playlists" class="playlists"></div>

@@ -1,8 +1,8 @@
 // The library view: import, search, tags, setlists and backup.
 
 import { readIreal } from "../songs/ireal";
-import { addPieces, allTags, chartToPiece, readBackup, removeTag, search } from "../songs/library";
-import type { Setlists } from "../songs/library";
+import { addPieces, allTags, chartToPiece, duplicatePiece, readBackup, removeTag, renameSetlist, search } from "../songs/library";
+import type { Setlists, SortKey } from "../songs/library";
 import type { Piece } from "../songs/piece";
 
 export interface RepertoireOptions {
@@ -15,6 +15,8 @@ export interface RepertoireOptions {
   open(piece: Piece): void;
   /** Called when the chosen setlist or its content changed. */
   onSetlist(): void;
+  favorites?(): Set<string>;
+  toggleFavorite?(id: string): void;
 }
 
 const SHOWN = 200;
@@ -31,11 +33,21 @@ export function createRepertoire(options: RepertoireOptions) {
   const textInput = $<HTMLInputElement>("search");
   const tagSelect = $<HTMLSelectElement>("tagFilter");
   const setlistSelect = $<HTMLSelectElement>("setlist");
+  const sortSelect = $<HTMLSelectElement>("sortFilter");
+  const favFilterBtn = $<HTMLButtonElement>("favFilter");
   const tagsInput = $<HTMLInputElement>("pieceTags");
   const status = $<HTMLParagraphElement>("libraryStatus");
   const list = $<HTMLDivElement>("pieceList");
+  let onlyFavorites = false;
 
-  const filter = () => ({ text: textInput.value, tag: tagSelect.value, setlist: setlistSelect.value });
+  const filter = () => ({
+    text: textInput.value,
+    tag: tagSelect.value,
+    setlist: setlistSelect.value,
+    sort: (sortSelect.value as SortKey) || "title",
+    onlyFavorites,
+    favorites: options.favorites?.(),
+  });
   const found = () => search(options.pieces(), options.setlists(), filter());
 
   function save(pieces: Piece[], setlists: Setlists): boolean {
@@ -56,33 +68,56 @@ export function createRepertoire(options: RepertoireOptions) {
     const pieces = found();
     const current = options.current()?.title;
     const inList = !!setlistSelect.value;
+    const favs = options.favorites?.() ?? new Set<string>();
+    const favCount = options.pieces().filter((p) => favs.has(`my:${p.title}`) || favs.has(p.title)).length;
+    favFilterBtn.textContent = favCount > 0 ? `★ Favorites (${favCount})` : "★ Favorites";
+    favFilterBtn.setAttribute("aria-pressed", String(onlyFavorites));
 
     list.replaceChildren(
       ...pieces.slice(0, SHOWN).map((piece, i) => {
+        const wrap = element("div", "", "piece-row-wrap");
         const row = element("button", "", "piece");
         row.setAttribute("aria-current", String(piece.title === current));
-        const details = [piece.composer, piece.style, piece.key, ...(piece.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · ");
+        const tempoTxt = piece.tempo ? `${piece.tempo} BPM` : "";
+        const details = [piece.composer, piece.style, piece.key, tempoTxt, ...(piece.tags ?? []).map((t) => `#${t}`)].filter(Boolean).join(" · ");
         row.append(element("span", `${inList ? `${i + 1}. ` : ""}${piece.title}`, "title"), element("span", details, "details"));
         row.addEventListener("click", () => {
           options.open(piece);
           render();
         });
-        return row;
+        wrap.append(row);
+        if (options.toggleFavorite) {
+          const favId = `my:${piece.title}`;
+          const starred = favs.has(favId) || favs.has(piece.title);
+          const star = element("button", starred ? "★" : "☆", "piece-star-btn");
+          star.type = "button";
+          star.title = starred ? "Remove from favorites" : "Add to favorites";
+          star.setAttribute("aria-label", `${starred ? "Unfavorite" : "Favorite"} ${piece.title}`);
+          star.setAttribute("aria-pressed", String(starred));
+          star.addEventListener("click", (e) => {
+            e.stopPropagation();
+            options.toggleFavorite?.(favId);
+            render();
+          });
+          wrap.append(star);
+        }
+        return wrap;
       }),
     );
     const total = options.pieces().length;
+    const listCount = Object.keys(options.setlists()).length;
     renderPlaylists();
     if (total === 0) $<HTMLDetailsElement>("importFold").open = true;
     $<HTMLSpanElement>("pieceCount").textContent =
       total === 0
         ? "No pieces yet."
-        : `${pieces.length} of ${total} pieces${pieces.length > SHOWN ? `, the first ${SHOWN} shown; search to narrow down` : ""}`;
+        : `${pieces.length} of ${total} pieces · ${favCount} favorites · ${listCount} setlists${pieces.length > SHOWN ? ` (first ${SHOWN} shown)` : ""}`;
 
     const own = options.current();
     $<HTMLFieldSetElement>("currentPiece").disabled = !own;
     $<HTMLSpanElement>("currentTitle").textContent = own ? own.title : "Open a piece from the library to tag it or add it to a setlist.";
     if (document.activeElement !== tagsInput) tagsInput.value = own?.tags?.join(", ") ?? "";
-    for (const id of ["moveUp", "moveDown", "removeFromList", "deleteList"]) $<HTMLButtonElement>(id).disabled = !inList;
+    for (const id of ["moveUp", "moveDown", "removeFromList", "renameList", "deleteList"]) $<HTMLButtonElement>(id).disabled = !inList;
     options.onSetlist();
   }
 
@@ -232,6 +267,11 @@ export function createRepertoire(options: RepertoireOptions) {
   textInput.addEventListener("input", render);
   tagSelect.addEventListener("change", render);
   setlistSelect.addEventListener("change", render);
+  sortSelect.addEventListener("change", render);
+  favFilterBtn.addEventListener("click", () => {
+    onlyFavorites = !onlyFavorites;
+    render();
+  });
 
   tagsInput.addEventListener("change", () => {
     const own = options.current();
@@ -284,6 +324,38 @@ export function createRepertoire(options: RepertoireOptions) {
   $("removeFromList").addEventListener("click", () => {
     const own = options.current();
     if (own) edit(setlistSelect.value, (titles) => titles.filter((t) => t !== own.title));
+  });
+  $("duplicatePiece").addEventListener("click", () => {
+    const own = options.current();
+    if (!own) return;
+    const { library, copy } = duplicatePiece(options.pieces(), own);
+    if (!save(library, options.setlists())) return;
+    options.open(copy);
+    status.textContent = `Duplicated as “${copy.title}”.`;
+    render();
+  });
+  $("deletePiece").addEventListener("click", () => {
+    const own = options.current();
+    if (!own || !confirm(`Delete “${own.title}” from this browser? This cannot be undone.`)) return;
+    const cleanedLists: Setlists = {};
+    for (const [k, titles] of Object.entries(options.setlists())) {
+      cleanedLists[k] = titles.filter((t) => t !== own.title);
+    }
+    if (!save(options.pieces().filter((p) => p.title !== own.title), cleanedLists)) return;
+    status.textContent = `Deleted “${own.title}”.`;
+    render();
+  });
+  $("renameList").addEventListener("click", () => {
+    const from = setlistSelect.value;
+    if (!from) return;
+    const to = prompt(`Rename setlist “${from}” to:`, from)?.trim().slice(0, 80);
+    if (!to || to === from) return;
+    const updated = renameSetlist(options.setlists(), from, to);
+    if (updated === options.setlists()) return;
+    if (!save(options.pieces(), updated)) return;
+    setlistSelect.value = to;
+    status.textContent = `Setlist renamed to “${to}”.`;
+    render();
   });
   $("deleteList").addEventListener("click", () => {
     const name = setlistSelect.value;
