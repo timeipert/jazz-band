@@ -51,36 +51,45 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
     return node;
   };
 
-  function scheduleNote(startTime: number, freq: number, durSec: number) {
+  function scheduleNote(startTime: number, freq: number, durSec: number, midi: number) {
+    const isLow = midi < 52;
     const osc = track(ctx.createOscillator());
-    const over = track(ctx.createOscillator());
+    const over2 = track(ctx.createOscillator());
+    const over3 = track(ctx.createOscillator());
     const gain = track(ctx.createGain());
     const filter = track(ctx.createBiquadFilter());
 
-    osc.type = "triangle";
+    osc.type = isLow ? "sawtooth" : "triangle";
     osc.frequency.setValueAtTime(freq, startTime);
-    over.type = "sine";
-    over.frequency.setValueAtTime(freq * 2, startTime);
+    over2.type = "triangle";
+    over2.frequency.setValueAtTime(freq * 2, startTime);
+    over3.type = "sine";
+    over3.frequency.setValueAtTime(freq * 3, startTime);
 
-    const overGain = track(ctx.createGain());
-    overGain.gain.setValueAtTime(0.18, startTime);
+    const over2Gain = track(ctx.createGain());
+    over2Gain.gain.setValueAtTime(isLow ? 0.55 : 0.18, startTime);
+    const over3Gain = track(ctx.createGain());
+    over3Gain.gain.setValueAtTime(isLow ? 0.28 : 0.06, startTime);
 
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(Math.min(3600, freq * 4.5), startTime);
+    filter.frequency.setValueAtTime(Math.max(950, Math.min(3800, freq * 6)), startTime);
 
     gain.gain.setValueAtTime(0.0001, startTime);
-    gain.gain.linearRampToValueAtTime(0.22, startTime + 0.012);
+    gain.gain.linearRampToValueAtTime(isLow ? 0.28 : 0.22, startTime + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0008, startTime + Math.max(0.08, durSec * 0.96));
 
     osc.connect(filter);
-    over.connect(overGain).connect(filter);
+    over2.connect(over2Gain).connect(filter);
+    over3.connect(over3Gain).connect(filter);
     filter.connect(gain).connect(ctx.destination);
 
     osc.start(startTime);
-    over.start(startTime);
+    over2.start(startTime);
+    over3.start(startTime);
     const end = startTime + Math.max(0.09, durSec + 0.03);
     osc.stop(end);
-    over.stop(end);
+    over2.stop(end);
+    over3.stop(end);
   }
 
   function scheduleClick(startTime: number, accent: boolean) {
@@ -109,7 +118,7 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
     for (const n of phrase.notes) {
       const offsetBeats = (n.bar - phrase.barStart) * 4 + n.beat;
       if (offsetBeats < 0 || offsetBeats >= totalBeats) continue;
-      scheduleNote(t0 + offsetBeats * secPerBeat, midiToFreq(n.midi), n.dur * secPerBeat);
+      scheduleNote(t0 + offsetBeats * secPerBeat, midiToFreq(n.midi), n.dur * secPerBeat, n.midi);
     }
 
     if (opts.onBar) {

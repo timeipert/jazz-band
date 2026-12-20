@@ -49,7 +49,7 @@ const DRUM_SAMPLES: Record<DrumChannel, string> = {
 };
 
 /** Sample levels (MIDI volume) at which the mixer faders stand at 100 %. */
-const LEVEL = { chords: 100, bass: 58, drums: 118, melody: 100 };
+const LEVEL = { chords: 100, bass: 84, drums: 112, melody: 100 };
 
 /**
  * Instruments that can play the melody.
@@ -1121,7 +1121,7 @@ export class Player {
         acoustic: "acoustic_bass",
       };
       const rigDest = this.bassRig?.input ?? destination;
-      instrument = await this.loadFatboyWithFallback(sfMap[sound], rigDest, 92);
+      instrument = await this.loadFatboyWithFallback(sfMap[sound], rigDest, 100);
     }
     this.basses[sound] = instrument;
     return instrument;

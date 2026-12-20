@@ -45,7 +45,7 @@ export interface BassRigSettings {
   snap: number;
 }
 
-export const defaultBassRig = (): BassRigSettings => ({ punch: 3, growl: 2, drive: 24, cabinet: 3100, pluck: 100, thump: 100, dead: 100, snap: 100 });
+export const defaultBassRig = (): BassRigSettings => ({ punch: 3, growl: 3, drive: 24, cabinet: 3800, pluck: 108, thump: 100, dead: 100, snap: 100 });
 
 const BASS_RIG_RANGE: Record<keyof BassRigSettings, [number, number]> = {
   punch: [-6, 9],
@@ -104,14 +104,14 @@ export class ElectricBassRig {
     const boxCut = context.createBiquadFilter();
     boxCut.type = "peaking";
     boxCut.frequency.value = 280;
-    boxCut.Q.value = 1.2;
-    boxCut.gain.value = -2.4;
+    boxCut.Q.value = 1.1;
+    boxCut.gain.value = -1.0;
 
     const growl = context.createBiquadFilter();
     growl.type = "peaking";
     growl.frequency.value = 780;
-    growl.Q.value = 1.1;
-    growl.gain.value = 2.0;
+    growl.Q.value = 1.0;
+    growl.gain.value = 3.0;
 
     const tube = context.createWaveShaper();
     tube.curve = makeTubeCurve(0.24);
@@ -122,14 +122,14 @@ export class ElectricBassRig {
     this.dynamicLpf.frequency.value = 2200;
     this.dynamicLpf.Q.value = 0.85;
 
-    // 1×15 cabinet roll-off strips harsh 90s GM soundfont high-end fizz.
+    // 1×15 cabinet roll-off strips harsh 90s GM soundfont high-end fizz while preserving phone-speaker clarity.
     this.cabLpf = context.createBiquadFilter();
     this.cabLpf.type = "lowpass";
-    this.cabLpf.frequency.value = 3100;
+    this.cabLpf.frequency.value = 3800;
     this.cabLpf.Q.value = 0.75;
 
     const makeup = context.createGain();
-    makeup.gain.value = 1.08;
+    makeup.gain.value = 1.28;
 
     this.out = makeup;
     this.lowPunch = lowPunch;
@@ -265,8 +265,8 @@ export class ElectricBassRig {
     const start = Math.max(this.context.currentTime, time);
     const norm = clamp((velocity - 55) / 60, 0, 1);
     const jitter = 0.92 + ((Math.round(time * 997) % 17) / 100);
-    const attackHz = clamp(bassPluckCutoffHz(velocity, ghost, jitter) * this.pluck * open, 300, 8000);
-    const settleHz = (ghost ? 580 : 920 + norm * 650) * this.pluck * open;
+    const attackHz = clamp(bassPluckCutoffHz(velocity, ghost, jitter) * this.pluck * open, 900, 8000);
+    const settleHz = (ghost ? 950 : 1350 + norm * 850) * this.pluck * open;
     const decayTau = clamp(duration * 0.35, 0.025, 0.08);
 
     this.dynamicLpf.frequency.setTargetAtTime(attackHz, start, 0.004);

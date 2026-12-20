@@ -58,7 +58,7 @@ export const DEFAULT_EQ: Record<ChannelId, ChannelEq> = {
   melody: { hpf: 160, low: -2, mid: 1.5, high: 1.5 },
   you: { hpf: 140, low: 0, mid: 1, high: 1 },
   chords: { hpf: 150, low: -3, mid: -2, high: 0 },
-  bass: { hpf: 42, low: 2, mid: -2.5, high: -1.5 },
+  bass: { hpf: 42, low: 1.5, mid: 1.0, high: 0.5 },
   drums: { hpf: 35, low: 0.5, mid: -1, high: 1 },
   kick: { hpf: 38, low: 2, mid: -3.5, high: 1 },
   snare: { hpf: 160, low: -1, mid: -1, high: 2 },
@@ -168,7 +168,7 @@ export const AUTO_TARGETS: Partial<Record<ChannelId, number>> = {
   melody: -18,
   you: -18,
   chords: -21,
-  bass: -19,
+  bass: -16.5,
   drums: -18,
   kick: -23,
   snare: -24,
@@ -232,8 +232,9 @@ export function computeAutoEq(
     base.mid = isTightStyle ? -2.5 : -1.5;
   } else if (id === "bass") {
     base.hpf = isTightStyle ? 45 : 38;
-    base.low = isTightStyle ? 2.5 : 1.5;
-    base.mid = isTightStyle ? -3 : -2;
+    base.low = isTightStyle ? 1.5 : 1.0;
+    base.mid = isTightStyle ? 0.5 : 1.0;
+    base.high = isTightStyle ? 1.0 : 0.5;
   } else if (id === "kick") {
     base.hpf = isTightStyle ? 42 : 36;
     base.mid = isTightStyle ? -4 : -3;
