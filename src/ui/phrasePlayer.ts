@@ -11,6 +11,8 @@ export interface PhrasePlayerOptions {
   tempoPct: number;
   loop?: boolean;
   click?: boolean;
+  /** When true, each phrase is followed by equal bars of click-only space for your response. */
+  callResponse?: boolean;
   onBar?: (barNum: number | null) => void;
   /** Called at the end of a cycle when `loop` is true, allowing callers to advance key (e.g. 12-key rotation). */
   onCycleEnd?: () => boolean;
@@ -39,7 +41,6 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
   const secPerBeat = 60 / effectiveBpm;
   const barCount = Math.max(1, phrase.barEnd - phrase.barStart + 1);
   const totalBeats = barCount * 4;
-  const phraseDur = totalBeats * secPerBeat;
 
   let stopped = false;
   let timer: number | undefined;
@@ -108,9 +109,11 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
   function scheduleCycle() {
     if (stopped) return;
     const t0 = ctx.currentTime + 0.05;
+    const cycleBeats = opts.callResponse ? totalBeats * 2 : totalBeats;
+    const cycleDur = cycleBeats * secPerBeat;
 
     if (opts.click !== false) {
-      for (let b = 0; b < totalBeats; b++) {
+      for (let b = 0; b < cycleBeats; b++) {
         scheduleClick(t0 + b * secPerBeat, b % 4 === 0);
       }
     }
@@ -129,6 +132,12 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
         }, Math.max(0, (0.05 + i * 4 * secPerBeat) * 1000));
         barTimers.push(bt);
       }
+      if (opts.callResponse) {
+        const clearT = window.setTimeout(() => {
+          if (!stopped) opts.onBar?.(null);
+        }, Math.max(0, (0.05 + totalBeats * secPerBeat) * 1000));
+        barTimers.push(clearT);
+      }
     }
 
     timer = window.setTimeout(() => {
@@ -142,7 +151,7 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
       } else {
         stop();
       }
-    }, Math.max(100, phraseDur * 1000 + 60));
+    }, Math.max(100, cycleDur * 1000 + 60));
   }
 
   function stop() {

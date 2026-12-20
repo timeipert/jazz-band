@@ -3,6 +3,7 @@
 
 import { FUSION_FLAVORS, generateFusionLine } from "../engine/fusionGen";
 import type { FusionFlavor } from "../engine/fusionGen";
+import { parseLickText } from "../engine/lickText";
 import {
   buildChallengeMotif,
   buildScaleExercise,
@@ -200,6 +201,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let playingPhraseId = "";
   let phraseLoop = true;
   let phraseClick = true;
+  let phraseCallResp = false;
   let phraseTranspose = 0;
   let rotateMode: "off" | "4th" | "half" = "off";
   let labRootPc = 0;
@@ -348,8 +350,39 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     if (importStatus) {
       body.append(el("p", "hint solo-status", importStatus));
     } else {
-      body.append(el("p", "hint solo-status", "Drop any .mid file or Weimar Jazz Database JSON export (ODbL, via scripts/export_wjd.py)."));
+      body.append(el("p", "hint solo-status", "Drop any .mid or WJD JSON file (ODbL, via scripts/export_wjd.py)."));
     }
+
+    // Collapsible Quick Lick text entry (stays out of the way until opened)
+    const lickFold = document.createElement("details");
+    lickFold.className = "solo-lick-fold";
+    const lickSum = el("summary", "", "Quick lick from text (e.g. F3:0.5 Ab3:0.5 Bb3:1 r:0.5 C4:1)");
+    const lickRow = el("div", "solo-lick-row");
+    const lickTitle = document.createElement("input");
+    lickTitle.type = "text";
+    lickTitle.placeholder = "Title (e.g. F minor lick)";
+    const lickInput = document.createElement("input");
+    lickInput.type = "text";
+    lickInput.placeholder = "F3:0.5 Ab3:0.5 Bb3:1 r:0.5 C4:1";
+    const lickAdd = el("button", "practice-loop-btn", "Add lick");
+    lickAdd.type = "button";
+    lickAdd.addEventListener("click", () => {
+      const res = parseLickText(lickInput.value, lickTitle.value || "Quick Lick", 112);
+      if (!res.ok) {
+        importStatus = res.error;
+        render();
+        return;
+      }
+      importedSolos = [res.data, ...importedSolos.filter((s) => s.id !== res.data.id)];
+      writeJsonStorage(SOLO_IMPORT_KEY, importedSolos);
+      activeSoloId = res.data.id;
+      activePhraseId = res.data.phrases[0]?.id ?? "";
+      importStatus = `Added lick “${res.data.title}”.`;
+      render();
+    });
+    lickRow.append(lickTitle, lickInput, lickAdd);
+    lickFold.append(lickSum, lickRow);
+    body.append(lickFold);
 
     // Planned session banner ("Next up")
     const nextUp = nextPracticePhrase(solos, soloProgress);
@@ -499,6 +532,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
             tempoPct: st.tempoPct,
             loop: phraseLoop,
             click: phraseClick,
+            callResponse: phraseCallResp,
             onBar: highlightPlayingBar,
             onCycleEnd: () => {
               if (rotateMode === "off") return false;
@@ -560,7 +594,17 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           render();
         });
 
-        const loopBtn = el("button", "practice-loop-btn", "Play with band (Melody)");
+        const callRespBtn = el("button", "solo-opt-btn", phraseCallResp ? "Call & Resp on" : "Call & Resp");
+        callRespBtn.type = "button";
+        callRespBtn.title = "Plays the phrase, then leaves equal bars of click-only space for your answer";
+        callRespBtn.setAttribute("aria-pressed", String(phraseCallResp));
+        callRespBtn.addEventListener("click", () => {
+          phraseCallResp = !phraseCallResp;
+          if (playingPhraseId === phrase.id) stopPreview();
+          render();
+        });
+
+        const loopBtn = el("button", "practice-loop-btn", "Play with band");
         loopBtn.type = "button";
         loopBtn.disabled = activeSolo.form.length === 0;
         loopBtn.title = "Loads the solo line as the Melody track inside the full jazz band (with Mute/Solo in Mixer)";
@@ -612,8 +656,10 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           render();
         });
 
-        actions.append(playBtn, loopToggle, rotateBtn, clickToggle, loopBtn, ladderBtn, learnBtn, doneBtn);
-        card.append(actions);
+        const studyRow = el("div", "solo-actions solo-actions-secondary");
+        actions.append(playBtn, loopToggle, callRespBtn, clickToggle, loopBtn);
+        studyRow.append(rotateBtn, ladderBtn, learnBtn, doneBtn);
+        card.append(actions, studyRow);
       }
 
       list.append(card);
@@ -1211,6 +1257,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           tempoPct: 100,
           loop: phraseLoop,
           click: phraseClick,
+          callResponse: phraseCallResp,
           onBar: highlightPlayingBar,
           onStop: () => {
             highlightPlayingBar(null);
@@ -1286,7 +1333,16 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         writeJsonStorage(SOLO_IMPORT_KEY, importedSolos);
         render();
       });
-      fusActions.append(fusPlayBtn, fusBandBtn, saveSoloBtn);
+      const fusCallRespBtn = el("button", "solo-opt-btn", phraseCallResp ? "Call & Resp on" : "Call & Resp");
+      fusCallRespBtn.type = "button";
+      fusCallRespBtn.title = "4 bars line, then 4 bars click-only space for your answer";
+      fusCallRespBtn.setAttribute("aria-pressed", String(phraseCallResp));
+      fusCallRespBtn.addEventListener("click", () => {
+        phraseCallResp = !phraseCallResp;
+        if (playingPhraseId === fusionPhrase.id) stopPreview();
+        render();
+      });
+      fusActions.append(fusPlayBtn, fusCallRespBtn, fusBandBtn, saveSoloBtn);
 
       fusCard.append(fusHead, el("div", "solo-focus", fusionPhrase.focus ?? ""), flavorRow, octRow, phraseStaff(fusionPhrase, instMode), fusActions);
 
