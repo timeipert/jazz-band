@@ -2,7 +2,7 @@
 
 import { perform } from "./engine/arrange";
 import { toMidi } from "./engine/midi";
-import { autoSwing } from "./engine/timing";
+import { autoSwing, estimateTempo } from "./engine/timing";
 import { PARAMETERS, PRESETS, presetCurves, spliceChorus } from "./engine/curves";
 import type { FormShapeInfo, Preset } from "./engine/curves";
 import type { ChorusPlan, CompInstrument, Feel, Hit, HitStrength, Instrument } from "./engine/types";
@@ -1186,12 +1186,19 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   ended();
   lanes.draw();
   listPieces(nextPiece ? `my:${nextPiece.title}` : next.id);
-  const targetTempo = nextPiece?.tempo ?? next.tempo;
-  if (targetTempo) {
-    tempoInput.value = tempoSlider.value = String(Math.min(320, Math.max(60, targetTempo)));
-    updateSwingDisplay();
-    perf = current();
-  }
+  const targetTempo =
+    nextPiece?.tempo ??
+    next.tempo ??
+    estimateTempo({
+      feel: choruses[0]?.drums ?? "swing",
+      style: nextPiece?.style,
+      title: nextPiece?.title ?? next.title,
+      form: next.form,
+      meters: next.meters,
+    });
+  tempoInput.value = tempoSlider.value = String(Math.min(320, Math.max(60, targetTempo)));
+  updateSwingDisplay();
+  perf = current();
   if (!nextPiece) {
     compSelect.value = next.defaults?.comp ?? "auto";
     bassSoundSelect.value = next.defaults?.bass ?? "auto";

@@ -38,6 +38,60 @@ export const PLACEMENT_MS: Record<Instrument, number> = {
   melody: 0,
 };
 
+export interface TempoEstimateInput {
+  feel: string;
+  style?: string;
+  title?: string;
+  form: string[][];
+  meters?: (string | undefined)[];
+}
+
+/**
+ * Estimates an idiomatic starting tempo (BPM) when a piece does not store one explicitly.
+ * Combines style/title descriptors, feel, time signature, and harmonic rhythm (chords per bar).
+ */
+export function estimateTempo(input: TempoEstimateInput): number {
+  const text = `${input.style ?? ""} ${input.title ?? ""}`.toLowerCase();
+  const bars = Math.max(1, input.form.length);
+  const chordsPerBar =
+    input.form.reduce((sum, bar) => sum + Math.max(1, bar.filter((c, i) => i === 0 || c !== bar[i - 1]).length), 0) / bars;
+  const sig = input.meters?.find(Boolean) ?? "4/4";
+
+  let bpm: number;
+  if (/ballad|very slow|largo|adagio|rubato/.test(text) || input.feel === "ballad") {
+    bpm = /medium/.test(text) ? 84 : 68;
+  } else if (/fast|up\s*-?\s*tempo|bebop|burn|bright/.test(text)) {
+    bpm = /very fast|burn/.test(text) ? 236 : 204;
+  } else if (/medium\s*up|med\.?\s*up|moderately fast/.test(text)) {
+    bpm = 168;
+  } else if (/slow swing|slow blues/.test(text)) {
+    bpm = 96;
+  } else if (/samba/.test(text) || input.feel === "samba") {
+    bpm = 184;
+  } else if (/bossa/.test(text) || input.feel === "bossa") {
+    bpm = 128;
+  } else if (/afro|songo|mambo|latin|calypso|salsa/.test(text) || input.feel === "afro") {
+    bpm = /cha\s*cha/.test(text) ? 116 : 154;
+  } else if (/funk|groove|pocket|soul|hip/.test(text) || input.feel === "funk") {
+    bpm = 108;
+  } else if (/blues|shuffle/.test(text) || input.feel === "blues") {
+    bpm = 118;
+  } else if (sig === "3/4" || /waltz/.test(text)) {
+    bpm = 152;
+  } else if (sig === "6/8" || sig === "12/8") {
+    bpm = 108;
+  } else if (input.feel === "halftime") {
+    bpm = 126;
+  } else {
+    // Default medium swing adjusted gently by harmonic rhythm.
+    bpm = chordsPerBar >= 1.8 ? 148 : chordsPerBar <= 1.05 ? 160 : 138;
+  }
+
+  // Slight harmonic-rhythm nudge: very dense changes feel better a touch steadier.
+  if (bpm >= 120 && bpm <= 200 && chordsPerBar >= 2.2) bpm -= 10;
+  return Math.max(60, Math.min(260, Math.round(bpm / 2) * 2));
+}
+
 /**
  * Swing ratio curve after Friberg & Sundström (2002):
  * - Below 200 BPM, the ratio falls smoothly from ~0.73 (slow swing) toward 2:1 (0.667).

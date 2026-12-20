@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { perform } from "../src/engine/arrange";
 import { flatCurves } from "../src/engine/curves";
 import { createRng } from "../src/engine/rng";
-import { applyEnsemblePocket, autoSwing, buildTempoMap, eventTime, placementMs, unwarpBeat, warpBeat } from "../src/engine/timing";
+import { applyEnsemblePocket, autoSwing, buildTempoMap, estimateTempo, eventTime, placementMs, unwarpBeat, warpBeat } from "../src/engine/timing";
 import type { NoteEvent } from "../src/engine/types";
 import { defaultArrangement, SCHEMES } from "../src/songs";
 import { checkPiece } from "../src/songs/piece";
@@ -140,5 +140,17 @@ describe("Markov ride variations", () => {
     const strict = eventTime(sample, { tempo: 120, swing: 0.5, drift: 0, driftSeed: 7 });
     const human = eventTime(sample, { tempo: 120, swing: 0.5, drift: 0.8, driftSeed: 7 });
     expect(human.start).not.toBeCloseTo(strict.start, 3);
+  });
+});
+
+describe("estimateTempo", () => {
+  it("estimates idiomatic tempos from style, feel, meter, and harmonic rhythm", () => {
+    expect(estimateTempo({ feel: "ballad", style: "Ballad", form: [["Fmaj7"], ["Gm7", "C7"]] })).toBe(68);
+    expect(estimateTempo({ feel: "swing", style: "Up Tempo Swing", form: [["Bbmaj7", "G7"], ["Cm7", "F7"]] })).toBe(204);
+    expect(estimateTempo({ feel: "bossa", style: "Bossa Nova", form: [["Cmaj7"], ["Dm7"]] })).toBe(128);
+    expect(estimateTempo({ feel: "samba", form: [["Dm7"], ["G7"]] })).toBe(184);
+    expect(estimateTempo({ feel: "funk", form: [["F9"], ["Bb9"]] })).toBe(108);
+    expect(estimateTempo({ feel: "swing", form: [["Cm7"], ["Cm7"]], meters: ["3/4"] })).toBe(152);
+    expect(estimateTempo({ feel: "swing", form: [["Cmaj7", "Eb7", "Abmaj7"], ["B7", "Emaj7", "G7"]] })).toBe(138);
   });
 });
