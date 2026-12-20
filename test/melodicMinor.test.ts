@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildScaleExercise, describeMode, MELODIC_MINOR_MODES } from "../src/engine/melodicMinor";
+import { buildChallengeMotif, buildScaleExercise, describeMode, IMPROV_CHALLENGES, MELODIC_MINOR_MODES } from "../src/engine/melodicMinor";
 import { assignMonophonicTab } from "../src/engine/transcriptions";
 
 describe("Melodic Minor Lab & 5/6-string bass TAB", () => {
@@ -28,6 +28,16 @@ describe("Melodic Minor Lab & 5/6-string bass TAB", () => {
       const b6 = assignMonophonicTab(phrase.notes, "bass6");
       expect(b5.every((p) => p.str >= 1 && p.str <= 5 && p.fret >= 0)).toBe(true);
       expect(b6.every((p) => p.str >= 1 && p.str <= 6 && p.fret >= 0)).toBe(true);
+    }
+  });
+
+  it("builds sparse anti-scale challenge motifs with space instead of 16 running eighths", () => {
+    const lydDom = MELODIC_MINOR_MODES.find((m) => m.id === "lydian-dom")!;
+    expect(IMPROV_CHALLENGES.length).toBeGreaterThanOrEqual(5);
+    for (const ch of IMPROV_CHALLENGES) {
+      const motif = buildChallengeMotif(ch, lydDom, 0);
+      expect(motif.notes.length).toBeGreaterThanOrEqual(4);
+      expect(motif.notes.length).toBeLessThanOrEqual(8);
     }
   });
 });

@@ -804,6 +804,11 @@ body.sound-loading header select { animation: softPulse 1.1s ease-in-out infinit
 .lab-mode-card { display: grid; gap: 0.18rem; text-align: left; padding: 0.5rem 0.65rem; border: 1px solid var(--faint); border-radius: 9px; background: var(--surface); cursor: pointer; }
 .lab-mode-card[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
 .lab-card { margin-top: 0.35rem; }
+.chal-card { display: grid; gap: 0.45rem; margin-top: 0.7rem; }
+.chal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.chal-head button { margin-left: auto; font-size: 0.8rem; padding: 0.24rem 0.65rem; }
+.chal-rules { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.chal-rule-chip { font-size: 0.76rem; font-weight: 600; padding: 0.16rem 0.6rem; border-radius: 999px; background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--faint)); }
 .stage header, .stage .fold, .stage #view-play .hint:not(#nextChord):not(#songInfo), .stage #rhythmFold,
 .stage .controls:has(#hitScope), .stage .key + label, .stage label.check, .stage .eighths { display: none; }
 .stage main { padding-top: 0.5rem; max-width: none; }

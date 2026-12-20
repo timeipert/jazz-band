@@ -2,8 +2,10 @@
 // chord-transition loops directly from the currently loaded piece.
 
 import {
+  buildChallengeMotif,
   buildScaleExercise,
   describeMode,
+  IMPROV_CHALLENGES,
   MELODIC_MINOR_MODES,
   PITCH_NAMES,
   SCALE_PATTERNS,
@@ -200,6 +202,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let labModeId = "lydian-dom";
   let labPattern: ScalePatternKind = "triadPair";
   let labBpm = 104;
+  let challengeIdx = 0;
 
   function stopSessionTimer() {
     sessionRunning = false;
@@ -1037,6 +1040,58 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       actions.append(playBtn, slowBtn, next4th, vampBtn);
       card.append(actions);
 
+      // Anti-scale Improv Challenge card (sparse motivic TAB + constraint chips)
+      const challenge = IMPROV_CHALLENGES[challengeIdx % IMPROV_CHALLENGES.length];
+      const motif = buildChallengeMotif(challenge, mode, labRootPc);
+      const chalCard = el("div", "solo-session-card chal-card");
+      const chalHead = el("div", "chal-head");
+      chalHead.append(el("span", "practice-badge", "Anti-scale Improv Challenge"), el("strong", "", challenge.title));
+      const rollBtn = el("button", "solo-opt-btn", "Roll challenge");
+      rollBtn.type = "button";
+      rollBtn.addEventListener("click", () => {
+        stopPreview();
+        challengeIdx = (challengeIdx + 1) % IMPROV_CHALLENGES.length;
+        render();
+      });
+      chalHead.append(rollBtn);
+
+      const ruleChips = el("div", "chal-rules");
+      for (const rule of challenge.rules) ruleChips.append(el("span", "chal-rule-chip", rule));
+
+      const chalActions = el("div", "solo-actions");
+      const isMotifPlaying = playingPhraseId === motif.id;
+      const motifPlayBtn = el("button", "solo-play-btn", isMotifPlaying ? "■ Stop motif" : "▶ Play motif");
+      motifPlayBtn.type = "button";
+      motifPlayBtn.setAttribute("aria-pressed", String(isMotifPlaying));
+      motifPlayBtn.addEventListener("click", () => {
+        if (playingPhraseId === motif.id) {
+          stopPreview();
+          render();
+          return;
+        }
+        stopPreview();
+        playingPhraseId = motif.id;
+        activePlayer = playPhrasePreview(motif, {
+          bpm: labBpm,
+          tempoPct: 100,
+          loop: phraseLoop,
+          click: phraseClick,
+          onBar: highlightPlayingBar,
+          onStop: () => {
+            highlightPlayingBar(null);
+            if (playingPhraseId === motif.id) {
+              playingPhraseId = "";
+              activePlayer = null;
+              render();
+            }
+          },
+        });
+        render();
+      });
+      chalActions.append(motifPlayBtn);
+
+      chalCard.append(chalHead, ruleChips, el("div", "solo-focus", challenge.tip), phraseStaff(motif, instMode), chalActions);
+
       body.replaceChildren(
         el("p", "hint", "Hadrien Feraud & modern fusion vocabulary: all 7 Melodic Minor modes with parent-scale shortcuts, triad pairs, quartal lines, and 4/5/6-string bass TABs."),
         instBar,
@@ -1044,6 +1099,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         modeBar,
         patBar,
         card,
+        chalCard,
       );
     }
 

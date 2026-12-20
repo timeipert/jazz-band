@@ -214,3 +214,134 @@ export function buildScaleExercise(mode: MelodicMinorMode, rootPc: number, patte
     notes,
   };
 }
+
+export interface ImprovChallenge {
+  id: string;
+  title: string;
+  rules: [string, string, string];
+  tip: string;
+}
+
+export const IMPROV_CHALLENGES: readonly ImprovChallenge[] = [
+  {
+    id: "three-note-pocket",
+    title: "3-Note Pocket",
+    rules: ["Max 3 scale notes", "Off-beat syncopation", "Leave beat 1 open"],
+    tip: "Pick just 3 colorful tones (e.g. 3rd, 7th, color note). Let rhythm, ghosts, and silence carry the solo.",
+  },
+  {
+    id: "breath-rule",
+    title: "Breath Rule (Space First)",
+    rules: ["Short 1-bar ideas", "Rest 1–2 beats after", "No continuous 8ths"],
+    tip: "Play a crisp idea, then stop completely and hear the band answer you before starting the next phrase.",
+  },
+  {
+    id: "no-steps",
+    title: "No Stepwise Motion",
+    rules: ["No adjacent notes", "3rds, 4ths & 5ths only", "Wide modern leaps"],
+    tip: "Forbid seconds completely. Jumping across strings breaks muscle-memory scale boxes immediately.",
+  },
+  {
+    id: "target-landing",
+    title: "Target Note Landing",
+    rules: ["Target #11, ♭9 or 3rd", "Chromatic ±1 approach", "Hold target ≥ 1 beat"],
+    tip: "Hear your destination note first, enclose it tightly, then let it ring over the chord change.",
+  },
+  {
+    id: "one-string",
+    title: "One-String Horizontal",
+    rules: ["Stay on 1 string (G/C)", "Sing the line first", "Use slides & bends"],
+    tip: "Playing horizontally forces melodic thinking and stops vertical box-running.",
+  },
+  {
+    id: "motif-dev",
+    title: "Motif A → A' → Resolve",
+    rules: ["3–4 note cell in bar 1", "Shift rhythm in bar 2", "Keep exact contour"],
+    tip: "Repetition makes an idea sound intentional. Shift the same cell by an eighth-note or transpose it up a 3rd.",
+  },
+];
+
+/** Builds a sparse, syncopated 2-bar motif illustrating `challenge` over `mode` in `rootPc`. */
+export function buildChallengeMotif(challenge: ImprovChallenge, mode: MelodicMinorMode, rootPc: number): SoloPhrase {
+  const r = ((rootPc % 12) + 12) % 12;
+  const baseMidi = 48 + r;
+  const deg = (d: number) => {
+    const oct = Math.floor(d / 7);
+    const idx = ((d % 7) + 7) % 7;
+    return baseMidi + oct * 12 + mode.intervals[idx];
+  };
+  const info = describeMode(mode, r);
+
+  // Deliberately sparse note placements with rests/gaps instead of straight running eighths.
+  let raw: { bar: number; beat: number; dur: number; midi: number }[];
+  switch (challenge.id) {
+    case "three-note-pocket":
+      raw = [
+        { bar: 1, beat: 0.5, dur: 0.5, midi: deg(2) },
+        { bar: 1, beat: 1.5, dur: 1, midi: deg(3) },
+        { bar: 1, beat: 3.5, dur: 0.5, midi: deg(6) },
+        { bar: 2, beat: 1, dur: 1, midi: deg(3) },
+        { bar: 2, beat: 2.5, dur: 1, midi: deg(2) },
+      ];
+      break;
+    case "breath-rule":
+      raw = [
+        { bar: 1, beat: 0, dur: 0.5, midi: deg(0) },
+        { bar: 1, beat: 0.5, dur: 0.5, midi: deg(2) },
+        { bar: 1, beat: 1, dur: 1, midi: deg(4) },
+        // 2 beats of silence
+        { bar: 2, beat: 0.5, dur: 0.5, midi: deg(6) },
+        { bar: 2, beat: 1, dur: 1, midi: deg(3) },
+      ];
+      break;
+    case "no-steps":
+      raw = [
+        { bar: 1, beat: 0, dur: 0.5, midi: deg(0) },
+        { bar: 1, beat: 0.5, dur: 0.5, midi: deg(3) },
+        { bar: 1, beat: 1.5, dur: 1, midi: deg(6) },
+        { bar: 2, beat: 0, dur: 0.5, midi: deg(2) },
+        { bar: 2, beat: 0.5, dur: 0.5, midi: deg(5) },
+        { bar: 2, beat: 1.5, dur: 1, midi: deg(8) },
+      ];
+      break;
+    case "target-landing":
+      raw = [
+        { bar: 1, beat: 1.5, dur: 0.5, midi: deg(3) + 1 },
+        { bar: 1, beat: 2, dur: 0.5, midi: deg(3) - 1 },
+        { bar: 1, beat: 2.5, dur: 1.5, midi: deg(3) },
+        { bar: 2, beat: 1.5, dur: 0.5, midi: deg(6) - 1 },
+        { bar: 2, beat: 2, dur: 1.5, midi: deg(6) },
+      ];
+      break;
+    case "one-string":
+      raw = [
+        { bar: 1, beat: 0, dur: 1, midi: deg(4) },
+        { bar: 1, beat: 1.5, dur: 0.5, midi: deg(5) },
+        { bar: 1, beat: 2.5, dur: 1, midi: deg(6) },
+        { bar: 2, beat: 0.5, dur: 0.5, midi: deg(7) },
+        { bar: 2, beat: 1.5, dur: 1.5, midi: deg(6) },
+      ];
+      break;
+    default:
+      // motif-dev: A in bar 1, shifted A' in bar 2
+      raw = [
+        { bar: 1, beat: 0, dur: 0.5, midi: deg(2) },
+        { bar: 1, beat: 0.5, dur: 0.5, midi: deg(5) },
+        { bar: 1, beat: 1, dur: 1, midi: deg(3) },
+        { bar: 2, beat: 0.5, dur: 0.5, midi: deg(4) },
+        { bar: 2, beat: 1, dur: 0.5, midi: deg(7) },
+        { bar: 2, beat: 1.5, dur: 1, midi: deg(5) },
+      ];
+      break;
+  }
+
+  return {
+    id: `chal:${challenge.id}:${mode.id}:${r}`,
+    title: `${challenge.title} — ${info.rootName} ${mode.name}`,
+    barStart: 1,
+    barEnd: 2,
+    chords: [info.vampSymbol, info.vampSymbol],
+    focus: challenge.tip,
+    notes: raw.map((n) => ({ ...n, chord: info.vampSymbol })),
+  };
+}
