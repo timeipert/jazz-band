@@ -297,6 +297,12 @@ export class Player {
   private loop?: Loop;
   /** Seconds that the loop has added, so the song position is the time played minus this. */
   private looped = 0;
+  private onLoopWrap?: () => void;
+
+  /** Registers an optional callback invoked whenever loop playback wraps back to the start of the loop. */
+  setOnLoopWrap(cb?: () => void) {
+    this.onLoopWrap = cb;
+  }
   /** Time played (seconds) at which the last jump is heard, and how far it went. */
   private jumpAt = -1;
   private jumpShift = 0;
@@ -1277,6 +1283,7 @@ export class Player {
         this.nextIndex = next < 0 ? this.queue.length : next;
         const nextArt = this.artifactQueue.findIndex((q) => q.start >= loop.from);
         this.nextArtifactIndex = nextArt < 0 ? this.artifactQueue.length : nextArt;
+        this.onLoopWrap?.();
       }
       this.scheduledUntil = sent;
       const position = played - this.looped;

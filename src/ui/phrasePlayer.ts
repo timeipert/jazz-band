@@ -12,6 +12,8 @@ export interface PhrasePlayerOptions {
   loop?: boolean;
   click?: boolean;
   onBar?: (barNum: number | null) => void;
+  /** Called at the end of a cycle when `loop` is true, allowing callers to advance key (e.g. 12-key rotation). */
+  onCycleEnd?: () => boolean;
   onStop?: () => void;
 }
 
@@ -123,6 +125,10 @@ export function playPhrasePreview(phrase: SoloPhrase, opts: PhrasePlayerOptions)
     timer = window.setTimeout(() => {
       if (stopped) return;
       if (opts.loop) {
+        if (opts.onCycleEnd?.()) {
+          stop();
+          return;
+        }
         scheduleCycle();
       } else {
         stop();

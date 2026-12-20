@@ -2,8 +2,9 @@
 
 import { readIreal } from "../songs/ireal";
 import { addPieces, allTags, chartToPiece, duplicatePiece, readBackup, removeTag, renameSetlist, search } from "../songs/library";
-import type { Setlists, SortKey } from "../songs/library";
+import type { PracticeBackup, Setlists, SortKey } from "../songs/library";
 import type { Piece } from "../songs/piece";
+import { readJsonStorage, writeJsonStorage } from "./storage";
 
 export interface RepertoireOptions {
   pieces(): Piece[];
@@ -17,6 +18,8 @@ export interface RepertoireOptions {
   onSetlist(): void;
   favorites?(): Set<string>;
   toggleFavorite?(id: string): void;
+  /** Called after restoring Practice data (favorites, solos, reviews) from a backup. */
+  onPracticeRestore?(practice: PracticeBackup): void;
 }
 
 const SHOWN = 200;
@@ -164,7 +167,34 @@ export function createRepertoire(options: RepertoireOptions) {
         const backup = readBackup(JSON.parse(text));
         const merged = addPieces(options.pieces(), backup.pieces);
         if (!save(merged.library, { ...backup.setlists, ...options.setlists() })) return;
-        status.textContent = `Backup read: ${merged.added} pieces added, ${merged.known} already there.`;
+        let practiceMsg = "";
+        if (backup.practice) {
+          const p = backup.practice;
+          if (p.favorites) {
+            const cur = readJsonStorage<string[]>("jazz-band-favorites", []);
+            writeJsonStorage("jazz-band-favorites", [...new Set([...cur, ...p.favorites])]);
+          }
+          if (p.transcriptions) {
+            const cur = readJsonStorage<{ id?: string }[]>("jazz-band-transcriptions", []);
+            const byId = new Map(cur.map((s) => [s.id ?? "", s]));
+            for (const item of p.transcriptions as { id?: string }[]) {
+              if (item && typeof item === "object" && item.id) byId.set(item.id, item);
+            }
+            writeJsonStorage("jazz-band-transcriptions", [...byId.values()]);
+          }
+          if (p.soloProgress) {
+            const cur = readJsonStorage<Record<string, unknown>>("jazz-band-solo-progress", {});
+            writeJsonStorage("jazz-band-solo-progress", { ...cur, ...p.soloProgress });
+          }
+          if (p.sessionReviews) {
+            const cur = readJsonStorage<Record<string, unknown>>("jazz-band-session-reviews", {});
+            writeJsonStorage("jazz-band-session-reviews", { ...cur, ...p.sessionReviews });
+          }
+          if (p.practiceInst) writeJsonStorage("jazz-band-practice-inst", p.practiceInst);
+          options.onPracticeRestore?.(p);
+          practiceMsg = " Practice data & favorites restored.";
+        }
+        status.textContent = `Backup read: ${merged.added} pieces added, ${merged.known} already there.${practiceMsg}`;
       } else {
         const result = readIreal(text);
         // One chart that this app cannot play must not cost the rest of the playlist.
@@ -240,8 +270,19 @@ export function createRepertoire(options: RepertoireOptions) {
     if (chosen.size > 20_000_000) return void (status.textContent = "The file is too large.");
     importText(await chosen.text());
   });
+  const buildPracticeBackup = (): PracticeBackup => ({
+    favorites: [...(options.favorites?.() ?? new Set(readJsonStorage<string[]>("jazz-band-favorites", [])))],
+    transcriptions: readJsonStorage<unknown[]>("jazz-band-transcriptions", []),
+    soloProgress: readJsonStorage<Record<string, unknown>>("jazz-band-solo-progress", {}),
+    sessionReviews: readJsonStorage<Record<string, unknown>>("jazz-band-session-reviews", {}),
+    practiceInst: readJsonStorage<string>("jazz-band-practice-inst", "guitar"),
+  });
   const backup = () =>
-    new File([JSON.stringify({ pieces: options.pieces(), setlists: options.setlists() })], "jazz-band-repertoire.json", { type: "application/json" });
+    new File(
+      [JSON.stringify({ pieces: options.pieces(), setlists: options.setlists(), practice: buildPracticeBackup() })],
+      "jazz-band-repertoire.json",
+      { type: "application/json" },
+    );
   $("exportLibrary").addEventListener("click", () => {
     const file = backup();
     const url = URL.createObjectURL(file);

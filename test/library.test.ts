@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicatePiece, renameSetlist, search } from "../src/songs/library";
+import { duplicatePiece, readBackup, renameSetlist, search } from "../src/songs/library";
 import type { Piece } from "../src/songs/piece";
 
 const sample: Piece[] = [
@@ -34,5 +34,19 @@ describe("library repertoire helpers", () => {
     expect(library).toHaveLength(sample.length + 1);
     const second = duplicatePiece(library, sample[0]);
     expect(second.copy.title).toBe("Zeta Blues (copy 2)");
+  });
+
+  it("reads full backups including practice data and stays backwards-compatible", () => {
+    const legacy = readBackup({ pieces: sample, setlists: { Gig: ["Zeta Blues"] } });
+    expect(legacy.pieces).toHaveLength(3);
+    expect(legacy.practice).toBeUndefined();
+
+    const full = readBackup({
+      pieces: sample,
+      setlists: {},
+      practice: { favorites: ["my:Zeta Blues"], practiceInst: "bass" },
+    });
+    expect(full.practice?.favorites).toEqual(["my:Zeta Blues"]);
+    expect(full.practice?.practiceInst).toBe("bass");
   });
 });

@@ -903,6 +903,11 @@ const repertoire = createRepertoire({
   onSetlist: () => ($<HTMLSpanElement>("setlistSteps").hidden = !$<HTMLSelectElement>("setlist").value),
   favorites: () => favorites,
   toggleFavorite: (id) => toggleFavorite(id),
+  onPracticeRestore: () => {
+    favorites.clear();
+    for (const id of readJsonStorage<string[]>(FAVORITES_KEY, [])) favorites.add(id);
+    practiceHub?.reload();
+  },
 });
 $("previousPiece").addEventListener("click", () => repertoire.step(-1));
 $("nextPiece").addEventListener("click", () => repertoire.step(1));
@@ -962,6 +967,7 @@ function loopSpan(): Loop | undefined {
 let practicePanel: ReturnType<typeof createPracticePanel> | undefined;
 function showLoop() {
   $("loopWhere").hidden = !loopOn.checked || choruses.length < 2;
+  $("loopRotateWrap").hidden = !loopOn.checked;
   const [a, b] = loopBars ?? [0, -1];
   grid.querySelectorAll<HTMLElement>(".cell").forEach((cell) => {
     const bar = Number(cell.dataset.bar);
@@ -2392,6 +2398,11 @@ playButton.addEventListener("click", async () => {
   void prepareSoloist();
   markButtons.forEach((b) => (b.disabled = false));
   player.setFeelProfile(choruses[0]?.drums ?? "swing");
+  player.setOnLoopWrap(() => {
+    if (!loopOn.checked) return;
+    const step = Number($<HTMLSelectElement>("loopRotate").value || 0);
+    if (step) transposeBy(step);
+  });
   player.play(perf.events, timing(), loopSpan());
   void keepAwake(true);
   renderChoruses();

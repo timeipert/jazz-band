@@ -187,6 +187,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let phraseLoop = true;
   let phraseClick = true;
   let phraseTranspose = 0;
+  let rotateMode: "off" | "4th" | "half" = "off";
 
   function stopSessionTimer() {
     sessionRunning = false;
@@ -466,20 +467,25 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         const playBtn = el("button", "solo-play-btn", isPlaying ? "■ Stop line" : "▶ Listen line");
         playBtn.type = "button";
         playBtn.setAttribute("aria-pressed", String(isPlaying));
-        playBtn.addEventListener("click", () => {
-          if (playingPhraseId === phrase.id) {
-            stopPreview();
-            render();
-            return;
-          }
-          stopPreview();
+        const startPhrasePlayback = () => {
+          const viewNow = transposePhrase(phrase, phraseTranspose);
           playingPhraseId = phrase.id;
-          activePlayer = playPhrasePreview(activeViewPhrase, {
+          activePlayer = playPhrasePreview(viewNow, {
             bpm: activeSolo.bpm,
             tempoPct: st.tempoPct,
             loop: phraseLoop,
             click: phraseClick,
             onBar: highlightPlayingBar,
+            onCycleEnd: () => {
+              if (rotateMode === "off") return false;
+              const delta = rotateMode === "4th" ? 5 : 1;
+              phraseTranspose = ((phraseTranspose + delta + 18) % 24) - 12;
+              window.setTimeout(() => {
+                render();
+                startPhrasePlayback();
+              }, 0);
+              return true;
+            },
             onStop: () => {
               highlightPlayingBar(null);
               if (playingPhraseId === phrase.id) {
@@ -489,6 +495,15 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
               }
             },
           });
+        };
+        playBtn.addEventListener("click", () => {
+          if (playingPhraseId === phrase.id) {
+            stopPreview();
+            render();
+            return;
+          }
+          stopPreview();
+          startPhrasePlayback();
           render();
         });
 
@@ -498,6 +513,17 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         loopToggle.addEventListener("click", () => {
           phraseLoop = !phraseLoop;
           if (playingPhraseId === phrase.id) stopPreview();
+          render();
+        });
+
+        const rotateLabel = rotateMode === "off" ? "12-key: off" : rotateMode === "4th" ? "12-key: +4th" : "12-key: +1";
+        const rotateBtn = el("button", "solo-opt-btn", rotateLabel);
+        rotateBtn.type = "button";
+        rotateBtn.title = "Auto-transpose up a fourth or half-step on each loop repeat";
+        rotateBtn.setAttribute("aria-pressed", String(rotateMode !== "off"));
+        rotateBtn.addEventListener("click", () => {
+          rotateMode = rotateMode === "off" ? "4th" : rotateMode === "4th" ? "half" : "off";
+          if (rotateMode !== "off") phraseLoop = true;
           render();
         });
 
@@ -562,7 +588,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
           render();
         });
 
-        actions.append(playBtn, loopToggle, clickToggle, loopBtn, ladderBtn, learnBtn, doneBtn);
+        actions.append(playBtn, loopToggle, rotateBtn, clickToggle, loopBtn, ladderBtn, learnBtn, doneBtn);
         card.append(actions);
       }
 
@@ -918,5 +944,16 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
     );
   }
 
-  return { render };
+  return {
+    render,
+    reload() {
+      importedSolos = readJsonStorage<SoloTranscription[]>(SOLO_IMPORT_KEY, []);
+      soloProgress = readJsonStorage<Record<string, PhraseProgress>>(SOLO_PROGRESS_KEY, {});
+      reviews = readJsonStorage<Record<string, ReviewState>>(SESSION_REVIEWS_KEY, {});
+      const savedInst = readJsonStorage<string>(SOLO_INST_KEY, "guitar");
+      if (INSTRUMENT_MODES.some((m) => m.id === savedInst)) instMode = savedInst as InstrumentTabMode;
+      sessionBlocks = [];
+      render();
+    },
+  };
 }

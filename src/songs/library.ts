@@ -9,9 +9,18 @@ import type { Piece } from "./piece";
 /** Setlists by name, each an ordered list of piece titles. */
 export type Setlists = Record<string, string[]>;
 
+export interface PracticeBackup {
+  favorites?: string[];
+  transcriptions?: unknown[];
+  soloProgress?: Record<string, unknown>;
+  sessionReviews?: Record<string, unknown>;
+  practiceInst?: string;
+}
+
 export interface Backup {
   pieces: Piece[];
   setlists: Setlists;
+  practice?: PracticeBackup;
 }
 
 export function chartToPiece(chart: Chart, tags: string[]): Piece {
@@ -140,7 +149,7 @@ export function checkSetlists(data: unknown): Setlists {
 
 /** A backup file as written by the page; unreadable pieces are dropped. */
 export function readBackup(data: unknown): Backup {
-  const d = (data ?? {}) as { pieces?: unknown; setlists?: unknown };
+  const d = (data ?? {}) as { pieces?: unknown; setlists?: unknown; practice?: unknown };
   if (!Array.isArray(d.pieces)) throw new Error("Not a repertoire backup.");
   const pieces = d.pieces.flatMap((p) => {
     try {
@@ -149,5 +158,16 @@ export function readBackup(data: unknown): Backup {
       return [];
     }
   });
-  return { pieces, setlists: checkSetlists(d.setlists) };
+  let practice: PracticeBackup | undefined;
+  if (d.practice && typeof d.practice === "object") {
+    const p = d.practice as Record<string, unknown>;
+    practice = {
+      favorites: Array.isArray(p.favorites) ? p.favorites.filter((x): x is string => typeof x === "string") : undefined,
+      transcriptions: Array.isArray(p.transcriptions) ? p.transcriptions : undefined,
+      soloProgress: p.soloProgress && typeof p.soloProgress === "object" ? (p.soloProgress as Record<string, unknown>) : undefined,
+      sessionReviews: p.sessionReviews && typeof p.sessionReviews === "object" ? (p.sessionReviews as Record<string, unknown>) : undefined,
+      practiceInst: typeof p.practiceInst === "string" ? p.practiceInst : undefined,
+    };
+  }
+  return { pieces, setlists: checkSetlists(d.setlists), ...(practice ? { practice } : {}) };
 }
