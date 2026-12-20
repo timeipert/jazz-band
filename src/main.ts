@@ -49,6 +49,7 @@ import { previewBass } from "./engine/bass";
 import { parseChord } from "./engine/chords";
 import { prettyChord } from "./ui/symbols";
 import { renderBarChords } from "./ui/chordCell";
+import { createPracticePanel } from "./ui/practice";
 import { readStorage, writeStorage } from "./ui/storage";
 import { readRhythm } from "./engine/figures";
 import type { Stab } from "./engine/figures";
@@ -956,6 +957,7 @@ function loopSpan(): Loop | undefined {
   return { from: perf.songStart + first.start, to: perf.songStart + last.start + last.beats, lead: perf.songStart };
 }
 
+let practicePanel: ReturnType<typeof createPracticePanel> | undefined;
 function showLoop() {
   $("loopWhere").hidden = !loopOn.checked || choruses.length < 2;
   const [a, b] = loopBars ?? [0, -1];
@@ -1149,6 +1151,7 @@ function openPiece(next: Scheme, nextPiece?: Piece) {
   $<HTMLInputElement>("pickupBar").checked = !!melody.bars[0];
   renderHitScope();
   renderGrid();
+  practicePanel?.render();
   ended();
   lanes.draw();
   listPieces(nextPiece ? `my:${nextPiece.title}` : next.id);
@@ -2422,6 +2425,30 @@ $("stop").addEventListener("click", () => {
   playWanted = false;
   player?.stop();
   ended();
+});
+
+const practiceFold = $<HTMLDetailsElement>("practiceFold");
+practicePanel = createPracticePanel($<HTMLDivElement>("practicePanel"), {
+  getForm: () => scheme.form.map((bar, i) => (useAlt && scheme.alts?.[i]) || bar),
+  onLoopBars: (fromBar, toBar) => {
+    haptic(8);
+    loopBars = [Math.max(1, fromBar), Math.min(scheme.form.length, toBar)];
+    loopPicking = false;
+    loopOn.checked = true;
+    showLoop();
+    const first = grid.querySelector(`[data-bar="${loopBars[0]}"]`);
+    first?.scrollIntoView({ behavior: "smooth", block: "center" });
+  },
+  onClearLoop: () => {
+    loopOn.checked = false;
+    loopBars = null;
+    loopPicking = false;
+    showLoop();
+  },
+  isLooping: () => loopOn.checked && !!loopBars,
+});
+practiceFold.addEventListener("toggle", () => {
+  if (practiceFold.open) practicePanel?.render();
 });
 
 // --- seed: which take the band plays; earlier takes stay in a short history ---
