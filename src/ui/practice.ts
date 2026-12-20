@@ -143,6 +143,7 @@ export interface PracticeHubCallbacks {
 }
 
 type HubDrill = "session" | "lab" | "solos" | "transitions" | "scales" | "pieces";
+type LabSection = "modes" | "challenge" | "fusion";
 
 const SOLO_IMPORT_KEY = "jazz-band-transcriptions";
 const SOLO_PROGRESS_KEY = "jazz-band-solo-progress";
@@ -177,7 +178,8 @@ function soloToMelody(solo: SoloTranscription, semitones = 0): Melody {
 
 export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbacks) {
   let source = "favorites";
-  let drill: HubDrill = "solos";
+  let drill: HubDrill = "lab";
+  let labSection: LabSection = "modes";
   let instMode: InstrumentTabMode = (() => {
     const saved = readJsonStorage<string>(SOLO_INST_KEY, "guitar");
     return INSTRUMENT_MODES.some((m) => m.id === saved) ? (saved as InstrumentTabMode) : "guitar";
@@ -722,24 +724,45 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
     const tabs = el("div", "phub-tabs");
     tabs.setAttribute("role", "tablist");
-    for (const [id, label] of [
-      ["session", "Session Plan"],
-      ["lab", "Melodic Minor Lab"],
-      ["solos", `Solos & Tabs (${allSolos().length})`],
-      ["transitions", `Transitions (${transList.length})`],
-      ["scales", `Scales (${sortedScales.length})`],
-      ["pieces", `Pieces (${items.length})`],
-    ] as const) {
+    const isSongsTab = drill === "transitions" || drill === "scales" || drill === "pieces";
+    const mainTabs: [HubDrill, string][] = [
+      ["session", "Today"],
+      ["lab", "Scales & Fusion"],
+      ["solos", "Solos & TABs"],
+      ["transitions", "From Songs"],
+    ];
+    for (const [id, label] of mainTabs) {
+      const selected = id === "transitions" ? isSongsTab : drill === id;
       const b = el("button", "phub-tab", label);
       b.type = "button";
       b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", String(drill === id));
+      b.setAttribute("aria-selected", String(selected));
       b.addEventListener("click", () => {
         if (id !== "solos" && id !== "lab") stopPreview();
         drill = id;
         render();
       });
       tabs.append(b);
+    }
+
+    // Sub-tabs for "From Songs" so the main bar stays calm (4 tabs instead of 6).
+    let songsSubBar: HTMLElement | null = null;
+    if (isSongsTab) {
+      songsSubBar = el("div", "phub-subtabs");
+      for (const [id, label] of [
+        ["transitions", `Transitions (${transList.length})`],
+        ["scales", `Scales (${sortedScales.length})`],
+        ["pieces", `Songs (${items.length})`],
+      ] as const) {
+        const sb = el("button", "phub-chip", label);
+        sb.type = "button";
+        sb.setAttribute("aria-pressed", String(drill === id));
+        sb.addEventListener("click", () => {
+          drill = id;
+          render();
+        });
+        songsSubBar.append(sb);
+      }
     }
 
     const body = el("div", "phub-body");
@@ -898,6 +921,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
       // Instrument bar (including Bass 4 / 5 / 6)
       const instBar = el("div", "solo-inst-bar lab-row");
+      instBar.append(el("span", "hint solo-ladder-label", "TAB:"));
       for (const m of INSTRUMENT_MODES) {
         const btn = el("button", "phub-chip", m.short);
         btn.type = "button";
@@ -911,8 +935,27 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         instBar.append(btn);
       }
 
+      // Simple sub-navigation so only ONE tool is shown at a time
+      const labSubBar = el("div", "phub-subtabs");
+      for (const [id, label] of [
+        ["modes", "Melodic Minor"],
+        ["challenge", "Improv Challenge"],
+        ["fusion", "Sax-Fusion Gen"],
+      ] as const) {
+        const sb = el("button", "phub-chip", label);
+        sb.type = "button";
+        sb.setAttribute("aria-pressed", String(labSection === id));
+        sb.addEventListener("click", () => {
+          stopPreview();
+          labSection = id;
+          render();
+        });
+        labSubBar.append(sb);
+      }
+
       // Root key chips (all 12 keys)
       const rootBar = el("div", "phub-sources");
+      rootBar.append(el("span", "hint solo-ladder-label", "Key:"));
       PITCH_NAMES.forEach((name, pc) => {
         const btn = el("button", "solo-tempo-chip", name);
         btn.type = "button";
@@ -1221,16 +1264,19 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
       fusCard.append(fusHead, el("div", "solo-focus", fusionPhrase.focus ?? ""), flavorRow, octRow, phraseStaff(fusionPhrase, instMode), fusActions);
 
-      body.replaceChildren(
-        el("p", "hint", "Hadrien Feraud & modern fusion vocabulary: all 7 Melodic Minor modes with parent-scale shortcuts, triad pairs, quartal lines, and 4/5/6-string bass TABs."),
-        instBar,
-        rootBar,
-        modeBar,
-        patBar,
-        card,
-        chalCard,
-        fusCard,
-      );
+      const introText =
+        labSection === "modes"
+          ? "Pick a key, a Melodic Minor mode, and a pattern. Tap Listen or Vamp in Play."
+          : labSection === "challenge"
+            ? "One short rule + sparse motif to help you stop running scales."
+            : "Generate 4-bar Neo-Soul / alto-sax fusion lines tailored for 6-string bass.";
+
+      const nodes: HTMLElement[] = [el("p", "hint", introText), labSubBar, instBar, rootBar];
+      if (labSection === "modes") nodes.push(modeBar, patBar, card);
+      else if (labSection === "challenge") nodes.push(modeBar, chalCard);
+      else nodes.push(fusCard);
+
+      body.replaceChildren(...nodes);
     }
 
     if (drill === "session") {
@@ -1300,13 +1346,11 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
       body.append(grid);
     }
 
-    container.replaceChildren(
-      el("p", "hint", "Practice solo transcriptions chunk-by-chunk with TABs, scales, and isolated chord transitions."),
-      sourceBar,
-      stats,
-      tabs,
-      body,
-    );
+    const children: HTMLElement[] = [tabs];
+    if (isSongsTab && songsSubBar) children.push(sourceBar, stats, songsSubBar);
+    else if (drill === "session") children.push(sourceBar, stats);
+    children.push(body);
+    container.replaceChildren(...children);
   }
 
   return {
