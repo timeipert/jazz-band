@@ -1,6 +1,8 @@
 // Practice panel for the Play view: derives scale exercises and isolated
 // chord-transition loops directly from the currently loaded piece.
 
+import { FUSION_FLAVORS, generateFusionLine } from "../engine/fusionGen";
+import type { FusionFlavor } from "../engine/fusionGen";
 import {
   buildChallengeMotif,
   buildScaleExercise,
@@ -203,6 +205,9 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
   let labPattern: ScalePatternKind = "triadPair";
   let labBpm = 104;
   let challengeIdx = 0;
+  let fusionFlavor: FusionFlavor = "siding";
+  let fusionSeed = 1;
+  let fusionOctave = 0;
 
   function stopSessionTimer() {
     sessionRunning = false;
@@ -1092,6 +1097,130 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
 
       chalCard.append(chalHead, ruleChips, el("div", "solo-focus", challenge.tip), phraseStaff(motif, instMode), chalActions);
 
+      // Casey Benjamin / Neo-Soul Alto-Sax Fusion Line Generator (4-bar original lines)
+      const fusionPhrase = generateFusionLine({
+        rootPc: labRootPc,
+        flavor: fusionFlavor,
+        seed: fusionSeed,
+        octaveShift: fusionOctave,
+      });
+      const fusCard = el("div", "solo-chunk is-active lab-card");
+      const fusHead = el("div", "chal-head");
+      fusHead.append(el("span", "practice-badge", "Sax-Fusion Generator (6-str ready)"), el("strong", "", fusionPhrase.title));
+      const genBtn = el("button", "solo-opt-btn", "Generate new line");
+      genBtn.type = "button";
+      genBtn.addEventListener("click", () => {
+        stopPreview();
+        fusionSeed += 1;
+        render();
+      });
+      fusHead.append(genBtn);
+
+      const flavorRow = el("div", "solo-ladder lab-row");
+      for (const fl of FUSION_FLAVORS) {
+        const fb = el("button", "phub-chip", fl.label);
+        fb.type = "button";
+        fb.title = fl.desc;
+        fb.setAttribute("aria-pressed", String(fusionFlavor === fl.id));
+        fb.addEventListener("click", () => {
+          stopPreview();
+          fusionFlavor = fl.id;
+          render();
+        });
+        flavorRow.append(fb);
+      }
+
+      const octRow = el("div", "solo-ladder lab-row");
+      octRow.append(el("span", "hint solo-ladder-label", "Register:"));
+      for (const [val, label] of [
+        [-12, "−12 (Bass)"],
+        [0, "0 (Mid)"],
+        [12, "+12 (Sax / High C)"],
+      ] as const) {
+        const ob = el("button", "solo-tempo-chip", label);
+        ob.type = "button";
+        ob.setAttribute("aria-pressed", String(fusionOctave === val));
+        ob.addEventListener("click", () => {
+          stopPreview();
+          fusionOctave = val;
+          render();
+        });
+        octRow.append(ob);
+      }
+
+      const fusActions = el("div", "solo-actions");
+      const isFusPlaying = playingPhraseId === fusionPhrase.id;
+      const fusPlayBtn = el("button", "solo-play-btn", isFusPlaying ? "■ Stop line" : `▶ Play line (${labBpm} BPM)`);
+      fusPlayBtn.type = "button";
+      fusPlayBtn.setAttribute("aria-pressed", String(isFusPlaying));
+      fusPlayBtn.addEventListener("click", () => {
+        if (playingPhraseId === fusionPhrase.id) {
+          stopPreview();
+          render();
+          return;
+        }
+        stopPreview();
+        playingPhraseId = fusionPhrase.id;
+        activePlayer = playPhrasePreview(fusionPhrase, {
+          bpm: labBpm,
+          tempoPct: 100,
+          loop: phraseLoop,
+          click: phraseClick,
+          onBar: highlightPlayingBar,
+          onStop: () => {
+            highlightPlayingBar(null);
+            if (playingPhraseId === fusionPhrase.id) {
+              playingPhraseId = "";
+              activePlayer = null;
+              render();
+            }
+          },
+        });
+        render();
+      });
+
+      const fusBandBtn = el("button", "practice-loop-btn", "Play with band (Melody)");
+      fusBandBtn.type = "button";
+      fusBandBtn.addEventListener("click", () => {
+        stopPreview();
+        const form = fusionPhrase.chords.map((c) => [c]);
+        const tempSolo: SoloTranscription = {
+          id: fusionPhrase.id,
+          title: fusionPhrase.title,
+          artist: "Fusion Generator",
+          instrument: "Bass 6 / Alto Sax",
+          style: "Funk",
+          bpm: labBpm,
+          key: PITCH_NAMES[labRootPc],
+          source: "demo",
+          license: "Generated",
+          form,
+          phrases: [fusionPhrase],
+        };
+        cb.openAndLoop(
+          {
+            id: tempSolo.id,
+            title: tempSolo.title,
+            form,
+            style: "Funk",
+            key: tempSolo.key,
+            piece: {
+              title: tempSolo.title,
+              style: "Funk",
+              key: tempSolo.key,
+              tempo: labBpm,
+              chart: fusionPhrase.chords.join(" | "),
+              melody: soloToMelody(tempSolo, 0),
+            } as Piece,
+          },
+          1,
+          4,
+        );
+      });
+      fusActions.append(fusPlayBtn, fusBandBtn);
+
+      fusCard.append(fusHead, el("div", "solo-focus", fusionPhrase.focus ?? ""), flavorRow, octRow, phraseStaff(fusionPhrase, instMode), fusActions);
+
       body.replaceChildren(
         el("p", "hint", "Hadrien Feraud & modern fusion vocabulary: all 7 Melodic Minor modes with parent-scale shortcuts, triad pairs, quartal lines, and 4/5/6-string bass TABs."),
         instBar,
@@ -1100,6 +1229,7 @@ export function createPracticeHub(container: HTMLElement, cb: PracticeHubCallbac
         patBar,
         card,
         chalCard,
+        fusCard,
       );
     }
 
