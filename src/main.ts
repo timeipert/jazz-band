@@ -47,14 +47,15 @@ import { createBassbook } from "./ui/bassbook";
 import { BASS_PATTERNS, patternsOfStyle, readBassPatterns } from "./engine/bassPatterns";
 import { previewBass } from "./engine/bass";
 import { parseChord } from "./engine/chords";
-import { barSymbols, prettyChord } from "./ui/symbols";
+import { prettyChord } from "./ui/symbols";
+import { renderBarChords } from "./ui/chordCell";
+import { readStorage, writeStorage } from "./ui/storage";
 import { readRhythm } from "./engine/figures";
 import type { Stab } from "./engine/figures";
 import type { Part } from "./engine/score";
 import { barKey, emptyEdits, TICKS, toEntries } from "./engine/score";
 import type { BarEntry, Edits, Melody } from "./engine/score";
-import { chordBeats, meterOf } from "./engine/meter";
-import type { Meter } from "./engine/meter";
+import { meterOf } from "./engine/meter";
 import { keySignature, READINGS, transposeEdits, transposeMelody, transposeSymbol } from "./engine/transpose";
 import { readScoreFile } from "./songs/musicxml";
 import { checkSetlists } from "./songs/library";
@@ -101,12 +102,8 @@ const compSelect = $<HTMLSelectElement>("comp");
 const bassSoundSelect = $<HTMLSelectElement>("bassSound");
 const drumKitSelect = $<HTMLSelectElement>("drumKit");
 const DRUM_KIT_KEY = "jazz-band-drum-kit";
-try {
-  const savedKit = localStorage.getItem(DRUM_KIT_KEY);
-  if (savedKit === "auto" || savedKit === "vcsl" || savedKit === "lm2" || savedKit === "tr808") drumKitSelect.value = savedKit;
-} catch {
-  // Optional.
-}
+const savedKit = readStorage(DRUM_KIT_KEY);
+if (savedKit === "auto" || savedKit === "vcsl" || savedKit === "lm2" || savedKit === "tr808") drumKitSelect.value = savedKit;
 const drumKitChoice = () => drumKitSelect.value as DrumKitChoice;
 let scheme: Scheme = SCHEMES[0];
 /** The hits of the form, each for every chorus or for some. */
@@ -909,46 +906,6 @@ $("nextPiece").addEventListener("click", () => repertoire.step(1));
 
 // Lead-sheet grid: one cell per bar of the form, with its chords and hits.
 const grid = $<HTMLDivElement>("grid");
-function renderChordNode(label: string): HTMLElement {
-  const item = document.createElement("span");
-  const slashIdx = label.indexOf("/");
-  if (slashIdx > 0 && slashIdx < label.length - 1) {
-    item.className = "chord-slash";
-    const top = document.createElement("span");
-    top.className = "chord-top";
-    top.textContent = label.slice(0, slashIdx);
-    const sep = document.createElement("span");
-    sep.className = "chord-sep";
-    sep.textContent = "/";
-    const bass = document.createElement("span");
-    bass.className = "chord-bass";
-    bass.textContent = label.slice(slashIdx + 1);
-    item.append(top, sep, bass);
-  } else {
-    item.textContent = label;
-  }
-  return item;
-}
-
-function renderBarChords(symbols: string[], meter: Meter, className = "chords"): HTMLDivElement {
-  const cols = Math.round(meter.beats * 2);
-  const row = document.createElement("div");
-  const labels = barSymbols(symbols, readChord);
-  const hasSlash = labels.some((l) => l.length > 1 && l.includes("/"));
-  row.className = [className, labels.length >= 3 ? "is-dense" : "", hasSlash ? "has-slash" : ""].filter(Boolean).join(" ");
-  row.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
-  const beats = chordBeats(meter, labels.length);
-  labels.forEach((label, idx) => {
-    const col = Math.round(beats[idx] * 2) + 1;
-    const nextCol = idx + 1 < beats.length ? Math.round(beats[idx + 1] * 2) + 1 : cols + 1;
-    const span = Math.max(1, nextCol - col);
-    const item = renderChordNode(label);
-    item.style.gridColumn = `${col} / span ${span}`;
-    row.append(item);
-  });
-  return row;
-}
-
 function renderGrid() {
   queueMicrotask(showLoop);
   queueMicrotask(showTakes);
@@ -968,11 +925,11 @@ function renderGrid() {
       number.className = "n";
       number.textContent = String(bar);
       const meter = formMeter(bar);
-      const chords = renderBarChords((useAlt && scheme.alts?.[i]) || symbols, meter);
+      const chords = renderBarChords((useAlt && scheme.alts?.[i]) || symbols, meter, readChord);
       if (meter.sig !== (bar === 1 ? "4/4" : formMeter(bar - 1).sig)) number.textContent = `${bar} · ${meter.sig}`;
       const alt = scheme.alts?.[i];
       if (alt) {
-        const other = renderBarChords(useAlt ? symbols : alt, meter, "chords alt");
+        const other = renderBarChords(useAlt ? symbols : alt, meter, readChord, "chords alt");
         cell.append(number, chords, other, barRhythm(bar, hits.filter((h) => h.bar === bar), hitChorus, (beat) => stepHit(bar, beat), meter.beats));
         return cell;
       }
@@ -1455,11 +1412,7 @@ bassSoundSelect.addEventListener("change", async () => {
   await prepareSound();
 });
 drumKitSelect.addEventListener("change", () => {
-  try {
-    localStorage.setItem(DRUM_KIT_KEY, drumKitChoice());
-  } catch {
-    // Optional.
-  }
+  writeStorage(DRUM_KIT_KEY, drumKitChoice());
   player?.setDrumKit(drumKitChoice());
 });
 

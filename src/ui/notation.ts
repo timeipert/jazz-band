@@ -17,33 +17,49 @@ const ACCIDENTAL: Record<number, string> = { [-2]: "bb", [-1]: "b", 1: "#", 2: "
 /** "hand" looks like the lead sheets jazz players know; "print" like engraved music. */
 export type ScoreLook = "hand" | "print";
 
-async function load() {
-  const [library, petaluma, script, bravura, text] = await Promise.all([
-    import("vexflow/core"),
-    // The package exports only whole bundles of fonts; these four are taken from their files.
-    // @ts-expect-error no type declarations
-    import("../../node_modules/vexflow/build/esm/src/fonts/petaluma.js"),
-    // @ts-expect-error no type declarations
-    import("../../node_modules/vexflow/build/esm/src/fonts/petalumascript.js"),
-    // @ts-expect-error no type declarations
-    import("../../node_modules/vexflow/build/esm/src/fonts/bravura.js"),
-    // @ts-expect-error no type declarations
-    import("../../node_modules/vexflow/build/esm/src/fonts/academico.js"),
-  ]);
-  const { Font } = library;
-  await Promise.all([
-    Font.load("Petaluma", petaluma.Petaluma, { display: "block" }),
-    Font.load("Petaluma Script", script.PetalumaScript, { display: "swap" }),
-    Font.load("Bravura", bravura.Bravura, { display: "block" }),
-    Font.load("Academico", text.Academico, { display: "swap" }),
-  ]);
-  return library;
+let corePromise: Promise<typeof import("vexflow/core")> | undefined;
+const fontPromises: Partial<Record<ScoreLook, Promise<void>>> = {};
+
+function loadCore() {
+  corePromise ??= import("vexflow/core");
+  return corePromise;
 }
 
-let library: ReturnType<typeof load> | undefined;
+async function ensureFonts(library: typeof import("vexflow/core"), look: ScoreLook) {
+  if (!fontPromises[look]) {
+    fontPromises[look] = (async () => {
+      const { Font } = library;
+      if (look === "hand") {
+        const [petaluma, script] = await Promise.all([
+          // @ts-expect-error no type declarations
+          import("../../node_modules/vexflow/build/esm/src/fonts/petaluma.js"),
+          // @ts-expect-error no type declarations
+          import("../../node_modules/vexflow/build/esm/src/fonts/petalumascript.js"),
+        ]);
+        await Promise.all([
+          Font.load("Petaluma", petaluma.Petaluma, { display: "block" }),
+          Font.load("Petaluma Script", script.PetalumaScript, { display: "swap" }),
+        ]);
+      } else {
+        const [bravura, text] = await Promise.all([
+          // @ts-expect-error no type declarations
+          import("../../node_modules/vexflow/build/esm/src/fonts/bravura.js"),
+          // @ts-expect-error no type declarations
+          import("../../node_modules/vexflow/build/esm/src/fonts/academico.js"),
+        ]);
+        await Promise.all([
+          Font.load("Bravura", bravura.Bravura, { display: "block" }),
+          Font.load("Academico", text.Academico, { display: "swap" }),
+        ]);
+      }
+    })();
+  }
+  await fontPromises[look];
+}
+
 export async function vexflow(look: ScoreLook = "print") {
-  library ??= load();
-  const loaded = await library;
+  const loaded = await loadCore();
+  await ensureFonts(loaded, look);
   await document.fonts.ready;
   if (look === "hand") loaded.VexFlow.setFonts("Petaluma", "Petaluma Script");
   else loaded.VexFlow.setFonts("Bravura", "Academico");
